@@ -5,6 +5,7 @@ import type { RigSpec } from '../src/spec/types';
 import {
   CatalogSpecLoader,
   computeCatalogCategoryPills,
+  fetchStudioCatalog,
   filterCatalogEntries,
   formatCatalogEntryStats,
   formatCatalogMakerDof,
@@ -14,6 +15,8 @@ import {
   markCatalogEntryReady,
   matchesCatalogSearch,
   normalizeCatalogCategory,
+  normalizeCatalogTargetUrl,
+  resolveConfiguredCatalogUrl,
   type CatalogEntry,
   type LoadedCatalog,
 } from '../src/studio/catalog';
@@ -619,5 +622,111 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     expect(app.getSpec()?.mounts.length).toBe(1);
 
     app.destroy();
+  });
+
+  it('resolves ?catalog=<url>, VITE_CATALOG_URL, and relative urdf / urdf_meshes / urdf_manifest URLs cleanly', async () => {
+    expect(normalizeCatalogTargetUrl('https://cdn.example.com/catalog')).toBe(
+      'https://cdn.example.com/catalog/catalog.json',
+    );
+    expect(normalizeCatalogTargetUrl('https://cdn.example.com/catalog/')).toBe(
+      'https://cdn.example.com/catalog/catalog.json',
+    );
+    expect(normalizeCatalogTargetUrl('https://cdn.example.com/catalog/catalog.json')).toBe(
+      'https://cdn.example.com/catalog/catalog.json',
+    );
+    expect(normalizeCatalogTargetUrl('https://cdn.example.com/catalog?v=2')).toBe(
+      'https://cdn.example.com/catalog/catalog.json?v=2',
+    );
+
+    // Precedence: ?catalog= overrides envCatalogUrl
+    expect(
+      resolveConfiguredCatalogUrl({
+        locationSearch: '?theme=dark&catalog=https://r2.example.com/v1',
+        envCatalogUrl: 'https://env.example.com/catalog/',
+      }),
+    ).toBe('https://r2.example.com/v1/catalog.json');
+
+    expect(
+      resolveConfiguredCatalogUrl({
+        locationSearch: '?theme=dark',
+        envCatalogUrl: 'https://env.example.com/catalog/',
+      }),
+    ).toBe('https://env.example.com/catalog/catalog.json');
+
+    expect(
+      resolveConfiguredCatalogUrl({
+        locationSearch: '',
+        envCatalogUrl: '',
+      }),
+    ).toBeNull();
+
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === 'https://cdn.example.com/studio-assets/catalog.json') {
+        return new Response(
+          JSON.stringify({
+            schema_version: 'rig.spec.v1',
+            entries: [
+              {
+                id: 'go2',
+                title: 'Unitree Go2',
+                category: 'quadruped',
+                description: 'Go2 remote entry',
+                spec: 'specs/go2.rig.json',
+                glb: 'glb/go2.glb',
+                glb_bytes: 512000,
+                source_hash: 'a'.repeat(64),
+                link_count: 12,
+                mount_count: 0,
+                urdf: 'urdf/go2.urdf',
+                urdf_meshes: {
+                  'package://go2/meshes/base.dae': 'meshes/go2/base.dae',
+                },
+                urdf_manifest: 'manifests/go2.json',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url === 'https://cdn.example.com/studio-assets/specs/go2.rig.json') {
+        return new Response(JSON.stringify(makeMinimalRigSpec('go2', 'base', 3)), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const loaded = await fetchStudioCatalog({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      locationSearch: '?catalog=https://cdn.example.com/studio-assets',
+      envCatalogUrl: 'https://ignored.example.com/catalog/',
+    });
+
+    expect(loaded.source).toBe('remote');
+    expect(requestedUrls).toEqual(['https://cdn.example.com/studio-assets/catalog.json']);
+    expect(loaded.entries[0]?.urdf).toBe('https://cdn.example.com/studio-assets/urdf/go2.urdf');
+    expect(loaded.entries[0]?.urdf_meshes).toEqual({
+      'package://go2/meshes/base.dae':
+        'https://cdn.example.com/studio-assets/meshes/go2/base.dae',
+    });
+    expect(loaded.entries[0]?.urdf_manifest).toBe(
+      'https://cdn.example.com/studio-assets/manifests/go2.json',
+    );
+
+    const spec = await loadCatalogEntrySpec(loaded, loaded.entries[0]!, {
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    expect(spec.assets?.urdf).toBe('https://cdn.example.com/studio-assets/urdf/go2.urdf');
+    expect(spec.assets?.urdf_meshes).toEqual({
+      'package://go2/meshes/base.dae':
+        'https://cdn.example.com/studio-assets/meshes/go2/base.dae',
+    });
+    expect(spec.assets?.urdf_manifest).toBe(
+      'https://cdn.example.com/studio-assets/manifests/go2.json',
+    );
   });
 });

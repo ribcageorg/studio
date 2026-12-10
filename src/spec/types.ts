@@ -151,6 +151,11 @@ export interface RigBounds {
 
 export type AssetCoordinateSystem = 'gltf_y_up' | 'ros_z_up';
 
+export interface UrdfManifest {
+  urdf: string;
+  meshes: Record<string, string>;
+}
+
 export interface RigAssets {
   glb?: string;
   coordinate_system?: AssetCoordinateSystem;
@@ -158,6 +163,9 @@ export interface RigAssets {
   link_nodes?: string[];
   center?: Vec3;
   bounds?: RigBounds;
+  urdf?: string;
+  urdf_meshes?: Record<string, string>;
+  urdf_manifest?: string;
 }
 
 export interface RigSpec {

@@ -19,6 +19,9 @@ export interface CatalogEntry {
   attachable?: boolean;
   lazy?: boolean;
   cached?: boolean;
+  urdf?: string;
+  urdf_meshes?: Record<string, string>;
+  urdf_manifest?: string;
 }
 
 export interface CatalogDocument {
@@ -27,7 +30,7 @@ export interface CatalogDocument {
 }
 
 export interface LoadedCatalog {
-  source: 'api' | 'static';
+  source: 'api' | 'remote' | 'static';
   baseUrl: string;
   entries: CatalogEntry[];
 }
@@ -113,12 +116,101 @@ export function resolveCatalogEntrySpecPath(entry: Pick<CatalogEntry, 'spec' | '
 }
 
 /**
+ * Normalizes a user-supplied or env-configured catalog URL so both directory URLs
+ * (`https://cdn.example.com/catalog`, `https://cdn.example.com/catalog/`) and full
+ * JSON document URLs (`https://cdn.example.com/catalog/catalog.json`) work cleanly.
+ */
+export function normalizeCatalogTargetUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  const hashIdx = trimmed.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const hashPart = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
+  const queryIdx = beforeHash.indexOf('?');
+  const pathPart = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
+  const queryPart = queryIdx >= 0 ? beforeHash.slice(queryIdx) : '';
+
+  if (/\.json$/i.test(pathPart) || /\/api\/catalog\/?$/i.test(pathPart)) {
+    return trimmed;
+  }
+  const basePath = pathPart.endsWith('/') ? pathPart : `${pathPart}/`;
+  return `${basePath}catalog.json${queryPart}${hashPart}`;
+}
+
+/**
+ * Resolves a configured remote/static catalog URL using canonical precedence:
+ *   1. Explicit `catalogUrl` option / `?catalog=<url>` URL query parameter
+ *   2. `envCatalogUrl` option / `import.meta.env.VITE_CATALOG_URL` build env var
+ *   3. `null` (caller proceeds to live `/api/catalog` probe -> `./catalog/catalog.json`)
+ */
+export function resolveConfiguredCatalogUrl(options?: {
+  catalogUrl?: string | null;
+  envCatalogUrl?: string | null;
+  locationSearch?: string;
+}): string | null {
+  const explicit = options?.catalogUrl?.trim();
+  if (explicit) {
+    return normalizeCatalogTargetUrl(explicit);
+  }
+
+  const search =
+    options?.locationSearch ??
+    (typeof window !== 'undefined' ? window.location.search : '');
+  if (search) {
+    const fromQuery = new URLSearchParams(search).get('catalog')?.trim();
+    if (fromQuery) {
+      return normalizeCatalogTargetUrl(fromQuery);
+    }
+  }
+
+  const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+  const envVal = (
+    options?.envCatalogUrl !== undefined ? options.envCatalogUrl : metaEnv?.VITE_CATALOG_URL
+  )?.trim();
+  if (envVal) {
+    return normalizeCatalogTargetUrl(envVal);
+  }
+
+  return null;
+}
+
+/**
+ * Resolves relative `urdf`, `urdf_meshes`, and `urdf_manifest` URLs on a catalog
+ * entry against the active catalog base URL.
+ */
+export function resolveCatalogEntryUrdfAssets(
+  entry: CatalogEntry,
+  baseUrl?: string,
+): CatalogEntry {
+  const resolved: CatalogEntry = { ...entry };
+  if (entry.urdf) {
+    resolved.urdf = resolveAssetUrl(entry.urdf, baseUrl);
+  }
+  if (entry.urdf_meshes) {
+    const meshes: Record<string, string> = {};
+    for (const [k, v] of Object.entries(entry.urdf_meshes)) {
+      meshes[k] = resolveAssetUrl(v, baseUrl);
+    }
+    resolved.urdf_meshes = meshes;
+  }
+  if (entry.urdf_manifest) {
+    resolved.urdf_manifest = resolveAssetUrl(entry.urdf_manifest, baseUrl);
+  }
+  return resolved;
+}
+
+/**
  * Fetches the Ribcage Studio hardware catalog.
- * Attempts local `ribcage studio` server (`/api/catalog`) first, then gracefully
- * falls back to the static bundled starter catalog (`./catalog/catalog.json`).
+ * Precedence:
+ *   1. Configured remote/custom catalog (`?catalog=<url>` or `VITE_CATALOG_URL`)
+ *   2. Local `ribcage studio` server (`/api/catalog`)
+ *   3. Static bundled starter catalog (`./catalog/catalog.json`)
  */
 export async function fetchStudioCatalog(options?: {
   fetchImpl?: typeof fetch;
+  catalogUrl?: string | null;
+  envCatalogUrl?: string | null;
+  locationSearch?: string;
   apiUrl?: string;
   staticUrl?: string;
 }): Promise<LoadedCatalog> {
@@ -130,7 +222,33 @@ export async function fetchStudioCatalog(options?: {
     throw new Error('fetch is not available to load studio catalog');
   }
 
-  // 1. Try local `ribcage studio` API first
+  // 1. Configured remote/custom catalog URL (?catalog=<url> or VITE_CATALOG_URL)
+  const configuredUrl = resolveConfiguredCatalogUrl({
+    catalogUrl: options?.catalogUrl,
+    envCatalogUrl: options?.envCatalogUrl,
+    locationSearch: options?.locationSearch,
+  });
+  if (configuredUrl) {
+    const remoteRes = await fetchFn(configuredUrl, { headers: { Accept: 'application/json' } });
+    if (!remoteRes.ok) {
+      const detail = await extractResponseErrorMessage(remoteRes);
+      throw new Error(
+        detail ?? `Failed to load catalog "${configuredUrl}": HTTP ${remoteRes.status}`,
+      );
+    }
+    const remoteData: unknown = await remoteRes.json();
+    if (!isValidCatalogDoc(remoteData)) {
+      throw new Error(`Invalid catalog format at "${configuredUrl}"`);
+    }
+    const baseUrl = remoteRes.url || configuredUrl;
+    return {
+      source: 'remote',
+      baseUrl,
+      entries: remoteData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, baseUrl)),
+    };
+  }
+
+  // 2. Try local `ribcage studio` API first
   try {
     const apiRes = await fetchFn(apiUrl, { headers: { Accept: 'application/json' } });
     const contentType = apiRes.headers?.get?.('content-type') ?? '';
@@ -142,7 +260,9 @@ export async function fetchStudioCatalog(options?: {
         return {
           source: 'api',
           baseUrl: normalizedBase,
-          entries: data.entries,
+          entries: data.entries.map((entry) =>
+            resolveCatalogEntryUrdfAssets(entry, normalizedBase),
+          ),
         };
       }
     }
@@ -150,7 +270,7 @@ export async function fetchStudioCatalog(options?: {
     // Expected when hosted statically without `ribcage studio` backend
   }
 
-  // 2. Fallback to static bundled starter catalog
+  // 3. Fallback to static bundled starter catalog
   const staticRes = await fetchFn(staticUrl, { headers: { Accept: 'application/json' } });
   if (!staticRes.ok) {
     const detail = await extractResponseErrorMessage(staticRes);
@@ -162,10 +282,11 @@ export async function fetchStudioCatalog(options?: {
   if (!isValidCatalogDoc(staticData)) {
     throw new Error(`Invalid starter catalog format at "${staticUrl}"`);
   }
+  const staticBase = staticRes.url || staticUrl;
   return {
     source: 'static',
-    baseUrl: staticRes.url || staticUrl,
-    entries: staticData.entries,
+    baseUrl: staticBase,
+    entries: staticData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, staticBase)),
   };
 }
 
@@ -183,6 +304,23 @@ export async function loadCatalogEntrySpec(
     baseUrl: specUrl,
     fetchImpl: options?.fetchImpl,
   });
+
+  // Merge catalog-level URDF asset URLs onto spec.assets if not already present
+  const resolvedEntry = resolveCatalogEntryUrdfAssets(entry, catalog.baseUrl);
+  if (resolvedEntry.urdf || resolvedEntry.urdf_meshes || resolvedEntry.urdf_manifest) {
+    const assets = spec.assets ? { ...spec.assets } : {};
+    if (!assets.urdf && resolvedEntry.urdf) {
+      assets.urdf = resolvedEntry.urdf;
+    }
+    if (!assets.urdf_meshes && resolvedEntry.urdf_meshes) {
+      assets.urdf_meshes = { ...resolvedEntry.urdf_meshes };
+    }
+    if (!assets.urdf_manifest && resolvedEntry.urdf_manifest) {
+      assets.urdf_manifest = resolvedEntry.urdf_manifest;
+    }
+    spec.assets = assets;
+  }
+
   return spec;
 }
 
@@ -202,6 +340,15 @@ export function markCatalogEntryReady(entry: CatalogEntry, spec: RigSpec): Catal
   }
   if (!entry.glb && spec.assets?.glb) {
     entry.glb = spec.assets.glb;
+  }
+  if (!entry.urdf && spec.assets?.urdf) {
+    entry.urdf = spec.assets.urdf;
+  }
+  if (!entry.urdf_meshes && spec.assets?.urdf_meshes) {
+    entry.urdf_meshes = { ...spec.assets.urdf_meshes };
+  }
+  if (!entry.urdf_manifest && spec.assets?.urdf_manifest) {
+    entry.urdf_manifest = spec.assets.urdf_manifest;
   }
   return entry;
 }

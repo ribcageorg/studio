@@ -1481,4 +1481,238 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     app.destroy();
     rootEl.remove();
   });
+
+  it('opens EXPORT URDF modal, toggles STL/GLB format live, copies XML, downloads .urdf and .zip, and closes cleanly (#377)', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const mockUrdf = `<?xml version="1.0"?>
+<robot name="go2">
+  <link name="base">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="6.0"/>
+      <inertia ixx="0.02" ixy="0" ixz="0" iyy="0.08" iyz="0" izz="0.09"/>
+    </inertial>
+    <visual>
+      <geometry><mesh filename="meshes/trunk.stl"/></geometry>
+    </visual>
+    <collision>
+      <geometry><mesh filename="meshes/trunk.stl"/></geometry>
+    </collision>
+  </link>
+  <link name="hip"/>
+  <joint name="hip_joint" type="revolute">
+    <parent link="base"/>
+    <child link="hip"/>
+    <origin xyz="0.2 0 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1" upper="1" effort="20" velocity="10"/>
+  </joint>
+</robot>`;
+
+    const fakeStl = new Uint8Array(84 + 50);
+    new DataView(fakeStl.buffer).setUint32(80, 1, true);
+    let failMeshFetch = false;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/catalog')) {
+        return new Response(
+          JSON.stringify({
+            schema_version: 'rig.spec.v1',
+            entries: [
+              {
+                id: 'go2',
+                title: 'Unitree Go2',
+                category: 'quadruped',
+                description: 'Go2 test',
+                spec: '/api/specs/go2.rig.json',
+                glb: '/api/meshes/go2.glb',
+                glb_bytes: 1200,
+                source_hash: 'a'.repeat(64),
+                link_count: 2,
+                mount_count: 0,
+                urdf: '/api/urdf/go2.urdf',
+                urdf_meshes: { 'meshes/trunk.stl': '/api/meshes/trunk.stl' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/specs/go2.rig.json')) {
+        const spec: RigSpec = {
+          schema_version: 'rig.spec.v1',
+          name: 'go2',
+          root_link: 'base',
+          base: { kind: 'catalog', robot: 'go2' },
+          links: ['base', 'hip'],
+          frames: [{ name: 'top_deck', parent: 'base', xyz: [0, 0, 0.1], rpy_deg: [0, 0, 0] }],
+          mounts: [
+            {
+              name: 'sensor_pod',
+              parent: 'top_deck',
+              xyz: [0.05, 0, 0.02],
+              rpy_deg: [0, 0, 0],
+              rig: {
+                schema_version: 'rig.spec.v1',
+                name: 'sensor_pod',
+                root_link: 'pod_base',
+                base: { kind: 'preset', ref: 'hardware.pod:Pod' },
+                frames: [],
+                mounts: [],
+                assets: {
+                  glb: '/api/meshes/pod.glb',
+                  coordinate_system: 'gltf_y_up',
+                },
+              },
+            },
+          ],
+          assets: {
+            glb: '/api/meshes/go2.glb',
+            coordinate_system: 'gltf_y_up',
+          },
+        };
+        return new Response(JSON.stringify(spec), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/urdf/go2.urdf')) {
+        return new Response(mockUrdf, { status: 200 });
+      }
+      if (url.includes('/api/meshes/trunk.stl')) {
+        if (failMeshFetch) {
+          return new Response('Upstream error', { status: 502 });
+        }
+        return new Response(fakeStl, { status: 200 });
+      }
+      if (url.includes('/api/meshes/pod.glb')) {
+        if (failMeshFetch) {
+          return new Response('Upstream error', { status: 502 });
+        }
+        return new Response(new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const clipboardWrite = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: clipboardWrite },
+      configurable: true,
+    });
+
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:urdf-test');
+    URL.revokeObjectURL = vi.fn();
+    const downloadedNames: string[] = [];
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedNames.push(this.download);
+      });
+
+    try {
+      const app = new RibcageStudioApp(rootEl, {
+        initialTheme: 'dark',
+        initialRigId: 'go2',
+        fetchImpl: mockFetch as unknown as typeof fetch,
+      });
+      await flushStudioAsync();
+      await flushStudioAsync();
+
+      // Toolbar button exists right next to Export .rig.json and is enabled
+      const exportUrdfBtn = rootEl.querySelector<HTMLButtonElement>('[data-action="export-urdf"]')!;
+      expect(exportUrdfBtn).not.toBeNull();
+      expect(exportUrdfBtn.disabled).toBe(false);
+
+      exportUrdfBtn.click();
+      await flushStudioAsync();
+      await flushStudioAsync();
+
+      const modal = rootEl.querySelector<HTMLElement>('[data-modal="urdf"]')!;
+      expect(modal).not.toBeNull();
+
+      // Summary displays links, joints, actuated, inertials, collisions, meshes
+      const summaryText = modal.querySelector('.studio-urdf-summary-line')?.textContent ?? '';
+      expect(summaryText).toContain('4 links');
+      expect(summaryText).toContain('3 joints');
+      expect(summaryText).toContain('1 actuated');
+      expect(summaryText).toContain('2 inertials');
+      expect(summaryText).toContain('2 collisions');
+      expect(summaryText).toContain('2 meshes');
+
+      // Synthesized rig notice lists offline `sensor_pod`
+      const synthNote = modal.querySelector<HTMLElement>('.studio-urdf-synth-note')!;
+      expect(synthNote.textContent).toContain('sensor_pod');
+
+      // Default format is STL: GLB-only pod mesh rewritten to .stl in XML preview
+      const codeEl = modal.querySelector('.studio-urdf-code code')!;
+      expect(codeEl.textContent).toContain('meshes/trunk.stl');
+      expect(codeEl.textContent).toContain('meshes/sensor_pod__pod.stl');
+
+      // Toggle to GLB format updates XML preview & active state live
+      const glbBtn = modal.querySelector<HTMLButtonElement>('[data-urdf-format="glb"]')!;
+      glbBtn.click();
+      expect(glbBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(codeEl.textContent).toContain('meshes/sensor_pod__pod.glb');
+      expect(codeEl.textContent).toContain('meshes/trunk.stl');
+
+      // Copy XML copies current XML to clipboard
+      const copyBtn = modal.querySelector<HTMLButtonElement>('[data-action="urdf-copy-xml"]')!;
+      copyBtn.click();
+      await flushStudioAsync();
+      expect(clipboardWrite).toHaveBeenCalledTimes(1);
+      expect(clipboardWrite.mock.calls[0]?.[0]).toContain('<robot name="go2">');
+      expect(copyBtn.textContent).toBe('COPIED ✓');
+
+      // Download .urdf triggers `<name>.urdf`
+      const dlUrdfBtn = modal.querySelector<HTMLButtonElement>('[data-action="urdf-download-xml"]')!;
+      dlUrdfBtn.click();
+      expect(downloadedNames).toContain('go2.urdf');
+
+      // Download .zip (in GLB mode so pod.glb bundles directly) triggers `<name>.zip`
+      const dlZipBtn = modal.querySelector<HTMLButtonElement>('[data-action="urdf-download-zip"]')!;
+      dlZipBtn.click();
+      await flushStudioAsync();
+      await flushStudioAsync();
+      expect(downloadedNames).toContain('go2.zip');
+
+      // Failed mesh fetch surfaces clear error banner inside modal
+      failMeshFetch = true;
+      dlZipBtn.click();
+      await flushStudioAsync();
+      await flushStudioAsync();
+      const errBanner = modal.querySelector('.studio-error-note');
+      expect(errBanner).not.toBeNull();
+      expect(errBanner?.textContent).toContain('HTTP 502');
+
+      // Dismissible via Escape
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(rootEl.querySelector('[data-modal="urdf"]')).toBeNull();
+
+      // Reopen and dismiss via Close (×) button
+      exportUrdfBtn.click();
+      await flushStudioAsync();
+      expect(rootEl.querySelector('[data-modal="urdf"]')).not.toBeNull();
+      rootEl.querySelector<HTMLButtonElement>('[data-action="modal-close"]')!.click();
+      expect(rootEl.querySelector('[data-modal="urdf"]')).toBeNull();
+
+      // Reopen and dismiss via backdrop click
+      exportUrdfBtn.click();
+      await flushStudioAsync();
+      const backdrop = rootEl.querySelector<HTMLElement>('.studio-modal-backdrop')!;
+      backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(rootEl.querySelector('[data-modal="urdf"]')).toBeNull();
+
+      app.destroy();
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+      anchorClickSpy.mockRestore();
+      rootEl.remove();
+    }
+  });
 });

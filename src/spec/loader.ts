@@ -468,7 +468,7 @@ function parseRigBounds(raw: unknown, path: string): RigBoundsSpec | undefined {
   };
 }
 
-const resolvedGlbToOriginalPath = new Map<string, string>();
+const resolvedAssetToOriginalPath = new Map<string, string>();
 
 function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -481,7 +481,7 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
     const resolved = resolveAssetUrl(glb, baseUrl);
     assets.glb = resolved;
     if (resolved !== glb) {
-      resolvedGlbToOriginalPath.set(resolved, glb);
+      resolvedAssetToOriginalPath.set(resolved, glb);
     }
   }
   if (raw.coordinate_system !== undefined) {
@@ -510,6 +510,34 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
       min: parseVec3(raw.bounds.min, `${path}.bounds.min`),
       max: parseVec3(raw.bounds.max, `${path}.bounds.max`),
     };
+  }
+  if (raw.urdf !== undefined) {
+    const urdf = parseNonEmptyString(raw.urdf, `${path}.urdf`);
+    const resolved = resolveAssetUrl(urdf, baseUrl);
+    assets.urdf = resolved;
+    if (resolved !== urdf) {
+      resolvedAssetToOriginalPath.set(resolved, urdf);
+    }
+  }
+  if (raw.urdf_meshes !== undefined) {
+    const rawMeshes = parseStringRecord(raw.urdf_meshes, `${path}.urdf_meshes`);
+    const resolvedMeshes: Record<string, string> = {};
+    for (const [meshKey, meshVal] of Object.entries(rawMeshes)) {
+      const resolved = resolveAssetUrl(meshVal, baseUrl);
+      resolvedMeshes[meshKey] = resolved;
+      if (resolved !== meshVal) {
+        resolvedAssetToOriginalPath.set(resolved, meshVal);
+      }
+    }
+    assets.urdf_meshes = resolvedMeshes;
+  }
+  if (raw.urdf_manifest !== undefined) {
+    const manifest = parseNonEmptyString(raw.urdf_manifest, `${path}.urdf_manifest`);
+    const resolved = resolveAssetUrl(manifest, baseUrl);
+    assets.urdf_manifest = resolved;
+    if (resolved !== manifest) {
+      resolvedAssetToOriginalPath.set(resolved, manifest);
+    }
   }
   return assets;
 }
@@ -828,9 +856,23 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
   }
   if (spec.assets) {
     const rawGlb =
-      (spec.assets.glb ? resolvedGlbToOriginalPath.get(spec.assets.glb) : undefined) ??
+      (spec.assets.glb ? resolvedAssetToOriginalPath.get(spec.assets.glb) : undefined) ??
       spec.assets.glb;
     if (rawGlb && spec.assets.center && spec.assets.bounds) {
+      const rawUrdf =
+        (spec.assets.urdf ? resolvedAssetToOriginalPath.get(spec.assets.urdf) : undefined) ??
+        spec.assets.urdf;
+      const rawManifest =
+        (spec.assets.urdf_manifest
+          ? resolvedAssetToOriginalPath.get(spec.assets.urdf_manifest)
+          : undefined) ?? spec.assets.urdf_manifest;
+      let rawUrdfMeshes: Record<string, string> | undefined;
+      if (spec.assets.urdf_meshes) {
+        rawUrdfMeshes = {};
+        for (const [k, v] of Object.entries(spec.assets.urdf_meshes)) {
+          rawUrdfMeshes[k] = resolvedAssetToOriginalPath.get(v) ?? v;
+        }
+      }
       exported.assets = {
         glb: rawGlb,
         ...(spec.assets.coordinate_system
@@ -843,6 +885,9 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
           min: [...spec.assets.bounds.min] as Vec3,
           max: [...spec.assets.bounds.max] as Vec3,
         },
+        ...(rawUrdf ? { urdf: rawUrdf } : {}),
+        ...(rawUrdfMeshes ? { urdf_meshes: rawUrdfMeshes } : {}),
+        ...(rawManifest ? { urdf_manifest: rawManifest } : {}),
       };
     }
   }

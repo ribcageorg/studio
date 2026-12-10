@@ -483,6 +483,24 @@
             "min": { "$ref": "#/$defs/vec3" },
             "max": { "$ref": "#/$defs/vec3" }
           }
+        },
+        "urdf": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative or absolute URL to the rig's source URDF XML file."
+        },
+        "urdf_meshes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Mapping of URDF <mesh filename=\"...\"> references to fetchable mesh asset URLs."
+        },
+        "urdf_manifest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional URL to a JSON manifest { urdf, meshes } for deferred/lazy robots."
         }
       }
     }

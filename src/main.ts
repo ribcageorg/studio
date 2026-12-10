@@ -16,7 +16,12 @@ const initialExploded = rawExploded === '1' || rawExploded === 'true';
 
 const rawModal = params.get('modal')?.toLowerCase();
 const initialModal =
-  rawModal === 'python' || rawModal === 'export' || rawModal === 'import' ? rawModal : null;
+  rawModal === 'python' ||
+  rawModal === 'export' ||
+  rawModal === 'urdf' ||
+  rawModal === 'import'
+    ? rawModal
+    : null;
 
 const rawTab = params.get('tab')?.toLowerCase();
 const initialTab = rawTab === 'hierarchy' ? 'hierarchy' : 'catalog';
@@ -56,6 +61,7 @@ if (rootEl) {
     initialHoverRig: params.get('hoverRig'),
     initialCatalogSearch: params.get('search'),
     initialCatalogCategory: params.get('category'),
+    catalogUrl: params.get('catalog'),
   });
   (window as unknown as { __ribcageStudio?: RibcageStudioApp }).__ribcageStudio = app;
 }

@@ -38,8 +38,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 10px;
   background: var(--rc-bg1);
   border-bottom: 1px solid var(--rc-border1);
   overflow-x: auto;
@@ -50,8 +50,14 @@ body {
 .studio-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
+}
+
+.studio-toolbar .st-btn {
+  padding: 5px 7px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
 }
 
 .studio-brand {
@@ -1627,7 +1633,110 @@ body {
 
 .studio-modal-foot-right {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ==================== EXPORT URDF MODAL ==================== */
+
+.studio-urdf-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
+}
+
+.studio-urdf-summary-line {
+  font-family: var(--rc-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--rc-text1);
+}
+
+.studio-urdf-synth-note {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--rc-in);
+  padding: 5px 8px;
+  border: 1px solid var(--rc-in);
+  background: var(--rc-in-tint);
+}
+
+.studio-urdf-format-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
+}
+
+.studio-urdf-format-label {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rc-text2);
+}
+
+.studio-urdf-status-slot:empty {
+  display: none;
+}
+
+.studio-urdf-progress {
+  font-family: var(--rc-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--rc-primary);
+  padding: 6px 9px;
+  border: 1px solid var(--rc-primary);
+  background: var(--rc-primary-tint);
+}
+
+.studio-urdf-preview {
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.studio-urdf-preview-summary {
+  padding: 7px 11px;
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rc-text2);
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 1px solid transparent;
+}
+
+.studio-urdf-preview[open] > .studio-urdf-preview-summary {
+  color: var(--rc-text1);
+  border-bottom-color: var(--rc-border1);
+}
+
+.studio-urdf-code {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 36vh;
+  overflow: auto;
+  font-family: var(--rc-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--rc-text1);
+  background: var(--rc-bg0);
+  tab-size: 2;
+  white-space: pre;
 }
 
 .studio-toast {

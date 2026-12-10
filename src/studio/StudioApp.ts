@@ -1,6 +1,13 @@
 import { threeMatrixToRosTransform } from '../spec/coords';
 import { parseRigSpecJson, serializeRigSpecJson } from '../spec/loader';
 import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
+import {
+  applyMeshExportFormat,
+  composeJoinedUrdfForSpec,
+  type JoinedUrdfResult,
+  type MeshExportFormat,
+} from '../spec/urdfJoin';
+import { bundleJoinedUrdfZip } from '../spec/zipWriter';
 import { createEl } from '../shared/dom';
 import { applyThemeTokens } from '../shared/theme';
 import {
@@ -63,7 +70,7 @@ import {
 } from './tfTree';
 
 type LeftTab = 'catalog' | 'hierarchy';
-type ModalMode = 'import' | 'export' | 'python' | null;
+type ModalMode = 'import' | 'export' | 'urdf' | 'python' | null;
 
 export interface StudioAppOptions {
   initialTheme?: ThemeMode;
@@ -81,6 +88,8 @@ export interface StudioAppOptions {
   initialHoverRig?: string | null;
   initialCatalogSearch?: string | null;
   initialCatalogCategory?: string | null;
+  catalogUrl?: string | null;
+  fetchImpl?: typeof fetch;
 }
 
 let cachedBlankDragImage: HTMLCanvasElement | null = null;
@@ -134,6 +143,8 @@ export class RibcageStudioApp {
   private exploded: boolean;
   private renderStyle: RigRenderStyle;
   private modalMode: ModalMode = null;
+  private urdfExportFormat: MeshExportFormat = 'stl';
+  private urdfModalSeq = 0;
 
   private catalog: LoadedCatalog | null = null;
   private spec: RigSpec | null = null;
@@ -142,7 +153,7 @@ export class RibcageStudioApp {
   private catalogSearchQuery = '';
   private catalogCategory = 'all';
   private activeDragCatalogId: string | null = null;
-  private readonly catalogLoader = new CatalogSpecLoader();
+  private readonly catalogLoader: CatalogSpecLoader;
   private readonly loadingCatalogIds = new Map<string, string>();
   private baseLoadSeq = 0;
   private inspectorError: string | null = null;
@@ -160,6 +171,7 @@ export class RibcageStudioApp {
   private rotateBtnEl!: HTMLButtonElement;
   private snapBtnEl!: HTMLButtonElement;
   private explodeBtnEl!: HTMLButtonElement;
+  private exportUrdfBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
   private catalogTabBtnEl!: HTMLButtonElement;
   private hierarchyTabBtnEl!: HTMLButtonElement;
@@ -201,6 +213,7 @@ export class RibcageStudioApp {
       options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_RIG_RENDER_STYLE;
     this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
     this.catalogCategory = options.initialCatalogCategory?.trim().toLowerCase() || 'all';
+    this.catalogLoader = new CatalogSpecLoader({ fetchImpl: options.fetchImpl });
 
     this.applyTheme(this.theme);
     this.buildShell();
@@ -285,6 +298,12 @@ export class RibcageStudioApp {
     exportBtn.type = 'button';
     exportBtn.addEventListener('click', () => this.openModal('export'));
 
+    this.exportUrdfBtnEl = createEl('button', 'st-btn', 'Export URDF');
+    this.exportUrdfBtnEl.type = 'button';
+    this.exportUrdfBtnEl.setAttribute('data-action', 'export-urdf');
+    this.exportUrdfBtnEl.title = 'Export physics-grade Joined URDF (.urdf or .zip with meshes)';
+    this.exportUrdfBtnEl.addEventListener('click', () => this.openModal('urdf'));
+
     const pyBtn = createEl('button', 'st-btn is-accent', 'Copy as Python');
     pyBtn.type = 'button';
     pyBtn.addEventListener('click', () => this.openModal('python'));
@@ -302,6 +321,7 @@ export class RibcageStudioApp {
     rightGroup.append(
       importBtn,
       exportBtn,
+      this.exportUrdfBtnEl,
       pyBtn,
       createEl('span', 'studio-divider'),
       widgetsLink,
@@ -491,7 +511,10 @@ export class RibcageStudioApp {
 
   private async bootstrap(): Promise<void> {
     try {
-      this.catalog = await fetchStudioCatalog();
+      this.catalog = await fetchStudioCatalog({
+        catalogUrl: this.options.catalogUrl,
+        fetchImpl: this.options.fetchImpl,
+      });
     } catch (err) {
       this.rigBadgeEl.textContent = 'CATALOG ERROR';
       this.leftBodyEl.innerHTML = `<div class="studio-error-note">${escapeHtml(
@@ -1196,6 +1219,7 @@ export class RibcageStudioApp {
   private syncToolbarButtons(): void {
     this.undoBtnEl.disabled = !this.canUndo();
     this.redoBtnEl.disabled = !this.canRedo();
+    this.exportUrdfBtnEl.disabled = !this.spec;
     this.translateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'translate'));
     this.rotateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'rotate'));
     this.snapBtnEl.setAttribute('aria-pressed', String(this.snapEnabled));
@@ -1372,7 +1396,12 @@ export class RibcageStudioApp {
 
     const hasActiveFilter =
       this.catalogCategory !== 'all' || this.catalogSearchQuery.trim().length > 0;
-    const sourceBadge = this.catalog.source === 'api' ? 'LOCAL API' : 'BUNDLED';
+    const sourceBadge =
+      this.catalog.source === 'api'
+        ? 'LOCAL API'
+        : this.catalog.source === 'remote'
+          ? 'REMOTE'
+          : 'BUNDLED';
 
     if (filtered.length === 0) {
       const empty = createEl('div', 'studio-catalog-empty');
@@ -2465,15 +2494,17 @@ export class RibcageStudioApp {
     return card;
   }
 
-  // ==================== MODALS (IMPORT / EXPORT / PYTHON) ====================
+  // ==================== MODALS (IMPORT / EXPORT / URDF / PYTHON) ====================
 
   private openModal(mode: Exclude<ModalMode, null>): void {
     this.modalMode = mode;
+    this.urdfModalSeq += 1;
     this.renderModal();
   }
 
   private closeModal(): void {
     this.modalMode = null;
+    this.urdfModalSeq += 1;
     this.modalRootEl.innerHTML = '';
   }
 
@@ -2490,6 +2521,7 @@ export class RibcageStudioApp {
     const modal = createEl('div', 'studio-modal');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('data-modal', this.modalMode);
 
     const head = createEl('div', 'studio-modal-head');
     const titleText =
@@ -2497,9 +2529,13 @@ export class RibcageStudioApp {
         ? 'COPY AS PYTHON · RIBCAGE RIG BUILDER'
         : this.modalMode === 'export'
           ? 'EXPORT RIG.SPEC.V1 JSON'
-          : 'IMPORT RIG.SPEC.V1 JSON';
-    const closeBtn = createEl('button', 'st-btn is-sm', 'Close (Esc)');
+          : this.modalMode === 'urdf'
+            ? 'EXPORT URDF · JOINED PHYSICS DESCRIPTION'
+            : 'IMPORT RIG.SPEC.V1 JSON';
+    const closeBtn = createEl('button', 'st-btn is-sm', '× Close (Esc)');
     closeBtn.type = 'button';
+    closeBtn.setAttribute('data-action', 'modal-close');
+    closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.addEventListener('click', () => this.closeModal());
     head.append(createEl('span', 'studio-modal-title', titleText), closeBtn);
 
@@ -2507,7 +2543,9 @@ export class RibcageStudioApp {
     const foot = createEl('div', 'studio-modal-foot');
     const footRight = createEl('div', 'studio-modal-foot-right');
 
-    if (this.modalMode === 'python' && this.spec) {
+    if (this.modalMode === 'urdf' && this.spec) {
+      this.renderUrdfModalContent(body, foot, footRight, this.spec, this.urdfModalSeq);
+    } else if (this.modalMode === 'python' && this.spec) {
       const code = generateRigPythonCode(this.spec);
       body.appendChild(
         createEl(
@@ -2647,6 +2685,263 @@ export class RibcageStudioApp {
     modal.append(head, body, foot);
     backdrop.appendChild(modal);
     this.modalRootEl.appendChild(backdrop);
+  }
+
+  private renderUrdfModalContent(
+    body: HTMLElement,
+    foot: HTMLElement,
+    footRight: HTMLElement,
+    spec: RigSpec,
+    seq: number,
+  ): void {
+    body.appendChild(
+      createEl(
+        'div',
+        'studio-modal-hint',
+        '100% client-side physics-grade URDF export — preserves inertials, collisions, visuals, articulated joints, custom TF frames, and recursive mounts.',
+      ),
+    );
+
+    // 1. Live physics & structure summary container
+    const summaryBox = createEl('div', 'studio-urdf-summary');
+    summaryBox.setAttribute('data-urdf-summary', 'true');
+    const summaryLineEl = createEl('div', 'studio-urdf-summary-line', 'Composing joined URDF…');
+    const synthNoteEl = createEl('div', 'studio-urdf-synth-note');
+    synthNoteEl.style.display = 'none';
+    summaryBox.append(summaryLineEl, synthNoteEl);
+    body.appendChild(summaryBox);
+
+    // 2. Mesh format toggle row
+    const formatRow = createEl('div', 'studio-urdf-format-row');
+    formatRow.appendChild(createEl('span', 'studio-urdf-format-label', 'MESH FORMAT'));
+    const formatGroup = createEl('div', 'studio-tool-group');
+
+    const stlBtn = createEl('button', 'st-btn', 'STL / Original (ROS · MuJoCo)');
+    stlBtn.type = 'button';
+    stlBtn.setAttribute('data-urdf-format', 'stl');
+
+    const glbBtn = createEl('button', 'st-btn', 'GLB (Compact)');
+    glbBtn.type = 'button';
+    glbBtn.setAttribute('data-urdf-format', 'glb');
+
+    formatGroup.append(stlBtn, glbBtn);
+    const meshExtMetaEl = createEl('span', 'studio-section-meta');
+    formatRow.append(formatGroup, meshExtMetaEl);
+    body.appendChild(formatRow);
+
+    // 3. Status / Progress / Error slot
+    const statusSlot = createEl('div', 'studio-urdf-status-slot');
+    body.appendChild(statusSlot);
+
+    // 4. Collapsible XML preview (<details>)
+    const detailsEl = document.createElement('details');
+    detailsEl.className = 'studio-urdf-preview';
+    detailsEl.open = true;
+    const previewSummaryEl = document.createElement('summary');
+    previewSummaryEl.className = 'studio-urdf-preview-summary';
+    previewSummaryEl.textContent = 'XML PREVIEW';
+    const preEl = createEl('pre', 'studio-urdf-code');
+    const codeEl = document.createElement('code');
+    codeEl.textContent = '<!-- Composing joined URDF… -->';
+    preEl.appendChild(codeEl);
+    detailsEl.append(previewSummaryEl, preEl);
+    body.appendChild(detailsEl);
+
+    // 5. Footer metadata & primary export buttons
+    const footMetaEl = createEl('span', 'studio-section-meta', 'Composing…');
+    foot.appendChild(footMetaEl);
+
+    const copyBtn = createEl('button', 'st-btn', 'Copy XML');
+    copyBtn.type = 'button';
+    copyBtn.setAttribute('data-action', 'urdf-copy-xml');
+    copyBtn.disabled = true;
+
+    const downloadUrdfBtn = createEl('button', 'st-btn', 'Download .urdf');
+    downloadUrdfBtn.type = 'button';
+    downloadUrdfBtn.setAttribute('data-action', 'urdf-download-xml');
+    downloadUrdfBtn.disabled = true;
+
+    const downloadZipBtn = createEl('button', 'st-btn is-accent', 'Download .zip (URDF + Meshes)');
+    downloadZipBtn.type = 'button';
+    downloadZipBtn.setAttribute('data-action', 'urdf-download-zip');
+    downloadZipBtn.disabled = true;
+
+    footRight.append(copyBtn, downloadUrdfBtn, downloadZipBtn);
+
+    let rawJoined: JoinedUrdfResult | null = null;
+    let formattedJoined: JoinedUrdfResult | null = null;
+    let isBundling = false;
+
+    const syncFormatToggleButtons = (): void => {
+      const isStl = this.urdfExportFormat === 'stl';
+      stlBtn.classList.toggle('is-active', isStl);
+      stlBtn.setAttribute('aria-pressed', String(isStl));
+      glbBtn.classList.toggle('is-active', !isStl);
+      glbBtn.setAttribute('aria-pressed', String(!isStl));
+    };
+
+    const renderFormattedView = (): void => {
+      syncFormatToggleButtons();
+      if (!rawJoined) return;
+      formattedJoined = applyMeshExportFormat(rawJoined, this.urdfExportFormat);
+      const { summary, meshes, urdfXml } = formattedJoined;
+
+      const extCounts = new Map<string, number>();
+      for (const m of meshes) {
+        const dot = m.archivePath.lastIndexOf('.');
+        const ext = dot >= 0 ? m.archivePath.slice(dot).toLowerCase() : `.${m.format}`;
+        extCounts.set(ext, (extCounts.get(ext) ?? 0) + 1);
+      }
+      const extLabel =
+        extCounts.size > 0
+          ? Array.from(extCounts.entries())
+              .map(([ext, count]) => `${count} ${ext}`)
+              .join(' · ')
+          : 'no external meshes';
+
+      summaryLineEl.textContent =
+        `${summary.linkCount} links · ${summary.jointCount} joints · ` +
+        `${summary.actuatedJointCount} actuated · ${summary.inertialCount} inertials · ` +
+        `${summary.collisionCount} collisions · ${summary.meshCount} meshes`;
+      meshExtMetaEl.textContent = extLabel;
+
+      if (summary.synthesizedRigs.length > 0) {
+        synthNoteEl.style.display = 'block';
+        synthNoteEl.textContent = `Synthesized URDF for ${summary.synthesizedRigs.join(', ')} (computed inertial tensors & mesh refs)`;
+      } else {
+        synthNoteEl.style.display = 'none';
+      }
+
+      const lineCount = urdfXml.split('\n').length - 1;
+      previewSummaryEl.textContent = `XML PREVIEW · ${lineCount} lines · ${formatBytes(urdfXml.length)}`;
+      codeEl.textContent = urdfXml;
+
+      footMetaEl.textContent = `${formatBytes(urdfXml.length)} · URDF 1.0 · ${
+        this.urdfExportFormat === 'stl' ? 'STL / Original' : 'GLB'
+      }`;
+
+      copyBtn.disabled = isBundling;
+      downloadUrdfBtn.disabled = isBundling;
+      downloadZipBtn.disabled = isBundling;
+    };
+
+    stlBtn.addEventListener('click', () => {
+      if (isBundling) return;
+      this.urdfExportFormat = 'stl';
+      renderFormattedView();
+    });
+
+    glbBtn.addEventListener('click', () => {
+      if (isBundling) return;
+      this.urdfExportFormat = 'glb';
+      renderFormattedView();
+    });
+
+    copyBtn.addEventListener('click', () => {
+      if (!formattedJoined) return;
+      const xmlText = formattedJoined.urdfXml;
+      void copyTextToClipboard(xmlText).then(() => {
+        if (this.urdfModalSeq !== seq) return;
+        copyBtn.textContent = 'COPIED ✓';
+        this.showToast('Joined URDF XML copied to clipboard');
+        setTimeout(() => {
+          if (this.urdfModalSeq === seq) {
+            copyBtn.textContent = 'Copy XML';
+          }
+        }, 1500);
+      });
+    });
+
+    downloadUrdfBtn.addEventListener('click', () => {
+      if (!formattedJoined) return;
+      const filename = `${formattedJoined.robotName}.urdf`;
+      const blob = new Blob([formattedJoined.urdfXml], { type: 'application/xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.showToast(`Downloaded ${filename}`);
+    });
+
+    downloadZipBtn.addEventListener('click', () => {
+      if (!rawJoined || isBundling) return;
+      isBundling = true;
+      copyBtn.disabled = true;
+      downloadUrdfBtn.disabled = true;
+      downloadZipBtn.disabled = true;
+      stlBtn.disabled = true;
+      glbBtn.disabled = true;
+      statusSlot.innerHTML = '';
+
+      const progressEl = createEl('div', 'studio-urdf-progress', 'Preparing ZIP bundle…');
+      statusSlot.appendChild(progressEl);
+
+      void bundleJoinedUrdfZip(rawJoined, {
+        format: this.urdfExportFormat,
+        fetchImpl: this.options.fetchImpl,
+        onProgress: (p) => {
+          if (this.urdfModalSeq !== seq) return;
+          progressEl.textContent = p.message;
+        },
+      })
+        .then((bundle) => {
+          if (this.urdfModalSeq !== seq) return;
+          const zipBuffer = bundle.zipBytes.buffer.slice(
+            bundle.zipBytes.byteOffset,
+            bundle.zipBytes.byteOffset + bundle.zipBytes.byteLength,
+          ) as ArrayBuffer;
+          const blob = new Blob([zipBuffer], { type: 'application/zip' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = bundle.filename;
+          a.click();
+          URL.revokeObjectURL(url);
+          statusSlot.innerHTML = '';
+          this.showToast(
+            `Downloaded ${bundle.filename} (${bundle.entryPaths.length} files, ${formatBytes(bundle.zipBytes.byteLength)})`,
+          );
+        })
+        .catch((err) => {
+          if (this.urdfModalSeq !== seq) return;
+          statusSlot.innerHTML = `<div class="studio-error-note">${escapeHtml(
+            err instanceof Error ? err.message : String(err),
+          )}</div>`;
+          this.showToast('URDF ZIP export failed', { variant: 'error' });
+        })
+        .finally(() => {
+          if (this.urdfModalSeq !== seq) return;
+          isBundling = false;
+          stlBtn.disabled = false;
+          glbBtn.disabled = false;
+          renderFormattedView();
+        });
+    });
+
+    syncFormatToggleButtons();
+
+    void composeJoinedUrdfForSpec(spec, {
+      catalog: this.catalog,
+      fetchImpl: this.options.fetchImpl,
+      onProgress: (msg) => {
+        if (this.urdfModalSeq !== seq) return;
+        summaryLineEl.textContent = msg;
+      },
+    })
+      .then((result) => {
+        if (this.urdfModalSeq !== seq) return;
+        rawJoined = result;
+        renderFormattedView();
+      })
+      .catch((err) => {
+        if (this.urdfModalSeq !== seq) return;
+        summaryLineEl.textContent = 'Failed to compose URDF';
+        statusSlot.innerHTML = `<div class="studio-error-note">${escapeHtml(
+          err instanceof Error ? err.message : String(err),
+        )}</div>`;
+      });
   }
 
   private showToast(
