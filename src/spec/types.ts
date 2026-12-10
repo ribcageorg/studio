@@ -1,45 +1,100 @@
 export type Vec3 = [number, number, number];
 
-export interface PrimitiveBodyBase {
-  name?: string;
-  link?: string;
+export type Rgba = [number, number, number, number];
+
+export type JointType = 'fixed' | 'revolute' | 'continuous' | 'prismatic';
+
+export interface JointSpec {
+  name: string;
+  joint_type: JointType;
+  parent: string;
+  child: string;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+  axis?: Vec3;
+  lower?: number | null;
+  upper?: number | null;
+  effort?: number | null;
+  velocity?: number | null;
+}
+
+export interface PrimitiveShapeBase {
   xyz?: Vec3;
   rpy_deg?: Vec3;
+  rgba?: Rgba;
+  name?: string;
+  shape_kind?: string;
 }
 
-export interface BoxPrimitiveBody extends PrimitiveBodyBase {
+export interface BoxPrimitiveShape extends PrimitiveShapeBase {
   kind: 'box';
   size: Vec3;
+  architectural?: boolean;
 }
 
-export interface CylinderPrimitiveBody extends PrimitiveBodyBase {
+export interface CylinderPrimitiveShape extends PrimitiveShapeBase {
   kind: 'cylinder';
   radius: number;
-  length: number;
+  height: number;
 }
 
-export interface SpherePrimitiveBody extends PrimitiveBodyBase {
+export interface SpherePrimitiveShape extends PrimitiveShapeBase {
   kind: 'sphere';
   radius: number;
 }
 
-export interface CapsulePrimitiveBody extends PrimitiveBodyBase {
+/** Legacy fallback shape supported alongside canonical box/cylinder/sphere. */
+export interface CapsulePrimitiveShape extends PrimitiveShapeBase {
   kind: 'capsule';
   radius: number;
-  length: number;
+  height: number;
 }
 
-export type PrimitiveBody =
-  | BoxPrimitiveBody
-  | CylinderPrimitiveBody
-  | SpherePrimitiveBody
-  | CapsulePrimitiveBody;
+export type PrimitiveShapeSpec =
+  | BoxPrimitiveShape
+  | CylinderPrimitiveShape
+  | SpherePrimitiveShape
+  | CapsulePrimitiveShape;
+
+export interface PrimitiveBodySpec {
+  link: string;
+  shape: PrimitiveShapeSpec;
+  xyz?: Vec3;
+  rpy_deg?: Vec3;
+  name?: string;
+  rgba?: Rgba | null;
+  collision?: boolean;
+  visual?: boolean;
+  mass?: number | null;
+  friction?: Vec3 | null;
+}
+
+export type PrimitiveBody = PrimitiveBodySpec;
 
 export type RigBase =
-  | { kind: 'preset'; preset: string }
-  | { kind: 'catalog'; id: string }
-  | { kind: 'urdf'; path: string }
-  | { kind: 'primitives'; bodies: PrimitiveBody[] };
+  | {
+      kind: 'preset';
+      ref: string;
+      kwargs?: Record<string, unknown>;
+      catalog_id?: string;
+      urdf_ref?: string;
+    }
+  | {
+      kind: 'catalog';
+      robot: string;
+    }
+  | {
+      kind: 'urdf';
+      path: string;
+      package_dirs?: Record<string, string>;
+      mjcf_path?: string;
+    }
+  | {
+      kind: 'primitives';
+      bodies: PrimitiveBodySpec[];
+      links?: string[];
+      joints?: JointSpec[];
+    };
 
 export interface RigFrame {
   name: string;
@@ -59,12 +114,29 @@ export interface RigMount {
 export interface ContractPort {
   port: string;
   type: string;
+  optional?: boolean;
 }
 
 export interface RigContract {
   name: string;
+  ref?: string;
   inputs: ContractPort[];
   outputs: ContractPort[];
+}
+
+export interface StructuredDriverSpec {
+  target: string;
+  kwargs: Record<string, unknown>;
+}
+
+export type DriverSpec = string | StructuredDriverSpec;
+
+export interface RigBoundsSpec {
+  length: number;
+  width: number;
+  height: number;
+  xyz: Vec3;
+  rpy_deg: Vec3;
 }
 
 export interface RigBounds {
@@ -72,8 +144,13 @@ export interface RigBounds {
   max: Vec3;
 }
 
+export type AssetCoordinateSystem = 'gltf_y_up' | 'ros_z_up';
+
 export interface RigAssets {
   glb?: string;
+  coordinate_system?: AssetCoordinateSystem;
+  source_hash?: string;
+  link_nodes?: string[];
   center?: Vec3;
   bounds?: RigBounds;
 }
@@ -85,25 +162,13 @@ export interface RigSpec {
   base: RigBase;
   frames: RigFrame[];
   mounts: RigMount[];
-  contract?: RigContract;
-  drivers?: Record<string, string>;
+  contract?: RigContract | null;
+  drivers?: Record<string, DriverSpec>;
   links?: string[];
   pose?: Record<string, number>;
-  assets?: RigAssets;
+  bounds?: RigBoundsSpec | null;
+  assets?: RigAssets | null;
 }
-
-export interface NormalizedPrimitiveBodyBase {
-  name?: string;
-  link?: string;
-  xyz: Vec3;
-  rpy_deg: Vec3;
-}
-
-export type NormalizedPrimitiveBody =
-  | (NormalizedPrimitiveBodyBase & { kind: 'box'; size: Vec3 })
-  | (NormalizedPrimitiveBodyBase & { kind: 'cylinder'; radius: number; length: number })
-  | (NormalizedPrimitiveBodyBase & { kind: 'sphere'; radius: number })
-  | (NormalizedPrimitiveBodyBase & { kind: 'capsule'; radius: number; length: number });
 
 export type WorldKey = 'mujoco' | 'real' | 'replay' | (string & {});
 

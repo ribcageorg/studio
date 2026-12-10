@@ -101,4 +101,78 @@ describe('RibcageFlowGraph world tab switching & declarative embedding', () => {
 
     unmount(container);
   });
+
+  it('renders structured { target, kwargs } drivers cleanly in go2_webrtc_mid360 specs without [object Object]', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const realShapedSpec = {
+      schema_version: 'rig.spec.v1' as const,
+      name: 'go2',
+      root_link: 'base',
+      base: { kind: 'preset' as const, ref: 'rigs.go2:go2_webrtc', catalog_id: 'go2' },
+      frames: [],
+      mounts: [
+        {
+          name: 'lidar',
+          parent: 'front_camera',
+          xyz: [-0.072703, 0.0, 0.0965] as [number, number, number],
+          rpy_deg: [0.0, 60.0, 0.0] as [number, number, number],
+          rig: {
+            schema_version: 'rig.spec.v1' as const,
+            name: 'mid360',
+            root_link: 'mid360_base',
+            base: {
+              kind: 'preset' as const,
+              ref: 'hardware.mid360.rig:mid360_rig',
+              kwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+            },
+            frames: [],
+            mounts: [],
+            drivers: {
+              mujoco: {
+                target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+                kwargs: { hz: 10.0, occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+              },
+            },
+            links: ['mid360_base', 'mid360_link'],
+            contract: {
+              name: 'Mid360Contract',
+              ref: 'hardware.mid360.contract:Mid360Contract',
+              inputs: [],
+              outputs: [{ port: 'scan', type: 'PointCloud' }],
+            },
+          },
+        },
+      ],
+      drivers: {
+        mujoco: 'hardware.go2.mujoco:MujocoGo2WebRtc',
+      },
+      links: ['base', 'front_camera'],
+      contract: {
+        name: 'Go2WebRtcContract',
+        ref: 'hardware.go2.contracts:Go2WebRtcContract',
+        inputs: [{ port: 'cmd_vel', type: 'Twist' }],
+        outputs: [
+          { port: 'odom', type: 'Pose' },
+          { port: 'front_camera', type: 'Image', optional: true },
+        ],
+      },
+    };
+
+    const flow = new RibcageFlowGraph(host, {
+      spec: realShapedSpec,
+      world: 'mujoco',
+    });
+    await flush();
+
+    const driversSlot = host.querySelector<HTMLElement>('[data-slot="drivers"]')!;
+    expect(driversSlot.textContent).toContain('MujocoGo2WebRtc');
+    expect(driversSlot.textContent).toContain('hardware.go2.mujoco');
+    expect(driversSlot.textContent).toContain('MujocoMid360Sensor');
+    expect(driversSlot.textContent).toContain('hardware.mid360.mujoco');
+    expect(driversSlot.textContent).not.toContain('[object Object]');
+
+    flow.destroy();
+  });
 });

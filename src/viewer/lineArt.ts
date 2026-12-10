@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { rosSizeToThreeSize, rosTransformToThreeMatrix } from '../spec/coords';
-import type { PrimitiveBody, RigSpec } from '../spec/types';
+import type { PrimitiveBodySpec, PrimitiveShapeSpec, RigSpec, Vec3 } from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
 
 export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed';
@@ -121,20 +121,93 @@ export function attachSmoothNormals(geometry: THREE.BufferGeometry): void {
   geometry.setAttribute('aSmoothNormal', new THREE.BufferAttribute(smoothArray, 3));
 }
 
-function createPrimitiveGeometry(body: PrimitiveBody): THREE.BufferGeometry {
-  switch (body.kind) {
+interface LegacyFlatPrimitiveBody {
+  kind: 'box' | 'cylinder' | 'sphere' | 'capsule';
+  size?: Vec3;
+  radius?: number;
+  height?: number;
+  length?: number;
+  xyz?: Vec3;
+  rpy_deg?: Vec3;
+  name?: string;
+  link?: string;
+  visual?: boolean;
+}
+
+const ROS_TO_GLTF_WRAPPER_NAME = 'ros_z_up_to_gltf_y_up';
+const GLTF_TO_ROS_ROT_X = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+
+function hasAncestorNamed(node: THREE.Object3D, name: string): boolean {
+  let cur = node.parent;
+  while (cur) {
+    if (cur.name.trim() === name) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+/**
+ * Extracts a named GLB link's world transform in Three.js Y-up conjugated basis (`C * T_ros * C^-1`).
+ *
+ * - Legacy wrapped exports place links under `ros_z_up_to_gltf_y_up` (`Rx(-90 deg)` = `C`),
+ *   so `node.matrixWorld = C * T_ros`; right-multiplying by `C^-1 = Rx(+90 deg)` yields the
+ *   pure Three.js Y-up basis expected by `computeFrameTransformsThree` and sub-rig mounts.
+ * - Pure glTF 2.0 Y-up conjugated exports have no such wrapper ancestor, so `node.matrixWorld`
+ *   is already `C * T_ros * C^-1` and is used directly with zero extra rotation.
+ */
+function extractGlbLinkTransform(node: THREE.Object3D): THREE.Matrix4 {
+  const mat = node.matrixWorld.clone();
+  if (hasAncestorNamed(node, ROS_TO_GLTF_WRAPPER_NAME)) {
+    mat.multiply(GLTF_TO_ROS_ROT_X);
+  }
+  return mat;
+}
+
+function resolveBodyShape(
+  body: PrimitiveBodySpec | LegacyFlatPrimitiveBody,
+): PrimitiveShapeSpec | null {
+  if ('shape' in body && body.shape) {
+    return body.shape;
+  }
+  const flat = body as LegacyFlatPrimitiveBody;
+  switch (flat.kind) {
+    case 'box':
+      return flat.size ? { kind: 'box', size: flat.size } : null;
+    case 'cylinder': {
+      const height = flat.height ?? flat.length;
+      return flat.radius !== undefined && height !== undefined
+        ? { kind: 'cylinder', radius: flat.radius, height }
+        : null;
+    }
+    case 'sphere':
+      return flat.radius !== undefined ? { kind: 'sphere', radius: flat.radius } : null;
+    case 'capsule': {
+      const height = flat.height ?? flat.length;
+      return flat.radius !== undefined && height !== undefined
+        ? { kind: 'capsule', radius: flat.radius, height }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function createPrimitiveShapeGeometry(shape: PrimitiveShapeSpec): THREE.BufferGeometry {
+  switch (shape.kind) {
     case 'box': {
-      const [sx, sy, sz] = rosSizeToThreeSize(body.size);
+      const [sx, sy, sz] = rosSizeToThreeSize(shape.size);
       return new THREE.BoxGeometry(sx, sy, sz);
     }
     case 'cylinder':
       // ROS +Z axis maps to Three.js +Y axis, which matches CylinderGeometry default
-      return new THREE.CylinderGeometry(body.radius, body.radius, body.length, 28, 1);
+      return new THREE.CylinderGeometry(shape.radius, shape.radius, shape.height, 28, 1);
     case 'sphere':
-      return new THREE.SphereGeometry(body.radius, 22, 16);
+      return new THREE.SphereGeometry(shape.radius, 22, 16);
     case 'capsule': {
-      const straightLength = Math.max(0.001, body.length - 2 * body.radius);
-      return new THREE.CapsuleGeometry(body.radius, straightLength, 8, 20);
+      const straightLength = Math.max(0.001, shape.height - 2 * shape.radius);
+      return new THREE.CapsuleGeometry(shape.radius, straightLength, 8, 20);
     }
   }
 }
@@ -237,7 +310,7 @@ function resolveGlbLinkName(
   let cur: THREE.Object3D | null = node;
   while (cur) {
     const name = cur.name.trim();
-    if (name && cur !== glbRoot) {
+    if (name && name !== ROS_TO_GLTF_WRAPPER_NAME && cur !== glbRoot) {
       return name;
     }
     if (cur === glbRoot) break;
@@ -274,7 +347,11 @@ export async function buildLineArtRigVisual(
   const mats = createLineArtMaterials(palette, isSubRig);
   disposables.push(mats.fillMat, mats.hullMat, mats.edgeMat);
 
-  const knownLinks = spec.links && spec.links.length > 0 ? new Set(spec.links) : undefined;
+  const knownLinkList = [
+    ...(spec.links ?? []),
+    ...(spec.assets?.link_nodes ?? []),
+  ];
+  const knownLinks = knownLinkList.length > 0 ? new Set(knownLinkList) : undefined;
   let builtFromGlb = false;
 
   if (spec.assets?.glb) {
@@ -284,8 +361,12 @@ export async function buildLineArtRigVisual(
       const glbLinkTransforms = new Map<string, THREE.Matrix4>();
       glbRoot.traverse((child) => {
         const nodeName = child.name.trim();
-        if (nodeName.length > 0 && !glbLinkTransforms.has(nodeName)) {
-          glbLinkTransforms.set(nodeName, child.matrixWorld.clone());
+        if (
+          nodeName.length > 0 &&
+          nodeName !== ROS_TO_GLTF_WRAPPER_NAME &&
+          !glbLinkTransforms.has(nodeName)
+        ) {
+          glbLinkTransforms.set(nodeName, extractGlbLinkTransform(child));
         }
         if ((child as THREE.Mesh).isMesh) {
           const srcMesh = child as THREE.Mesh;
@@ -318,11 +399,20 @@ export async function buildLineArtRigVisual(
 
   if (!builtFromGlb && spec.base.kind === 'primitives' && spec.base.bodies.length > 0) {
     for (const body of spec.base.bodies) {
-      const geo = createPrimitiveGeometry(body);
+      if (body.visual === false) continue;
+      const shape = resolveBodyShape(body);
+      if (!shape) continue;
+
+      const geo = createPrimitiveShapeGeometry(shape);
       const bodyGroup = new THREE.Group();
-      const bodyName = body.name?.trim();
+      const bodyName = body.name?.trim() || shape.name?.trim() || undefined;
+      const linkTag = bodyName || body.link?.trim() || undefined;
       if (bodyName) bodyGroup.name = bodyName;
+
       const mat = rosTransformToThreeMatrix(body.xyz ?? [0, 0, 0], body.rpy_deg ?? [0, 0, 0]);
+      if (shape.xyz || shape.rpy_deg) {
+        mat.multiply(rosTransformToThreeMatrix(shape.xyz ?? [0, 0, 0], shape.rpy_deg ?? [0, 0, 0]));
+      }
       bodyGroup.matrixAutoUpdate = false;
       bodyGroup.matrix.copy(mat);
       bodyGroup.matrixWorldNeedsUpdate = true;
@@ -339,7 +429,7 @@ export async function buildLineArtRigVisual(
         pickMeshes,
         disposables,
         20,
-        bodyName || undefined,
+        linkTag,
       );
       group.add(bodyGroup);
     }

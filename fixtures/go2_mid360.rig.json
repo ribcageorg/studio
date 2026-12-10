@@ -8,273 +8,333 @@
       {
         "name": "torso_chassis",
         "link": "base",
-        "kind": "box",
-        "size": [0.38, 0.19, 0.1],
+        "shape": {
+          "kind": "box",
+          "size": [0.38, 0.19, 0.1]
+        },
         "xyz": [0.0, 0.0, 0.0],
         "rpy_deg": [0, 0, 0]
       },
       {
         "name": "torso_top_rail",
         "link": "base",
-        "kind": "box",
-        "size": [0.32, 0.145, 0.022],
+        "shape": {
+          "kind": "box",
+          "size": [0.32, 0.145, 0.022]
+        },
         "xyz": [-0.01, 0.0, 0.058],
         "rpy_deg": [0, 0, 0]
       },
       {
         "name": "torso_belly_plate",
         "link": "base",
-        "kind": "box",
-        "size": [0.3, 0.15, 0.016],
+        "shape": {
+          "kind": "box",
+          "size": [0.3, 0.15, 0.016]
+        },
         "xyz": [0.0, 0.0, -0.056],
         "rpy_deg": [0, 0, 0]
       },
       {
         "name": "rear_battery_pack",
         "link": "base",
-        "kind": "box",
-        "size": [0.09, 0.156, 0.088],
+        "shape": {
+          "kind": "box",
+          "size": [0.09, 0.156, 0.088]
+        },
         "xyz": [-0.215, 0.0, -0.004],
         "rpy_deg": [0, 0, 0]
       },
       {
         "name": "head_brow",
         "link": "base",
-        "kind": "box",
-        "size": [0.1, 0.148, 0.086],
+        "shape": {
+          "kind": "box",
+          "size": [0.1, 0.148, 0.086]
+        },
         "xyz": [0.225, 0.0, 0.012],
         "rpy_deg": [0, 8, 0]
       },
       {
         "name": "head_nose",
         "link": "base",
-        "kind": "box",
-        "size": [0.072, 0.122, 0.056],
+        "shape": {
+          "kind": "box",
+          "size": [0.072, 0.122, 0.056]
+        },
         "xyz": [0.285, 0.0, -0.004],
         "rpy_deg": [0, 14, 0]
       },
       {
         "name": "front_camera_housing",
         "link": "front_camera",
-        "kind": "box",
-        "size": [0.036, 0.074, 0.028],
+        "shape": {
+          "kind": "box",
+          "size": [0.036, 0.074, 0.028]
+        },
         "xyz": [0.295, 0.0, 0.032],
         "rpy_deg": [0, 0, 0]
       },
       {
         "name": "front_chin_sensor",
         "link": "base",
-        "kind": "cylinder",
-        "radius": 0.024,
-        "length": 0.036,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.024,
+          "height": 0.036
+        },
         "xyz": [0.312, 0.0, -0.016],
         "rpy_deg": [0, 90, 0]
       },
-
       {
         "name": "fl_hip_motor",
         "link": "FL_hip",
-        "kind": "cylinder",
-        "radius": 0.044,
-        "length": 0.078,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.044,
+          "height": 0.078
+        },
         "xyz": [0.193, 0.082, 0.0],
         "rpy_deg": [0, 90, 0]
       },
       {
         "name": "fl_shoulder_motor",
         "link": "FL_thigh",
-        "kind": "cylinder",
-        "radius": 0.046,
-        "length": 0.046,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.046,
+          "height": 0.046
+        },
         "xyz": [0.193, 0.136, 0.0],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "fl_thigh",
         "link": "FL_thigh",
-        "kind": "box",
-        "size": [0.044, 0.032, 0.213],
+        "shape": {
+          "kind": "box",
+          "size": [0.044, 0.032, 0.213]
+        },
         "xyz": [0.143, 0.14, -0.094],
         "rpy_deg": [0, 28, 0]
       },
       {
         "name": "fl_knee_joint",
         "link": "FL_calf",
-        "kind": "cylinder",
-        "radius": 0.024,
-        "length": 0.036,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.024,
+          "height": 0.036
+        },
         "xyz": [0.093, 0.14, -0.188],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "fl_calf",
         "link": "FL_calf",
-        "kind": "box",
-        "size": [0.025, 0.021, 0.205],
+        "shape": {
+          "kind": "box",
+          "size": [0.025, 0.021, 0.205]
+        },
         "xyz": [0.136, 0.14, -0.285],
         "rpy_deg": [0, -24, 0]
       },
       {
         "name": "fl_foot",
         "link": "FL_foot",
-        "kind": "sphere",
-        "radius": 0.022,
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.022
+        },
         "xyz": [0.18, 0.14, -0.383],
         "rpy_deg": [0, 0, 0]
       },
-
       {
         "name": "fr_hip_motor",
         "link": "FR_hip",
-        "kind": "cylinder",
-        "radius": 0.044,
-        "length": 0.078,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.044,
+          "height": 0.078
+        },
         "xyz": [0.193, -0.082, 0.0],
         "rpy_deg": [0, 90, 0]
       },
       {
         "name": "fr_shoulder_motor",
         "link": "FR_thigh",
-        "kind": "cylinder",
-        "radius": 0.046,
-        "length": 0.046,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.046,
+          "height": 0.046
+        },
         "xyz": [0.193, -0.136, 0.0],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "fr_thigh",
         "link": "FR_thigh",
-        "kind": "box",
-        "size": [0.044, 0.032, 0.213],
+        "shape": {
+          "kind": "box",
+          "size": [0.044, 0.032, 0.213]
+        },
         "xyz": [0.143, -0.14, -0.094],
         "rpy_deg": [0, 28, 0]
       },
       {
         "name": "fr_knee_joint",
         "link": "FR_calf",
-        "kind": "cylinder",
-        "radius": 0.024,
-        "length": 0.036,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.024,
+          "height": 0.036
+        },
         "xyz": [0.093, -0.14, -0.188],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "fr_calf",
         "link": "FR_calf",
-        "kind": "box",
-        "size": [0.025, 0.021, 0.205],
+        "shape": {
+          "kind": "box",
+          "size": [0.025, 0.021, 0.205]
+        },
         "xyz": [0.136, -0.14, -0.285],
         "rpy_deg": [0, -24, 0]
       },
       {
         "name": "fr_foot",
         "link": "FR_foot",
-        "kind": "sphere",
-        "radius": 0.022,
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.022
+        },
         "xyz": [0.18, -0.14, -0.383],
         "rpy_deg": [0, 0, 0]
       },
-
       {
         "name": "rl_hip_motor",
         "link": "RL_hip",
-        "kind": "cylinder",
-        "radius": 0.044,
-        "length": 0.078,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.044,
+          "height": 0.078
+        },
         "xyz": [-0.193, 0.082, 0.0],
         "rpy_deg": [0, 90, 0]
       },
       {
         "name": "rl_shoulder_motor",
         "link": "RL_thigh",
-        "kind": "cylinder",
-        "radius": 0.046,
-        "length": 0.046,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.046,
+          "height": 0.046
+        },
         "xyz": [-0.193, 0.136, 0.0],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "rl_thigh",
         "link": "RL_thigh",
-        "kind": "box",
-        "size": [0.044, 0.032, 0.213],
+        "shape": {
+          "kind": "box",
+          "size": [0.044, 0.032, 0.213]
+        },
         "xyz": [-0.243, 0.14, -0.094],
         "rpy_deg": [0, 28, 0]
       },
       {
         "name": "rl_knee_joint",
         "link": "RL_calf",
-        "kind": "cylinder",
-        "radius": 0.024,
-        "length": 0.036,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.024,
+          "height": 0.036
+        },
         "xyz": [-0.293, 0.14, -0.188],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "rl_calf",
         "link": "RL_calf",
-        "kind": "box",
-        "size": [0.025, 0.021, 0.205],
+        "shape": {
+          "kind": "box",
+          "size": [0.025, 0.021, 0.205]
+        },
         "xyz": [-0.25, 0.14, -0.285],
         "rpy_deg": [0, -24, 0]
       },
       {
         "name": "rl_foot",
         "link": "RL_foot",
-        "kind": "sphere",
-        "radius": 0.022,
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.022
+        },
         "xyz": [-0.206, 0.14, -0.383],
         "rpy_deg": [0, 0, 0]
       },
-
       {
         "name": "rr_hip_motor",
         "link": "RR_hip",
-        "kind": "cylinder",
-        "radius": 0.044,
-        "length": 0.078,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.044,
+          "height": 0.078
+        },
         "xyz": [-0.193, -0.082, 0.0],
         "rpy_deg": [0, 90, 0]
       },
       {
         "name": "rr_shoulder_motor",
         "link": "RR_thigh",
-        "kind": "cylinder",
-        "radius": 0.046,
-        "length": 0.046,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.046,
+          "height": 0.046
+        },
         "xyz": [-0.193, -0.136, 0.0],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "rr_thigh",
         "link": "RR_thigh",
-        "kind": "box",
-        "size": [0.044, 0.032, 0.213],
+        "shape": {
+          "kind": "box",
+          "size": [0.044, 0.032, 0.213]
+        },
         "xyz": [-0.243, -0.14, -0.094],
         "rpy_deg": [0, 28, 0]
       },
       {
         "name": "rr_knee_joint",
         "link": "RR_calf",
-        "kind": "cylinder",
-        "radius": 0.024,
-        "length": 0.036,
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.024,
+          "height": 0.036
+        },
         "xyz": [-0.293, -0.14, -0.188],
         "rpy_deg": [90, 0, 0]
       },
       {
         "name": "rr_calf",
         "link": "RR_calf",
-        "kind": "box",
-        "size": [0.025, 0.021, 0.205],
+        "shape": {
+          "kind": "box",
+          "size": [0.025, 0.021, 0.205]
+        },
         "xyz": [-0.25, -0.14, -0.285],
         "rpy_deg": [0, -24, 0]
       },
       {
         "name": "rr_foot",
         "link": "RR_foot",
-        "kind": "sphere",
-        "radius": 0.022,
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.022
+        },
         "xyz": [-0.206, -0.14, -0.383],
         "rpy_deg": [0, 0, 0]
       }
@@ -310,50 +370,62 @@
             {
               "name": "mount_bracket_stem",
               "link": "mid360_base",
-              "kind": "box",
-              "size": [0.036, 0.048, 0.032],
+              "shape": {
+                "kind": "box",
+                "size": [0.036, 0.048, 0.032]
+              },
               "xyz": [-0.012, 0.0, -0.04],
               "rpy_deg": [0, 0, 0]
             },
             {
               "name": "mount_plate",
               "link": "mid360_base",
-              "kind": "box",
-              "size": [0.074, 0.074, 0.012],
+              "shape": {
+                "kind": "box",
+                "size": [0.074, 0.074, 0.012]
+              },
               "xyz": [0.0, 0.0, -0.022],
               "rpy_deg": [0, 0, 0]
             },
             {
               "name": "housing_base",
               "link": "mid360_base",
-              "kind": "box",
-              "size": [0.07, 0.07, 0.024],
+              "shape": {
+                "kind": "box",
+                "size": [0.07, 0.07, 0.024]
+              },
               "xyz": [0.0, 0.0, -0.004],
               "rpy_deg": [0, 0, 0]
             },
             {
               "name": "optical_window",
               "link": "mid360_base",
-              "kind": "cylinder",
-              "radius": 0.035,
-              "length": 0.032,
+              "shape": {
+                "kind": "cylinder",
+                "radius": 0.035,
+                "height": 0.032
+              },
               "xyz": [0.0, 0.0, 0.024],
               "rpy_deg": [0, 0, 0]
             },
             {
               "name": "top_crown",
               "link": "mid360_base",
-              "kind": "cylinder",
-              "radius": 0.031,
-              "length": 0.012,
+              "shape": {
+                "kind": "cylinder",
+                "radius": 0.031,
+                "height": 0.012
+              },
               "xyz": [0.0, 0.0, 0.044],
               "rpy_deg": [0, 0, 0]
             },
             {
               "name": "top_dome",
               "link": "mid360_base",
-              "kind": "sphere",
-              "radius": 0.028,
+              "shape": {
+                "kind": "sphere",
+                "radius": 0.028
+              },
               "xyz": [0.0, 0.0, 0.042],
               "rpy_deg": [0, 0, 0]
             }

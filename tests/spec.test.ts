@@ -13,6 +13,8 @@ import {
   threeQuatToRosRpyDeg,
 } from '../src/spec/coords';
 import {
+  formatDriverModule,
+  getDriverTarget,
   loadRigSpec,
   parseRigSpecJson,
   RigSpecError,
@@ -99,10 +101,322 @@ describe('rig.spec.v1 loader & validator', () => {
     expect(spec.assets?.glb).toBe('https://docs.ribcage.dev/rigs/go2/meshes/go2.glb');
   });
 
-  it('extracts concise shortDriverName from Python import paths', () => {
+  it('extracts concise driver targets, names, and modules from string and structured bindings', () => {
+    expect(getDriverTarget('hardware.go2.mujoco:MujocoGo2WebRtc')).toBe(
+      'hardware.go2.mujoco:MujocoGo2WebRtc',
+    );
+    expect(
+      getDriverTarget({
+        target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+        kwargs: { hz: 10.0 },
+      }),
+    ).toBe('hardware.mid360.mujoco:MujocoMid360Sensor');
+    expect(getDriverTarget(undefined)).toBeUndefined();
+    expect(getDriverTarget(null)).toBeUndefined();
+
     expect(shortDriverName('hardware.go2.mujoco:MujocoGo2WebRtc')).toBe('MujocoGo2WebRtc');
     expect(shortDriverName('ribcage.replay.ReplayDriver')).toBe('ReplayDriver');
+    expect(
+      shortDriverName({
+        target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+        kwargs: { hz: 10.0, occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+      }),
+    ).toBe('MujocoMid360Sensor');
     expect(shortDriverName(undefined)).toBe('unbound');
+
+    expect(formatDriverModule('hardware.go2.mujoco:MujocoGo2WebRtc')).toBe('hardware.go2.mujoco');
+    expect(
+      formatDriverModule({
+        target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+        kwargs: { hz: 10.0 },
+      }),
+    ).toBe('hardware.mid360.mujoco');
+    expect(formatDriverModule(undefined)).toBe('no driver bound for world');
+  });
+
+  it('validates canonical preset, catalog, urdf, and primitives bases plus legacy fallbacks', () => {
+    const presetSpec = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: {
+        kind: 'preset',
+        ref: 'rigs.go2:go2_webrtc',
+        kwargs: { standing: true },
+        catalog_id: 'go2',
+        urdf_ref: 'hardware/go2/go2.urdf',
+      },
+      frames: [],
+      mounts: [],
+      drivers: {},
+      links: ['base'],
+    });
+    expect(presetSpec.base).toEqual({
+      kind: 'preset',
+      ref: 'rigs.go2:go2_webrtc',
+      kwargs: { standing: true },
+      catalog_id: 'go2',
+      urdf_ref: 'hardware/go2/go2.urdf',
+    });
+
+    const legacyPreset = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'go2_legacy',
+      root_link: 'base',
+      base: { kind: 'preset', preset: 'rigs.go2:go2_webrtc' },
+    });
+    expect(legacyPreset.base).toEqual({ kind: 'preset', ref: 'rigs.go2:go2_webrtc' });
+
+    const catalogSpec = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'piper',
+      root_link: 'base_link',
+      base: { kind: 'catalog', robot: 'piper' },
+    });
+    expect(catalogSpec.base).toEqual({ kind: 'catalog', robot: 'piper' });
+
+    const legacyCatalog = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'panda_legacy',
+      root_link: 'panda_link0',
+      base: { kind: 'catalog', id: 'panda' },
+    });
+    expect(legacyCatalog.base).toEqual({ kind: 'catalog', robot: 'panda' });
+
+    const urdfSpec = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'custom_arm',
+      root_link: 'base_link',
+      base: {
+        kind: 'urdf',
+        path: 'robots/arm.urdf',
+        package_dirs: { arm_desc: '/opt/arm_desc' },
+        mjcf_path: 'robots/arm.xml',
+      },
+    });
+    expect(urdfSpec.base).toEqual({
+      kind: 'urdf',
+      path: 'robots/arm.urdf',
+      package_dirs: { arm_desc: '/opt/arm_desc' },
+      mjcf_path: 'robots/arm.xml',
+    });
+
+    const primSpec = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'rover',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base', 'wheel_fl'],
+        joints: [
+          {
+            name: 'wheel_fl_joint',
+            joint_type: 'continuous',
+            parent: 'base',
+            child: 'wheel_fl',
+            xyz: [0.2, 0.15, 0],
+            rpy_deg: [0, 0, 0],
+            axis: [0, 1, 0],
+            lower: null,
+            upper: null,
+          },
+        ],
+        bodies: [
+          {
+            link: 'base',
+            name: 'chassis',
+            shape: {
+              kind: 'box',
+              size: [0.5, 0.3, 0.1],
+              xyz: [0, 0, 0.05],
+              rpy_deg: [0, 0, 0],
+              rgba: [0.2, 0.4, 0.6, 1.0],
+              architectural: false,
+            },
+            xyz: [0, 0, 0],
+            rpy_deg: [0, 0, 0],
+            collision: true,
+            visual: true,
+            mass: 4.5,
+            friction: [1.0, 0.005, 0.0001],
+          },
+          {
+            link: 'wheel_fl',
+            shape: {
+              kind: 'cylinder',
+              radius: 0.08,
+              height: 0.04,
+            },
+            rgba: null,
+            mass: null,
+            friction: null,
+          },
+          // Legacy flat primitive fallback with cylinder length alias
+          {
+            name: 'legacy_mast',
+            link: 'base',
+            kind: 'cylinder',
+            radius: 0.02,
+            length: 0.25,
+            xyz: [0, 0, 0.2],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+      },
+    });
+    expect(primSpec.base.kind).toBe('primitives');
+    if (primSpec.base.kind === 'primitives') {
+      expect(primSpec.base.links).toEqual(['base', 'wheel_fl']);
+      expect(primSpec.base.joints).toHaveLength(1);
+      expect(primSpec.base.bodies).toHaveLength(3);
+      expect(primSpec.base.bodies[0]!.shape).toMatchObject({ kind: 'box', size: [0.5, 0.3, 0.1] });
+      expect(primSpec.base.bodies[1]!.shape).toEqual({
+        kind: 'cylinder',
+        radius: 0.08,
+        height: 0.04,
+      });
+      expect(primSpec.base.bodies[2]).toEqual({
+        link: 'base',
+        name: 'legacy_mast',
+        shape: { kind: 'cylinder', radius: 0.02, height: 0.25 },
+        xyz: [0, 0, 0.2],
+        rpy_deg: [0, 0, 0],
+      });
+    }
+  });
+
+  it('accepts nullable contract/assets/bounds and preserves extended rig.spec.v1 metadata', () => {
+    const nullables = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'minimal',
+      root_link: 'base',
+      base: { kind: 'catalog', robot: 'go2' },
+      frames: [],
+      mounts: [],
+      contract: null,
+      drivers: {},
+      links: ['base'],
+      bounds: null,
+      assets: null,
+    });
+    expect(nullables.contract).toBeUndefined();
+    expect(nullables.bounds).toBeUndefined();
+    expect(nullables.assets).toBeUndefined();
+
+    const go2RealBundle = validateRigSpec(
+      {
+        schema_version: 'rig.spec.v1',
+        name: 'go2',
+        root_link: 'base',
+        base: {
+          kind: 'preset',
+          ref: 'rigs.go2:go2_webrtc',
+          catalog_id: 'go2',
+        },
+        frames: [],
+        mounts: [
+          {
+            name: 'lidar',
+            parent: 'front_camera',
+            xyz: [-0.072703, 0.0, 0.0965],
+            rpy_deg: [0.0, 60.0, 0.0],
+            rig: {
+              schema_version: 'rig.spec.v1',
+              name: 'mid360',
+              root_link: 'mid360_base',
+              base: {
+                kind: 'preset',
+                ref: 'hardware.mid360.rig:mid360_rig',
+                kwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+                urdf_ref: 'hardware/mid360/data/urdf/mid360.urdf',
+              },
+              frames: [],
+              mounts: [],
+              drivers: {
+                mujoco: {
+                  target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+                  kwargs: { hz: 10.0, occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+                },
+              },
+              links: ['mid360_base', 'mid360_link'],
+              contract: {
+                name: 'Mid360Contract',
+                ref: 'hardware.mid360.contract:Mid360Contract',
+                inputs: [],
+                outputs: [{ port: 'scan', type: 'PointCloud' }],
+              },
+              assets: {
+                glb: 'go2_lidar.glb',
+                coordinate_system: 'gltf_y_up',
+                source_hash: 'e89f838905e57384b12312c8268243fc04e77637c744d3cccc858786afdde549',
+                link_nodes: ['mid360_base', 'mid360_link'],
+                center: [-0.004102, 0.030092, -0.000014],
+                bounds: {
+                  min: [-0.040298, 0.000086, -0.032391],
+                  max: [0.032093, 0.060097, 0.032364],
+                },
+              },
+            },
+          },
+        ],
+        drivers: {
+          mujoco: 'hardware.go2.mujoco:MujocoGo2WebRtc',
+        },
+        links: ['base', 'front_camera', 'go2.lidar.mid360_base', 'go2.lidar.mid360_link'],
+        contract: {
+          name: 'Go2WebRtcContract',
+          ref: 'hardware.go2.contracts:Go2WebRtcContract',
+          inputs: [{ port: 'cmd_vel', type: 'Twist' }],
+          outputs: [
+            { port: 'odom', type: 'Pose' },
+            { port: 'lidar', type: 'PointCloud' },
+            { port: 'front_camera', type: 'Image', optional: true },
+          ],
+        },
+        bounds: {
+          length: 0.73,
+          width: 0.32,
+          height: 0.39,
+          xyz: [-0.035, 0.0, -0.105],
+          rpy_deg: [0, 0, 0],
+        },
+        assets: {
+          glb: 'go2.glb',
+          coordinate_system: 'gltf_y_up',
+          source_hash: '4e105f42728dd97403b4aed2175b1b882f91d93b6e1c32776e585810ee35dd02',
+          link_nodes: ['base', 'front_camera'],
+          center: [-0.035663, -0.105486, -0.000001],
+          bounds: {
+            min: [-0.400763, -0.299413, -0.161703],
+            max: [0.329437, 0.08844, 0.161701],
+          },
+        },
+      },
+      'rig',
+      'https://docs.ribcage.dev/assets/go2/go2.rig.json',
+    );
+
+    expect(go2RealBundle.contract?.ref).toBe('hardware.go2.contracts:Go2WebRtcContract');
+    expect(go2RealBundle.contract?.outputs[2]?.optional).toBe(true);
+    expect(go2RealBundle.bounds).toEqual({
+      length: 0.73,
+      width: 0.32,
+      height: 0.39,
+      xyz: [-0.035, 0.0, -0.105],
+      rpy_deg: [0, 0, 0],
+    });
+    expect(go2RealBundle.assets?.glb).toBe('https://docs.ribcage.dev/assets/go2/go2.glb');
+    expect(go2RealBundle.assets?.coordinate_system).toBe('gltf_y_up');
+    expect(go2RealBundle.assets?.source_hash).toBe(
+      '4e105f42728dd97403b4aed2175b1b882f91d93b6e1c32776e585810ee35dd02',
+    );
+    expect(go2RealBundle.assets?.link_nodes).toEqual(['base', 'front_camera']);
+    const lidarRig = go2RealBundle.mounts[0]!.rig;
+    expect(lidarRig.drivers?.mujoco).toEqual({
+      target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+      kwargs: { hz: 10.0, occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+    });
+    expect(lidarRig.assets?.glb).toBe('https://docs.ribcage.dev/assets/go2/go2_lidar.glb');
   });
 });
 

@@ -1,4 +1,4 @@
-import { loadRigSpec, shortDriverName } from '../spec/loader';
+import { formatDriverModule, loadRigSpec, shortDriverName } from '../spec/loader';
 import type { RigSpec, ThemeMode, WorldKey } from '../spec/types';
 import {
   createEl,
@@ -52,12 +52,6 @@ const KNOWN_WORLDS: WorldMetadata[] = [
 ];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function formatDriverModule(driverPath: string | undefined): string {
-  if (!driverPath) return 'no driver bound for world';
-  const colonIdx = driverPath.lastIndexOf(':');
-  return colonIdx > 0 ? driverPath.slice(0, colonIdx) : driverPath;
-}
 
 function deriveControlGraphs(
   nodes: FlattenedRigNode[],

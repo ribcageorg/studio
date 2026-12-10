@@ -1,8 +1,15 @@
 import type {
+  AssetCoordinateSystem,
   ContractPort,
-  PrimitiveBody,
+  DriverSpec,
+  JointSpec,
+  JointType,
+  PrimitiveBodySpec,
+  PrimitiveShapeSpec,
+  Rgba,
   RigAssets,
   RigBase,
+  RigBoundsSpec,
   RigContract,
   RigFrame,
   RigMount,
@@ -16,6 +23,9 @@ export class RigSpecError extends Error {
     this.name = 'RigSpecError';
   }
 }
+
+const VALID_JOINT_TYPES = new Set<JointType>(['fixed', 'revolute', 'continuous', 'prismatic']);
+const VALID_COORD_SYSTEMS = new Set<AssetCoordinateSystem>(['gltf_y_up', 'ros_z_up']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -36,6 +46,13 @@ function parsePositiveNumber(value: unknown, path: string): number {
   return n;
 }
 
+function parseBoolean(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new RigSpecError(`${path} must be a boolean`);
+  }
+  return value;
+}
+
 function parseVec3(value: unknown, path: string, fallback?: Vec3): Vec3 {
   if (value === undefined && fallback) {
     return [fallback[0], fallback[1], fallback[2]];
@@ -50,6 +67,21 @@ function parseVec3(value: unknown, path: string, fallback?: Vec3): Vec3 {
   ];
 }
 
+function parseRgba(value: unknown, path: string): Rgba {
+  if (!Array.isArray(value) || value.length !== 4) {
+    throw new RigSpecError(`${path} must be a 4-element RGBA tuple`);
+  }
+  const result: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const channel = parseFiniteNumber(value[i], `${path}[${i}]`);
+    if (channel < 0 || channel > 1) {
+      throw new RigSpecError(`${path}[${i}] must be within [0, 1]`);
+    }
+    result.push(channel);
+  }
+  return result as Rgba;
+}
+
 function parseNonEmptyString(value: unknown, path: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new RigSpecError(`${path} must be a non-empty string`);
@@ -57,19 +89,96 @@ function parseNonEmptyString(value: unknown, path: string): string {
   return value;
 }
 
-function parsePrimitiveBody(raw: unknown, path: string): PrimitiveBody {
+function parseStringArray(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new RigSpecError(`${path} must be an array of strings`);
+  }
+  return value.map((item, i) => parseNonEmptyString(item, `${path}[${i}]`));
+}
+
+function parseStringRecord(value: unknown, path: string): Record<string, string> {
+  if (!isRecord(value)) {
+    throw new RigSpecError(`${path} must be a string map`);
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v !== 'string') {
+      throw new RigSpecError(`${path}.${k} must be a string`);
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+function parseJointSpec(raw: unknown, path: string): JointSpec {
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object`);
+  }
+  const jointTypeRaw = parseNonEmptyString(raw.joint_type, `${path}.joint_type`);
+  if (!VALID_JOINT_TYPES.has(jointTypeRaw as JointType)) {
+    throw new RigSpecError(`${path}.joint_type "${jointTypeRaw}" is not valid`);
+  }
+  const joint: JointSpec = {
+    name: parseNonEmptyString(raw.name, `${path}.name`),
+    joint_type: jointTypeRaw as JointType,
+    parent: parseNonEmptyString(raw.parent, `${path}.parent`),
+    child: parseNonEmptyString(raw.child, `${path}.child`),
+    xyz: parseVec3(raw.xyz, `${path}.xyz`, [0, 0, 0]),
+    rpy_deg: parseVec3(raw.rpy_deg, `${path}.rpy_deg`, [0, 0, 0]),
+  };
+  if (raw.axis !== undefined) {
+    joint.axis = parseVec3(raw.axis, `${path}.axis`);
+  }
+  if (raw.lower !== undefined) {
+    joint.lower = raw.lower === null ? null : parseFiniteNumber(raw.lower, `${path}.lower`);
+  }
+  if (raw.upper !== undefined) {
+    joint.upper = raw.upper === null ? null : parseFiniteNumber(raw.upper, `${path}.upper`);
+  }
+  if (raw.effort !== undefined) {
+    joint.effort = raw.effort === null ? null : parseFiniteNumber(raw.effort, `${path}.effort`);
+  }
+  if (raw.velocity !== undefined) {
+    joint.velocity =
+      raw.velocity === null ? null : parseFiniteNumber(raw.velocity, `${path}.velocity`);
+  }
+  return joint;
+}
+
+function parsePrimitiveShape(
+  raw: unknown,
+  path: string,
+  includeMeta: boolean,
+): PrimitiveShapeSpec {
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be an object`);
   }
   const kind = parseNonEmptyString(raw.kind, `${path}.kind`);
-  const xyz = parseVec3(raw.xyz, `${path}.xyz`, [0, 0, 0]);
-  const rpy_deg = parseVec3(raw.rpy_deg, `${path}.rpy_deg`, [0, 0, 0]);
-  const baseMeta = {
-    ...(typeof raw.name === 'string' && raw.name.length > 0 ? { name: raw.name } : {}),
-    ...(typeof raw.link === 'string' && raw.link.length > 0 ? { link: raw.link } : {}),
-    xyz,
-    rpy_deg,
-  };
+  const meta: {
+    xyz?: Vec3;
+    rpy_deg?: Vec3;
+    rgba?: Rgba;
+    name?: string;
+    shape_kind?: string;
+  } = {};
+
+  if (includeMeta) {
+    if (raw.xyz !== undefined) {
+      meta.xyz = parseVec3(raw.xyz, `${path}.xyz`);
+    }
+    if (raw.rpy_deg !== undefined) {
+      meta.rpy_deg = parseVec3(raw.rpy_deg, `${path}.rpy_deg`);
+    }
+    if (raw.rgba !== undefined) {
+      meta.rgba = parseRgba(raw.rgba, `${path}.rgba`);
+    }
+    if (typeof raw.name === 'string' && raw.name.length > 0) {
+      meta.name = raw.name;
+    }
+    if (typeof raw.shape_kind === 'string' && raw.shape_kind.length > 0) {
+      meta.shape_kind = raw.shape_kind;
+    }
+  }
 
   switch (kind) {
     case 'box': {
@@ -77,51 +186,175 @@ function parsePrimitiveBody(raw: unknown, path: string): PrimitiveBody {
       if (size[0] <= 0 || size[1] <= 0 || size[2] <= 0) {
         throw new RigSpecError(`${path}.size dimensions must all be > 0`);
       }
-      return { ...baseMeta, kind: 'box', size };
+      const architectural =
+        includeMeta && raw.architectural !== undefined
+          ? parseBoolean(raw.architectural, `${path}.architectural`)
+          : undefined;
+      return {
+        ...meta,
+        kind: 'box',
+        size,
+        ...(architectural !== undefined ? { architectural } : {}),
+      };
     }
     case 'cylinder': {
       const radius = parsePositiveNumber(raw.radius, `${path}.radius`);
-      const length = parsePositiveNumber(raw.length, `${path}.length`);
-      return { ...baseMeta, kind: 'cylinder', radius, length };
+      const height = parsePositiveNumber(
+        raw.height ?? raw.length,
+        raw.height !== undefined ? `${path}.height` : `${path}.length`,
+      );
+      return { ...meta, kind: 'cylinder', radius, height };
     }
     case 'sphere': {
       const radius = parsePositiveNumber(raw.radius, `${path}.radius`);
-      return { ...baseMeta, kind: 'sphere', radius };
+      return { ...meta, kind: 'sphere', radius };
     }
     case 'capsule': {
       const radius = parsePositiveNumber(raw.radius, `${path}.radius`);
-      const length = parsePositiveNumber(raw.length, `${path}.length`);
-      return { ...baseMeta, kind: 'capsule', radius, length };
+      const height = parsePositiveNumber(
+        raw.height ?? raw.length,
+        raw.height !== undefined ? `${path}.height` : `${path}.length`,
+      );
+      return { ...meta, kind: 'capsule', radius, height };
     }
     default:
       throw new RigSpecError(`${path}.kind "${kind}" is not supported`);
   }
 }
 
-function parseBase(raw: unknown, path: string): RigBase {
+function parsePrimitiveBody(
+  raw: unknown,
+  path: string,
+  defaultLink: string,
+): PrimitiveBodySpec {
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object`);
+  }
+
+  const isCanonical = raw.shape !== undefined;
+  const link = isCanonical
+    ? parseNonEmptyString(raw.link, `${path}.link`)
+    : typeof raw.link === 'string' && raw.link.trim().length > 0
+      ? raw.link
+      : defaultLink;
+
+  const shape = isCanonical
+    ? parsePrimitiveShape(raw.shape, `${path}.shape`, true)
+    : parsePrimitiveShape(raw, path, false);
+
+  const body: PrimitiveBodySpec = {
+    link,
+    shape,
+  };
+
+  if (raw.xyz !== undefined) {
+    body.xyz = parseVec3(raw.xyz, `${path}.xyz`);
+  }
+  if (raw.rpy_deg !== undefined) {
+    body.rpy_deg = parseVec3(raw.rpy_deg, `${path}.rpy_deg`);
+  }
+  if (typeof raw.name === 'string' && raw.name.length > 0) {
+    body.name = raw.name;
+  }
+  if (raw.rgba !== undefined) {
+    body.rgba = raw.rgba === null ? null : parseRgba(raw.rgba, `${path}.rgba`);
+  }
+  if (raw.collision !== undefined) {
+    body.collision = parseBoolean(raw.collision, `${path}.collision`);
+  }
+  if (raw.visual !== undefined) {
+    body.visual = parseBoolean(raw.visual, `${path}.visual`);
+  }
+  if (raw.mass !== undefined) {
+    body.mass = raw.mass === null ? null : parseFiniteNumber(raw.mass, `${path}.mass`);
+  }
+  if (raw.friction !== undefined) {
+    body.friction = raw.friction === null ? null : parseVec3(raw.friction, `${path}.friction`);
+  }
+
+  return body;
+}
+
+function parseBase(raw: unknown, path: string, rootLink: string): RigBase {
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be an object`);
   }
   const kind = parseNonEmptyString(raw.kind, `${path}.kind`);
   switch (kind) {
     case 'preset': {
-      const preset = parseNonEmptyString(raw.preset ?? raw.name ?? raw.id, `${path}.preset`);
-      return { kind: 'preset', preset };
+      const ref = parseNonEmptyString(
+        raw.ref ?? raw.preset ?? raw.name ?? raw.id,
+        `${path}.ref`,
+      );
+      let kwargs: Record<string, unknown> | undefined;
+      if (raw.kwargs !== undefined) {
+        if (!isRecord(raw.kwargs)) {
+          throw new RigSpecError(`${path}.kwargs must be an object`);
+        }
+        kwargs = { ...raw.kwargs };
+      }
+      const catalog_id =
+        raw.catalog_id !== undefined
+          ? parseNonEmptyString(raw.catalog_id, `${path}.catalog_id`)
+          : undefined;
+      const urdf_ref =
+        raw.urdf_ref !== undefined
+          ? parseNonEmptyString(raw.urdf_ref, `${path}.urdf_ref`)
+          : undefined;
+      return {
+        kind: 'preset',
+        ref,
+        ...(kwargs !== undefined ? { kwargs } : {}),
+        ...(catalog_id !== undefined ? { catalog_id } : {}),
+        ...(urdf_ref !== undefined ? { urdf_ref } : {}),
+      };
     }
     case 'catalog': {
-      const id = parseNonEmptyString(raw.id ?? raw.catalog_id ?? raw.name, `${path}.id`);
-      return { kind: 'catalog', id };
+      const robot = parseNonEmptyString(
+        raw.robot ?? raw.id ?? raw.catalog_id ?? raw.name,
+        `${path}.robot`,
+      );
+      return { kind: 'catalog', robot };
     }
     case 'urdf': {
       const urdfPath = parseNonEmptyString(raw.path, `${path}.path`);
-      return { kind: 'urdf', path: urdfPath };
+      const package_dirs =
+        raw.package_dirs !== undefined
+          ? parseStringRecord(raw.package_dirs, `${path}.package_dirs`)
+          : undefined;
+      const mjcf_path =
+        raw.mjcf_path !== undefined
+          ? parseNonEmptyString(raw.mjcf_path, `${path}.mjcf_path`)
+          : undefined;
+      return {
+        kind: 'urdf',
+        path: urdfPath,
+        ...(package_dirs !== undefined ? { package_dirs } : {}),
+        ...(mjcf_path !== undefined ? { mjcf_path } : {}),
+      };
     }
     case 'primitives': {
       if (!Array.isArray(raw.bodies)) {
         throw new RigSpecError(`${path}.bodies must be an array`);
       }
-      const bodies = raw.bodies.map((b, i) => parsePrimitiveBody(b, `${path}.bodies[${i}]`));
-      return { kind: 'primitives', bodies };
+      const bodies = raw.bodies.map((b, i) =>
+        parsePrimitiveBody(b, `${path}.bodies[${i}]`, rootLink),
+      );
+      const links =
+        raw.links !== undefined ? parseStringArray(raw.links, `${path}.links`) : undefined;
+      let joints: JointSpec[] | undefined;
+      if (raw.joints !== undefined) {
+        if (!Array.isArray(raw.joints)) {
+          throw new RigSpecError(`${path}.joints must be an array`);
+        }
+        joints = raw.joints.map((j, i) => parseJointSpec(j, `${path}.joints[${i}]`));
+      }
+      return {
+        kind: 'primitives',
+        bodies,
+        ...(links !== undefined ? { links } : {}),
+        ...(joints !== undefined ? { joints } : {}),
+      };
     }
     default:
       throw new RigSpecError(`${path}.kind "${kind}" is not a valid base kind`);
@@ -157,46 +390,99 @@ function parseContractPorts(raw: unknown, path: string): ContractPort[] {
     if (!isRecord(item)) {
       throw new RigSpecError(`${p} must be an object`);
     }
+    const optional =
+      item.optional !== undefined ? parseBoolean(item.optional, `${p}.optional`) : undefined;
     return {
       port: parseNonEmptyString(item.port, `${p}.port`),
       type: parseNonEmptyString(item.type, `${p}.type`),
+      ...(optional !== undefined ? { optional } : {}),
     };
   });
 }
 
 function parseContract(raw: unknown, path: string): RigContract | undefined {
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
-    throw new RigSpecError(`${path} must be an object`);
+    throw new RigSpecError(`${path} must be an object or null`);
   }
+  const ref =
+    raw.ref !== undefined ? parseNonEmptyString(raw.ref, `${path}.ref`) : undefined;
   return {
     name: parseNonEmptyString(raw.name, `${path}.name`),
+    ...(ref !== undefined ? { ref } : {}),
     inputs: parseContractPorts(raw.inputs, `${path}.inputs`),
     outputs: parseContractPorts(raw.outputs, `${path}.outputs`),
   };
 }
 
-function parseDrivers(raw: unknown, path: string): Record<string, string> | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw)) {
-    throw new RigSpecError(`${path} must be a string map`);
+function parseDriverSpec(raw: unknown, path: string): DriverSpec {
+  if (typeof raw === 'string') {
+    return parseNonEmptyString(raw, path);
   }
-  const result: Record<string, string> = {};
+  if (isRecord(raw)) {
+    const target = parseNonEmptyString(raw.target, `${path}.target`);
+    let kwargs: Record<string, unknown> = {};
+    if (raw.kwargs !== undefined) {
+      if (!isRecord(raw.kwargs)) {
+        throw new RigSpecError(`${path}.kwargs must be an object`);
+      }
+      kwargs = { ...raw.kwargs };
+    }
+    return { target, kwargs };
+  }
+  throw new RigSpecError(`${path} must be a non-empty string or { target, kwargs } object`);
+}
+
+function parseDrivers(raw: unknown, path: string): Record<string, DriverSpec> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object`);
+  }
+  const result: Record<string, DriverSpec> = {};
   for (const [key, val] of Object.entries(raw)) {
-    result[key] = parseNonEmptyString(val, `${path}.${key}`);
+    result[key] = parseDriverSpec(val, `${path}.${key}`);
   }
   return result;
 }
 
-function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | undefined {
-  if (raw === undefined) return undefined;
+function parseRigBounds(raw: unknown, path: string): RigBoundsSpec | undefined {
+  if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
-    throw new RigSpecError(`${path} must be an object`);
+    throw new RigSpecError(`${path} must be an object or null`);
+  }
+  return {
+    length: parsePositiveNumber(raw.length, `${path}.length`),
+    width: parsePositiveNumber(raw.width, `${path}.width`),
+    height: parsePositiveNumber(raw.height, `${path}.height`),
+    xyz: parseVec3(raw.xyz, `${path}.xyz`),
+    rpy_deg: parseVec3(raw.rpy_deg, `${path}.rpy_deg`),
+  };
+}
+
+function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object or null`);
   }
   const assets: RigAssets = {};
   if (raw.glb !== undefined) {
     const glb = parseNonEmptyString(raw.glb, `${path}.glb`);
     assets.glb = resolveAssetUrl(glb, baseUrl);
+  }
+  if (raw.coordinate_system !== undefined) {
+    const coord = parseNonEmptyString(raw.coordinate_system, `${path}.coordinate_system`);
+    if (!VALID_COORD_SYSTEMS.has(coord as AssetCoordinateSystem)) {
+      throw new RigSpecError(
+        `${path}.coordinate_system "${coord}" must be "gltf_y_up" or "ros_z_up"`,
+      );
+    }
+    assets.coordinate_system = coord as AssetCoordinateSystem;
+  }
+  if (raw.source_hash !== undefined) {
+    assets.source_hash = parseNonEmptyString(raw.source_hash, `${path}.source_hash`);
+  }
+  if (raw.link_nodes !== undefined) {
+    assets.link_nodes = parseStringArray(raw.link_nodes, `${path}.link_nodes`);
   }
   if (raw.center !== undefined) {
     assets.center = parseVec3(raw.center, `${path}.center`);
@@ -240,7 +526,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
 
   const name = parseNonEmptyString(raw.name, `${path}.name`);
   const root_link = parseNonEmptyString(raw.root_link, `${path}.root_link`);
-  const base = parseBase(raw.base, `${path}.base`);
+  const base = parseBase(raw.base, `${path}.base`, root_link);
   const frames = parseFrames(raw.frames, `${path}.frames`);
 
   let mounts: RigMount[] = [];
@@ -265,14 +551,8 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
 
   const contract = parseContract(raw.contract, `${path}.contract`);
   const drivers = parseDrivers(raw.drivers, `${path}.drivers`);
-
-  let links: string[] | undefined;
-  if (raw.links !== undefined) {
-    if (!Array.isArray(raw.links)) {
-      throw new RigSpecError(`${path}.links must be an array of strings`);
-    }
-    links = raw.links.map((item, i) => parseNonEmptyString(item, `${path}.links[${i}]`));
-  }
+  const links =
+    raw.links !== undefined ? parseStringArray(raw.links, `${path}.links`) : undefined;
 
   let pose: Record<string, number> | undefined;
   if (raw.pose !== undefined) {
@@ -285,6 +565,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     }
   }
 
+  const bounds = parseRigBounds(raw.bounds, `${path}.bounds`);
   const assets = parseAssets(raw.assets, `${path}.assets`, baseUrl);
 
   return {
@@ -298,6 +579,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     ...(drivers ? { drivers } : {}),
     ...(links ? { links } : {}),
     ...(pose ? { pose } : {}),
+    ...(bounds ? { bounds } : {}),
     ...(assets ? { assets } : {}),
   };
 }
@@ -350,18 +632,47 @@ export async function loadRigSpec(
 }
 
 /**
- * Extracts a compact class or symbol name from a Python import path like
- * "hardware.go2.mujoco:MujocoGo2WebRtc" -> "MujocoGo2WebRtc".
+ * Extracts the import target string from either a string driver binding
+ * ("module.path:ClassName") or a structured `{ target, kwargs }` binding.
  */
-export function shortDriverName(driverPath: string | undefined): string {
-  if (!driverPath) return 'unbound';
-  const colonIdx = driverPath.lastIndexOf(':');
-  if (colonIdx !== -1 && colonIdx < driverPath.length - 1) {
-    return driverPath.slice(colonIdx + 1);
+export function getDriverTarget(binding: DriverSpec | undefined | null): string | undefined {
+  if (!binding) return undefined;
+  if (typeof binding === 'string') {
+    const trimmed = binding.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
   }
-  const dotIdx = driverPath.lastIndexOf('.');
-  if (dotIdx !== -1 && dotIdx < driverPath.length - 1) {
-    return driverPath.slice(dotIdx + 1);
+  if (typeof binding === 'object' && typeof binding.target === 'string') {
+    const trimmed = binding.target.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
   }
-  return driverPath;
+  return undefined;
+}
+
+/**
+ * Extracts a compact class or symbol name from a driver binding like
+ * "hardware.go2.mujoco:MujocoGo2WebRtc" or `{ target: "...", kwargs: {...} }` -> "MujocoGo2WebRtc".
+ */
+export function shortDriverName(binding: DriverSpec | undefined | null): string {
+  const target = getDriverTarget(binding);
+  if (!target) return 'unbound';
+  const colonIdx = target.lastIndexOf(':');
+  if (colonIdx !== -1 && colonIdx < target.length - 1) {
+    return target.slice(colonIdx + 1);
+  }
+  const dotIdx = target.lastIndexOf('.');
+  if (dotIdx !== -1 && dotIdx < target.length - 1) {
+    return target.slice(dotIdx + 1);
+  }
+  return target;
+}
+
+/**
+ * Extracts the module path from a driver binding like
+ * "hardware.go2.mujoco:MujocoGo2WebRtc" or `{ target: "...", kwargs: {...} }` -> "hardware.go2.mujoco".
+ */
+export function formatDriverModule(binding: DriverSpec | undefined | null): string {
+  const target = getDriverTarget(binding);
+  if (!target) return 'no driver bound for world';
+  const colonIdx = target.lastIndexOf(':');
+  return colonIdx > 0 ? target.slice(0, colonIdx) : target;
 }

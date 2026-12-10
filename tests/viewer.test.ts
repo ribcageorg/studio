@@ -262,4 +262,205 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
 
     visual.dispose();
   });
+
+  it('conjugates linkTransforms under ros_z_up_to_gltf_y_up wrapper and leaves pure Y-up GLBs untouched', async () => {
+    // 1) Legacy wrapped GLB: ros_z_up_to_gltf_y_up (Rx(-90 deg)) -> base -> Head_upper (ROS pos + +90 deg ROS yaw)
+    const wrappedScene = new THREE.Group();
+    wrappedScene.name = 'Scene';
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'ros_z_up_to_gltf_y_up';
+    wrapper.rotation.x = -Math.PI / 2;
+    wrappedScene.add(wrapper);
+
+    const wrappedBase = new THREE.Group();
+    wrappedBase.name = 'base';
+    wrappedBase.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.1)));
+    wrapper.add(wrappedBase);
+
+    const wrappedHead = new THREE.Group();
+    wrappedHead.name = 'Head_upper';
+    // ROS Z-up: pos (0.28, 0.0, 0.09), yaw +90 deg around ROS +Z
+    wrappedHead.position.set(0.28, 0.0, 0.09);
+    wrappedHead.rotation.z = Math.PI / 2;
+    wrappedHead.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.08)));
+    wrappedBase.add(wrappedHead);
+
+    vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+      onLoad({ scene: wrappedScene } as never);
+    });
+
+    const wrappedSpec = {
+      ...FIXTURE_SPEC,
+      links: ['base', 'Head_upper'],
+      assets: {
+        glb: '/assets/go2_wrapped.glb',
+        coordinate_system: 'gltf_y_up' as const,
+        link_nodes: ['base', 'Head_upper'],
+      },
+      frames: [
+        {
+          name: 'lidar_tip',
+          parent: 'Head_upper',
+          xyz: [0.05, 0.0, 0.04] as [number, number, number],
+          rpy_deg: [0, 0, 0] as [number, number, number],
+        },
+      ],
+    };
+
+    const wrappedVisual = await buildLineArtRigVisual(
+      wrappedSpec,
+      'root:go2',
+      false,
+      getThemePalette('dark'),
+    );
+
+    // Wrapper itself is not recorded as a rig link; base becomes identity in Three.js Y-up
+    expect(wrappedVisual.linkTransforms.has('ros_z_up_to_gltf_y_up')).toBe(false);
+    const baseMat = wrappedVisual.linkTransforms.get('base')!;
+    const expectedIdentity = new THREE.Matrix4().identity();
+    for (let i = 0; i < 16; i++) {
+      expect(baseMat.elements[i]).toBeCloseTo(expectedIdentity.elements[i]!, 6);
+    }
+
+    // Head_upper transform matches pure conjugated rosTransformToThreeMatrix([0.28, 0, 0.09], [0, 0, 90])
+    const expectedHeadMat = rosTransformToThreeMatrix([0.28, 0.0, 0.09], [0, 0, 90]);
+    const wrappedHeadMat = wrappedVisual.linkTransforms.get('Head_upper')!;
+    for (let i = 0; i < 16; i++) {
+      expect(wrappedHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+    }
+
+    // Chained child frame composes cleanly: ROS (0.28, 0, 0.09) + Rz(90)*(0.05, 0, 0.04) = ROS (0.28, 0.05, 0.13) -> Three (0.28, 0.13, -0.05)
+    const wrappedFrames = computeFrameTransformsThree(wrappedSpec, wrappedVisual.linkTransforms);
+    const wrappedTipPos = new THREE.Vector3().setFromMatrixPosition(
+      wrappedFrames.get('lidar_tip')!,
+    );
+    expect(wrappedTipPos.x).toBeCloseTo(0.28, 6);
+    expect(wrappedTipPos.y).toBeCloseTo(0.13, 6);
+    expect(wrappedTipPos.z).toBeCloseTo(-0.05, 6);
+    wrappedVisual.dispose();
+
+    // 2) Pure glTF 2.0 Y-up conjugated GLB (no ros_z_up_to_gltf_y_up ancestor)
+    const pureScene = new THREE.Group();
+    pureScene.name = 'Scene';
+    const pureBase = new THREE.Group();
+    pureBase.name = 'base';
+    pureBase.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.2)));
+    pureScene.add(pureBase);
+
+    const pureHead = new THREE.Group();
+    pureHead.name = 'Head_upper';
+    // Already in Three.js Y-up: pos (0.28, 0.09, 0.0), rotation Ry(+90 deg)
+    pureHead.position.set(0.28, 0.09, 0.0);
+    pureHead.rotation.y = Math.PI / 2;
+    pureHead.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.1)));
+    pureBase.add(pureHead);
+
+    vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+      onLoad({ scene: pureScene } as never);
+    });
+
+    const pureVisual = await buildLineArtRigVisual(
+      { ...wrappedSpec, assets: { glb: '/assets/go2_pure.glb', coordinate_system: 'gltf_y_up' } },
+      'root:go2',
+      false,
+      getThemePalette('dark'),
+    );
+
+    const pureHeadMat = pureVisual.linkTransforms.get('Head_upper')!;
+    for (let i = 0; i < 16; i++) {
+      expect(pureHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+    }
+
+    const pureFrames = computeFrameTransformsThree(wrappedSpec, pureVisual.linkTransforms);
+    const pureTipPos = new THREE.Vector3().setFromMatrixPosition(pureFrames.get('lidar_tip')!);
+    expect(pureTipPos.x).toBeCloseTo(0.28, 6);
+    expect(pureTipPos.y).toBeCloseTo(0.13, 6);
+    expect(pureTipPos.z).toBeCloseTo(-0.05, 6);
+    pureVisual.dispose();
+  });
+
+  it('composes body + shape transforms for canonical nested primitives and skips visual:false bodies', async () => {
+    const spec = {
+      schema_version: 'rig.spec.v1' as const,
+      name: 'nested_prim',
+      root_link: 'base',
+      base: {
+        kind: 'primitives' as const,
+        bodies: [
+          {
+            name: 'offset_cyl',
+            link: 'base',
+            xyz: [0.1, 0.0, 0.2] as [number, number, number],
+            rpy_deg: [0, 0, 90] as [number, number, number],
+            shape: {
+              kind: 'cylinder' as const,
+              radius: 0.03,
+              height: 0.12,
+              xyz: [0.05, 0.0, 0.0] as [number, number, number],
+              rpy_deg: [0, 0, 0] as [number, number, number],
+            },
+          },
+          {
+            name: 'hidden_collider',
+            link: 'base',
+            visual: false,
+            collision: true,
+            shape: {
+              kind: 'box' as const,
+              size: [0.2, 0.2, 0.2] as [number, number, number],
+            },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const visual = await buildLineArtRigVisual(spec, 'root:nested', false, getThemePalette('dark'));
+    expect(visual.linkTransforms.has('offset_cyl')).toBe(true);
+    expect(visual.linkTransforms.has('hidden_collider')).toBe(false);
+    expect(visual.pickMeshes).toHaveLength(1);
+
+    // ROS: body at (0.1, 0, 0.2) yaw +90 deg, shape local (0.05, 0, 0) -> world ROS (0.1, 0.05, 0.2) -> Three (0.1, 0.2, -0.05)
+    const pos = new THREE.Vector3().setFromMatrixPosition(visual.linkTransforms.get('offset_cyl')!);
+    expect(pos.x).toBeCloseTo(0.1, 6);
+    expect(pos.y).toBeCloseTo(0.2, 6);
+    expect(pos.z).toBeCloseTo(-0.05, 6);
+
+    visual.dispose();
+  });
+
+  it('renders structured { target, kwargs } drivers cleanly in RibcageRigViewer cards', async () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const spec = {
+      ...FIXTURE_SPEC,
+      mounts: [
+        {
+          ...FIXTURE_SPEC.mounts[0]!,
+          rig: {
+            ...FIXTURE_SPEC.mounts[0]!.rig,
+            drivers: {
+              mujoco: {
+                target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+                kwargs: { hz: 10.0 },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const viewer = new RibcageRigViewer(el, { spec, world: 'mujoco' });
+    await flush();
+
+    const cardsText = el.textContent ?? '';
+    expect(cardsText).toContain('MujocoGo2WebRtc');
+    expect(cardsText).toContain('MujocoMid360Sensor');
+    expect(cardsText).not.toContain('[object Object]');
+
+    viewer.destroy();
+  });
 });
