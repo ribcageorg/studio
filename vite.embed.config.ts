@@ -2,6 +2,7 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  publicDir: false,
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
   },

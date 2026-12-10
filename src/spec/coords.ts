@@ -13,6 +13,9 @@ const RAD2DEG = 180 / Math.PI;
  *   Inverse C^-1 = Rx(+90 deg) maps [x, y, z]_three -> [x, -z, y]_ros.
  */
 
+export const ROS_Z_UP_TO_GLTF_Y_UP_MATRIX = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
+export const GLTF_Y_UP_TO_ROS_Z_UP_MATRIX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+
 export function rosPosToThree(xyz: Readonly<Vec3>): THREE.Vector3 {
   return new THREE.Vector3(xyz[0], xyz[2], -xyz[1]);
 }
@@ -78,6 +81,55 @@ export function threeMatrixToRosTransform(matrix: THREE.Matrix4): {
     xyz: threePosToRos(pos),
     rpy_deg: threeQuatToRosRpyDeg(quat),
   };
+}
+
+/**
+ * Converts a link node's `matrixWorld` extracted from a `gltf_y_up` GLB (whose root
+ * `ros_z_up_to_gltf_y_up` applies `R = rotX(-90 deg)` so `M_world = R * T_L_ros`) into
+ * the Three.js Y-up conjugated basis `R * T_L_ros * R^-1`, matching `rosTransformToThreeMatrix`.
+ */
+export function conjugateGltfRosLinkMatrix(matrixWorld: THREE.Matrix4): THREE.Matrix4 {
+  return matrixWorld.clone().multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
+}
+
+/**
+ * Extracts named link transforms from a loaded GLB scene graph.
+ * When the GLB contains a `ros_z_up_to_gltf_y_up` root wrapper or declares
+ * `coordinate_system === "gltf_y_up"`, each named link's `matrixWorld` (`R * T_L_ros`)
+ * is right-multiplied by `R^-1` (`rotX(+90 deg)`) so child frames and `gltf_y_up` sub-rigs
+ * compose cleanly without double-rotation.
+ */
+export function extractGlbLinkTransforms(
+  glbRoot: THREE.Object3D,
+  coordinateSystem?: 'gltf_y_up' | 'ros_z_up',
+): Map<string, THREE.Matrix4> {
+  glbRoot.updateMatrixWorld(true);
+
+  let hasRosWrapper = false;
+  glbRoot.traverse((child) => {
+    if (child.name === 'ros_z_up_to_gltf_y_up') {
+      hasRosWrapper = true;
+    }
+  });
+
+  const shouldConjugate = hasRosWrapper || coordinateSystem === 'gltf_y_up';
+  const linkTransforms = new Map<string, THREE.Matrix4>();
+
+  glbRoot.traverse((child) => {
+    const nodeName = child.name.trim();
+    if (!nodeName || nodeName === 'ros_z_up_to_gltf_y_up' || child === glbRoot) {
+      return;
+    }
+    if (linkTransforms.has(nodeName)) {
+      return;
+    }
+    const mat = shouldConjugate
+      ? conjugateGltfRosLinkMatrix(child.matrixWorld)
+      : child.matrixWorld.clone();
+    linkTransforms.set(nodeName, mat);
+  });
+
+  return linkTransforms;
 }
 
 /**

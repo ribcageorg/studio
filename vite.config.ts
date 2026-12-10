@@ -41,5 +41,11 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        widgets: path.resolve(__dirname, 'widgets.html'),
+      },
+    },
   },
 });

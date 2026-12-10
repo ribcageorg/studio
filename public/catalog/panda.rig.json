@@ -1,0 +1,73 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "panda",
+  "root_link": "panda_link0",
+  "base": {
+    "kind": "catalog",
+    "robot": "panda"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "panda_link0",
+    "panda_link1",
+    "panda_link2",
+    "panda_link3",
+    "panda_link4",
+    "panda_link5",
+    "panda_link6",
+    "panda_link7",
+    "panda_link8",
+    "panda_hand",
+    "panda_hand_tcp",
+    "panda_leftfinger",
+    "panda_rightfinger"
+  ],
+  "pose": {
+    "panda_joint1": 0.0,
+    "panda_joint2": -0.785398,
+    "panda_joint3": 0.0,
+    "panda_joint4": -2.356194,
+    "panda_joint5": 0.0,
+    "panda_joint6": 1.570796,
+    "panda_joint7": 0.785398
+  },
+  "assets": {
+    "glb": "panda.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "869ed6d27c2755f69f195fb3b2b44f3258d0ece26eaf6bfb88d085768ebc0505",
+    "link_nodes": [
+      "panda_link0",
+      "panda_link1",
+      "panda_link2",
+      "panda_link3",
+      "panda_link4",
+      "panda_link5",
+      "panda_link6",
+      "panda_link7",
+      "panda_link8",
+      "panda_hand",
+      "panda_hand_tcp",
+      "panda_leftfinger",
+      "panda_rightfinger"
+    ],
+    "center": [
+      0.046958,
+      0.389464,
+      -1.5e-05
+    ],
+    "bounds": {
+      "min": [
+        -0.301107,
+        0.0,
+        -0.129425
+      ],
+      "max": [
+        0.395023,
+        0.778927,
+        0.129395
+      ]
+    }
+  }
+}

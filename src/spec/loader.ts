@@ -459,6 +459,8 @@ function parseRigBounds(raw: unknown, path: string): RigBoundsSpec | undefined {
   };
 }
 
+const resolvedGlbToOriginalPath = new Map<string, string>();
+
 function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
@@ -467,7 +469,11 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
   const assets: RigAssets = {};
   if (raw.glb !== undefined) {
     const glb = parseNonEmptyString(raw.glb, `${path}.glb`);
-    assets.glb = resolveAssetUrl(glb, baseUrl);
+    const resolved = resolveAssetUrl(glb, baseUrl);
+    assets.glb = resolved;
+    if (resolved !== glb) {
+      resolvedGlbToOriginalPath.set(resolved, glb);
+    }
   }
   if (raw.coordinate_system !== undefined) {
     const coord = parseNonEmptyString(raw.coordinate_system, `${path}.coordinate_system`);
@@ -675,4 +681,140 @@ export function formatDriverModule(binding: DriverSpec | undefined | null): stri
   if (!target) return 'no driver bound for world';
   const colonIdx = target.lastIndexOf(':');
   return colonIdx > 0 ? target.slice(0, colonIdx) : target;
+}
+
+/**
+ * Formats kwargs of a structured `{ target, kwargs }` driver binding as a compact summary.
+ */
+export function formatDriverKwargs(binding: DriverSpec | undefined | null): string | undefined {
+  if (!binding || typeof binding === 'string') return undefined;
+  const entries = Object.entries(binding.kwargs ?? {});
+  if (entries.length === 0) return undefined;
+  return entries
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(', ');
+}
+
+/**
+ * Computes the canonical ordered `links` list for a RigSpec (base links + custom frames +
+ * scoped child mount links) so exported `.rig.json` stays strictly valid against `rig.spec.v1`.
+ */
+export function collectRigLinks(spec: RigSpec): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      ordered.push(name);
+    }
+  };
+
+  add(spec.root_link);
+  if (spec.assets?.link_nodes) {
+    for (const lnk of spec.assets.link_nodes) add(lnk);
+  }
+  if (spec.base.kind === 'primitives' && spec.base.links) {
+    for (const lnk of spec.base.links) add(lnk);
+  }
+  if (spec.links) {
+    const mountPrefixes = new Set(spec.mounts.map((m) => `${spec.name}.${m.name}.`));
+    for (const lnk of spec.links) {
+      if (lnk.startsWith(`${spec.name}.`) && lnk.split('.').length >= 3) {
+        let matchesActiveMount = false;
+        for (const pref of mountPrefixes) {
+          if (lnk.startsWith(pref)) {
+            matchesActiveMount = true;
+            break;
+          }
+        }
+        if (!matchesActiveMount && spec.assets?.link_nodes && !spec.assets.link_nodes.includes(lnk)) {
+          continue;
+        }
+      }
+      add(lnk);
+    }
+  }
+  for (const frame of spec.frames) {
+    add(frame.name);
+  }
+  for (const mount of spec.mounts) {
+    const childLinks = collectRigLinks(mount.rig);
+    for (const cl of childLinks) {
+      add(`${spec.name}.${mount.name}.${cl}`);
+    }
+  }
+  return ordered;
+}
+
+function cleanExportNum(v: number): number {
+  const rounded = Math.round(v * 1e6) / 1e6;
+  return Math.abs(rounded) < 1e-9 ? 0 : rounded;
+}
+
+function cleanExportVec3(v: Vec3): Vec3 {
+  return [cleanExportNum(v[0]), cleanExportNum(v[1]), cleanExportNum(v[2])];
+}
+
+/**
+ * Produces a clean, strictly schema-valid `rig.spec.v1` object ready for `.rig.json` export.
+ * Restores original relative `assets.glb` paths where known and strips incomplete asset stubs.
+ */
+export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
+  const exported: RigSpec = {
+    schema_version: 'rig.spec.v1',
+    name: spec.name,
+    root_link: spec.root_link,
+    base: structuredClone(spec.base),
+    frames: spec.frames.map((f) => ({
+      name: f.name,
+      parent: f.parent,
+      xyz: cleanExportVec3(f.xyz),
+      rpy_deg: cleanExportVec3(f.rpy_deg),
+    })),
+    mounts: spec.mounts.map((m) => ({
+      name: m.name,
+      parent: m.parent,
+      xyz: cleanExportVec3(m.xyz),
+      rpy_deg: cleanExportVec3(m.rpy_deg),
+      rig: prepareRigSpecForExport(m.rig),
+    })),
+    drivers: spec.drivers ? structuredClone(spec.drivers) : {},
+    links: collectRigLinks(spec),
+  };
+
+  if (spec.contract !== undefined) {
+    exported.contract = spec.contract ? structuredClone(spec.contract) : null;
+  }
+  if (spec.pose !== undefined) {
+    exported.pose = { ...spec.pose };
+  }
+  if (spec.bounds !== undefined) {
+    exported.bounds = spec.bounds ? structuredClone(spec.bounds) : null;
+  }
+  if (spec.assets) {
+    const rawGlb =
+      (spec.assets.glb ? resolvedGlbToOriginalPath.get(spec.assets.glb) : undefined) ??
+      spec.assets.glb;
+    if (rawGlb && spec.assets.center && spec.assets.bounds) {
+      exported.assets = {
+        glb: rawGlb,
+        ...(spec.assets.coordinate_system
+          ? { coordinate_system: spec.assets.coordinate_system }
+          : {}),
+        ...(spec.assets.source_hash ? { source_hash: spec.assets.source_hash } : {}),
+        ...(spec.assets.link_nodes ? { link_nodes: [...spec.assets.link_nodes] } : {}),
+        center: [...spec.assets.center] as Vec3,
+        bounds: {
+          min: [...spec.assets.bounds.min] as Vec3,
+          max: [...spec.assets.bounds.max] as Vec3,
+        },
+      };
+    }
+  }
+
+  return exported;
+}
+
+export function serializeRigSpecJson(spec: RigSpec): string {
+  return `${JSON.stringify(prepareRigSpecForExport(spec), null, 2)}\n`;
 }

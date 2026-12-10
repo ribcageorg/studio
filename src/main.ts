@@ -1,76 +1,41 @@
-import { RibcageFlowGraph } from './flow/FlowGraph';
-import type { ThemeMode, WorldKey } from './spec/types';
-import { RibcageRigViewer } from './viewer/RigViewer';
-import './demo.css';
+import type { ThemeMode } from './spec/types';
+import { RibcageStudioApp } from './studio/StudioApp';
+import type { GizmoMode } from './studio/StudioViewport';
+import './studio/studio.css';
 
 const params = new URLSearchParams(window.location.search);
 
 const rawTheme = params.get('theme')?.toLowerCase();
 const initialTheme: ThemeMode = rawTheme === 'light' || rawTheme === 'white' ? 'light' : 'dark';
 
-const rawWorld = params.get('world')?.toLowerCase();
-const initialWorld: WorldKey =
-  rawWorld === 'real' || rawWorld === 'replay' || rawWorld === 'mujoco' ? rawWorld : 'mujoco';
-
 const rawExploded = params.get('exploded')?.toLowerCase();
 const initialExploded = rawExploded === '1' || rawExploded === 'true';
 
-const specUrl = params.get('spec') || './fixtures/go2_mid360.rig.json';
+const rawModal = params.get('modal')?.toLowerCase();
+const initialModal =
+  rawModal === 'python' || rawModal === 'export' || rawModal === 'import' ? rawModal : null;
 
-const viewerHost = document.getElementById('demo-rig-viewer');
-const flowHost = document.getElementById('demo-flow-graph');
-const globalThemeBtn = document.getElementById('demo-theme-toggle');
+const rawTab = params.get('tab')?.toLowerCase();
+const initialTab = rawTab === 'hierarchy' ? 'hierarchy' : 'catalog';
 
-let viewer: RibcageRigViewer | null = null;
-let flow: RibcageFlowGraph | null = null;
-let syncingTheme = false;
+const rawGizmo = params.get('gizmo')?.toLowerCase();
+const initialGizmo: GizmoMode = rawGizmo === 'rotate' ? 'rotate' : 'translate';
 
-function syncPageTheme(theme: ThemeMode): void {
-  if (syncingTheme) return;
-  syncingTheme = true;
-  document.documentElement.setAttribute('data-theme', theme);
-  if (globalThemeBtn) {
-    globalThemeBtn.textContent = theme === 'dark' ? 'SWITCH TO WHITE' : 'SWITCH TO DARK';
-  }
-  if (viewer && viewer.getTheme() !== theme) {
-    viewer.setTheme(theme);
-  }
-  if (flow && flow.getTheme() !== theme) {
-    flow.setTheme(theme);
-  }
-  syncingTheme = false;
-}
+const rawSnapPreview = params.get('snapPreview')?.toLowerCase();
+const initialSnapPreview = rawSnapPreview === '1' || rawSnapPreview === 'true';
 
-document.documentElement.setAttribute('data-theme', initialTheme);
-
-if (viewerHost) {
-  viewer = new RibcageRigViewer(viewerHost, {
-    spec: specUrl,
-    theme: initialTheme,
-    world: initialWorld,
-    height: 490,
-    exploded: initialExploded,
-    onThemeChange: (nextTheme) => syncPageTheme(nextTheme),
+const rootEl = document.getElementById('studio-root');
+if (rootEl) {
+  const app = new RibcageStudioApp(rootEl, {
+    initialTheme,
+    initialPreset: params.get('preset'),
+    initialRigId: params.get('rig'),
+    initialExploded,
+    initialModal,
+    initialTab,
+    initialGizmo,
+    initialSelect: params.get('select'),
+    initialSnapPreview,
   });
-}
-
-if (flowHost) {
-  flow = new RibcageFlowGraph(flowHost, {
-    spec: specUrl,
-    theme: initialTheme,
-    world: initialWorld,
-    onThemeChange: (nextTheme) => syncPageTheme(nextTheme),
-    onWorldChange: (nextWorld) => {
-      viewer?.setWorld(nextWorld);
-    },
-  });
-}
-
-if (globalThemeBtn) {
-  globalThemeBtn.textContent = initialTheme === 'dark' ? 'SWITCH TO WHITE' : 'SWITCH TO DARK';
-  globalThemeBtn.addEventListener('click', () => {
-    const current =
-      document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-    syncPageTheme(current === 'dark' ? 'light' : 'dark');
-  });
+  (window as unknown as { __ribcageStudio?: RibcageStudioApp }).__ribcageStudio = app;
 }

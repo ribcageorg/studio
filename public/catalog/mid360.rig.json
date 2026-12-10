@@ -1,0 +1,61 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "mid360",
+  "root_link": "mid360_base",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.mid360.rig:mid360_rig",
+    "urdf_ref": "hardware/mid360/data/urdf/mid360.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "hardware.mid360.mujoco:MujocoMid360Sensor",
+      "kwargs": {
+        "hz": 10.0
+      }
+    }
+  },
+  "links": [
+    "mid360_base",
+    "mid360_link"
+  ],
+  "contract": {
+    "name": "Mid360Contract",
+    "ref": "hardware.mid360.contract:Mid360Contract",
+    "inputs": [],
+    "outputs": [
+      {
+        "port": "scan",
+        "type": "PointCloud"
+      }
+    ]
+  },
+  "assets": {
+    "glb": "mid360.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "e89f838905e57384b12312c8268243fc04e77637c744d3cccc858786afdde549",
+    "link_nodes": [
+      "mid360_base",
+      "mid360_link"
+    ],
+    "center": [
+      -0.004102,
+      0.030092,
+      -1.4e-05
+    ],
+    "bounds": {
+      "min": [
+        -0.040298,
+        8.6e-05,
+        -0.032391
+      ],
+      "max": [
+        0.032093,
+        0.060097,
+        0.032364
+      ]
+    }
+  }
+}

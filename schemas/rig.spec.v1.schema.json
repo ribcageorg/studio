@@ -1,0 +1,463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ribcage.dev/schemas/rig.spec.v1.schema.json",
+  "title": "Ribcage Rig Specification (rig.spec.v1)",
+  "description": "Canonical versioned rig specification shared between `ribcage` and `studio`. Coordinate conventions: (1) All kinematic transforms in `.rig.json` (`frames`, `mounts`, `base.bodies`, `bounds`) use ROS REP-103 right-handed Z-up meters (+X forward, +Y left, +Z up) with URDF extrinsic XYZ (= intrinsic ZYX) roll-pitch-yaw angles in degrees (`rpy_deg: [roll, pitch, yaw]`), matching `ribcage.msgs.Transform.from_xyz(...) * ribcage.msgs.Transform.from_rpy(..., degrees=True)`. (2) Exported viewer `.glb` files referenced by `assets.glb` follow the glTF 2.0 right-handed Y-up meter convention (`assets.coordinate_system = \"gltf_y_up\"`), obtained from ROS Z-up via a -90 deg rotation around +X (`(x, y, z)_ros -> (x, z, -y)_gltf`, quaternion `[-sqrt(2)/2, 0, 0, sqrt(2)/2]`). `assets.center` and `assets.bounds` are expressed in `assets.coordinate_system`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "root_link",
+    "base",
+    "frames",
+    "mounts",
+    "drivers",
+    "links"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "rig.spec.v1",
+      "description": "Fixed specification schema version tag."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Logical rig instance name (e.g. `go2`, `mid360`, `rover`)."
+    },
+    "root_link": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Root link name of this rig in ROS Z-up coordinates (e.g. `base`, `base_link`)."
+    },
+    "base": {
+      "$ref": "#/$defs/baseDescriptor",
+      "description": "Discriminated source descriptor defining how the base rig is constructed."
+    },
+    "frames": {
+      "type": "array",
+      "description": "Custom static TF frames added via `rig.add_frame(...)` beyond the base source.",
+      "items": {
+        "$ref": "#/$defs/frameSpec"
+      }
+    },
+    "mounts": {
+      "type": "array",
+      "description": "Child rigs attached via `rig.attach(...)` beyond the base source's built-in mounts.",
+      "items": {
+        "$ref": "#/$defs/mountSpec"
+      }
+    },
+    "contract": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/contractSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional typed hardware/sim Contract bound to this rig."
+    },
+    "drivers": {
+      "type": "object",
+      "description": "Per-backend driver bindings keyed by backend name (e.g. `mujoco`, `real`, `replay`). Values are either a lazy `module.path:ClassName` string or a structured `{target, kwargs}` object.",
+      "additionalProperties": {
+        "$ref": "#/$defs/driverSpec"
+      }
+    },
+    "links": {
+      "type": "array",
+      "description": "Ordered list of link and frame names available on this rig (including attached child links) for attachment in visual builders.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "pose": {
+      "type": "object",
+      "description": "Optional default preview joint map `{joint_name: angle_rad}` (e.g. Go2 standing pose).",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "bounds": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/rigBoundsSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional explicit axis-aligned `RigBounds` in ROS Z-up `root_link` coordinates."
+    },
+    "assets": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/assetsSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional exported 3D viewer asset metadata populated by `export_viewer_bundle(...)`."
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "rgba": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 1.0
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "baseDescriptor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "const": "preset" },
+            "ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Importable factory reference `module.path:factory_fn` (e.g. `rigs.go2:go2_webrtc`)."
+            },
+            "kwargs": {
+              "type": "object",
+              "description": "Optional JSON-serializable keyword arguments passed to the preset factory."
+            },
+            "catalog_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional `ribcage.robots` catalog robot name backing this preset's geometry."
+            },
+            "urdf_ref": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional URDF path or package-relative reference backing this preset's geometry."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "robot"],
+          "properties": {
+            "kind": { "const": "catalog" },
+            "robot": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Canonical `ribcage.robots.<name>` catalog robot identifier (e.g. `go2`, `piper`, `panda`)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "urdf" },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Local filesystem path (absolute or repo-relative) or http(s) URL to a URDF file."
+            },
+            "package_dirs": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Optional ROS `package://<pkg>` name to directory mappings."
+            },
+            "mjcf_path": {
+              "type": "string",
+              "description": "Optional associated MuJoCo MJCF XML path."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bodies"],
+          "properties": {
+            "kind": { "const": "primitives" },
+            "links": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Base link names declared on this primitive rig."
+            },
+            "joints": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/jointSpec" },
+              "description": "Optional kinematic joints declared directly on this primitive rig."
+            },
+            "bodies": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/primitiveBodySpec" },
+              "description": "Primitive `RigBody` (`Box`, `Cylinder`, `Sphere`) definitions."
+            }
+          }
+        }
+      ]
+    },
+    "jointSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "joint_type", "parent", "child", "xyz", "rpy_deg"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "joint_type": {
+          "type": "string",
+          "enum": ["fixed", "revolute", "continuous", "prismatic"]
+        },
+        "parent": { "type": "string", "minLength": 1 },
+        "child": { "type": "string", "minLength": 1 },
+        "xyz": { "$ref": "#/$defs/vec3" },
+        "rpy_deg": { "$ref": "#/$defs/vec3" },
+        "axis": { "$ref": "#/$defs/vec3" },
+        "lower": { "type": ["number", "null"] },
+        "upper": { "type": ["number", "null"] },
+        "effort": { "type": ["number", "null"] },
+        "velocity": { "type": ["number", "null"] }
+      }
+    },
+    "primitiveShapeSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "size"],
+          "properties": {
+            "kind": { "const": "box" },
+            "size": { "$ref": "#/$defs/vec3" },
+            "xyz": { "$ref": "#/$defs/vec3" },
+            "rpy_deg": { "$ref": "#/$defs/vec3" },
+            "rgba": { "$ref": "#/$defs/rgba" },
+            "name": { "type": "string" },
+            "shape_kind": { "type": "string" },
+            "architectural": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "radius", "height"],
+          "properties": {
+            "kind": { "const": "cylinder" },
+            "radius": { "type": "number", "exclusiveMinimum": 0.0 },
+            "height": { "type": "number", "exclusiveMinimum": 0.0 },
+            "xyz": { "$ref": "#/$defs/vec3" },
+            "rpy_deg": { "$ref": "#/$defs/vec3" },
+            "rgba": { "$ref": "#/$defs/rgba" },
+            "name": { "type": "string" },
+            "shape_kind": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "radius"],
+          "properties": {
+            "kind": { "const": "sphere" },
+            "radius": { "type": "number", "exclusiveMinimum": 0.0 },
+            "xyz": { "$ref": "#/$defs/vec3" },
+            "rpy_deg": { "$ref": "#/$defs/vec3" },
+            "rgba": { "$ref": "#/$defs/rgba" },
+            "name": { "type": "string" },
+            "shape_kind": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "primitiveBodySpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["link", "shape"],
+      "properties": {
+        "link": { "type": "string", "minLength": 1 },
+        "shape": { "$ref": "#/$defs/primitiveShapeSpec" },
+        "xyz": { "$ref": "#/$defs/vec3" },
+        "rpy_deg": { "$ref": "#/$defs/vec3" },
+        "name": { "type": "string" },
+        "rgba": {
+          "oneOf": [{ "$ref": "#/$defs/rgba" }, { "type": "null" }]
+        },
+        "collision": { "type": "boolean" },
+        "visual": { "type": "boolean" },
+        "mass": { "type": ["number", "null"] },
+        "friction": {
+          "oneOf": [{ "$ref": "#/$defs/vec3" }, { "type": "null" }]
+        }
+      }
+    },
+    "frameSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parent", "xyz", "rpy_deg"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "parent": { "type": "string", "minLength": 1 },
+        "xyz": {
+          "$ref": "#/$defs/vec3",
+          "description": "Translation [x, y, z] in meters in parent's ROS Z-up frame."
+        },
+        "rpy_deg": {
+          "$ref": "#/$defs/vec3",
+          "description": "URDF extrinsic XYZ (= intrinsic ZYX) [roll, pitch, yaw] in degrees."
+        }
+      }
+    },
+    "mountSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parent", "xyz", "rpy_deg", "rig"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Mount instance name on the parent rig."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Parent link or frame name on the parent rig."
+        },
+        "xyz": {
+          "$ref": "#/$defs/vec3",
+          "description": "Mount translation [x, y, z] in meters in parent's ROS Z-up frame."
+        },
+        "rpy_deg": {
+          "$ref": "#/$defs/vec3",
+          "description": "Mount URDF extrinsic XYZ (= intrinsic ZYX) [roll, pitch, yaw] in degrees."
+        },
+        "rig": {
+          "$ref": "#",
+          "description": "Nested child rig specification."
+        }
+      }
+    },
+    "contractPortSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "type"],
+      "properties": {
+        "port": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "minLength": 1 },
+        "optional": { "type": "boolean" }
+      }
+    },
+    "contractSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "inputs", "outputs"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Importable `module.path:ContractClass` reference."
+        },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/contractPortSpec" }
+        },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/contractPortSpec" }
+        }
+      }
+    },
+    "driverSpec": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Lazy `module.path:ClassName` driver reference with default kwargs."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target", "kwargs"],
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "kwargs": {
+              "type": "object"
+            }
+          }
+        }
+      ]
+    },
+    "rigBoundsSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "width", "height", "xyz", "rpy_deg"],
+      "properties": {
+        "length": { "type": "number", "exclusiveMinimum": 0.0 },
+        "width": { "type": "number", "exclusiveMinimum": 0.0 },
+        "height": { "type": "number", "exclusiveMinimum": 0.0 },
+        "xyz": { "$ref": "#/$defs/vec3" },
+        "rpy_deg": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "assetsSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["glb", "center", "bounds"],
+      "description": "Exported viewer bundle asset metadata. Named-link-node guarantee: the referenced `.glb` preserves a hierarchical glTF 2.0 scene graph of named nodes matching every link in the rig (`base`, `front_camera`, `Head_upper`, `FL_calf`, `mid360_base`, `mid360_link`, etc.) with exact FK link transforms at the exported `pose`, parented under the coordinate-frame root node (`ros_z_up_to_gltf_y_up` when `coordinate_system == \"gltf_y_up\"`). Visual meshes are attached on or beneath their owning link node so visual builders can highlight individual links and attach custom TF frames or child rigs directly to any link node.",
+      "properties": {
+        "glb": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative path to the exported binary glTF 2.0 (.glb) mesh bundle (meshoptimizer-decimated)."
+        },
+        "coordinate_system": {
+          "type": "string",
+          "enum": ["gltf_y_up", "ros_z_up"],
+          "default": "gltf_y_up",
+          "description": "Coordinate convention of the GLB scene, `center`, and `bounds`. Defaults to `gltf_y_up` (standard glTF 2.0 right-handed Y-up meters, obtained from ROS Z-up via -90 deg rotation around +X: `(x, y, z)_ros -> (x, z, -y)_gltf`)."
+        },
+        "source_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Deterministic SHA-256 content hash over source URDF/mesh inputs, target pose, and decimation parameters used for offline/startup GLB caching."
+        },
+        "link_nodes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ordered list of named glTF scene nodes corresponding to URDF/rig links preserved inside `glb`."
+        },
+        "center": {
+          "$ref": "#/$defs/vec3",
+          "description": "Axis-aligned bounding-box center [x, y, z] in `coordinate_system` meters."
+        },
+        "bounds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "$ref": "#/$defs/vec3" },
+            "max": { "$ref": "#/$defs/vec3" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,166 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "go2",
+  "root_link": "base",
+  "base": {
+    "kind": "preset",
+    "ref": "rigs.go2:go2_webrtc",
+    "catalog_id": "go2"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": "hardware.go2.mujoco:MujocoGo2WebRtc"
+  },
+  "links": [
+    "base",
+    "Head_upper",
+    "Head_lower",
+    "FL_hip",
+    "FL_hip_rotor",
+    "FL_thigh",
+    "FL_thigh_rotor",
+    "FL_calf",
+    "FL_calflower",
+    "FL_calflower1",
+    "FL_calf_rotor",
+    "FL_foot",
+    "FR_hip",
+    "FR_hip_rotor",
+    "FR_thigh",
+    "FR_thigh_rotor",
+    "FR_calf",
+    "FR_calflower",
+    "FR_calflower1",
+    "FR_calf_rotor",
+    "FR_foot",
+    "RL_hip",
+    "RL_hip_rotor",
+    "RL_thigh",
+    "RL_thigh_rotor",
+    "RL_calf",
+    "RL_calflower",
+    "RL_calflower1",
+    "RL_calf_rotor",
+    "RL_foot",
+    "RR_hip",
+    "RR_hip_rotor",
+    "RR_thigh",
+    "RR_thigh_rotor",
+    "RR_calf",
+    "RR_calflower",
+    "RR_calflower1",
+    "RR_calf_rotor",
+    "RR_foot",
+    "imu",
+    "radar",
+    "front_camera",
+    "go2.front_camera.optical"
+  ],
+  "contract": {
+    "name": "Go2WebRtcContract",
+    "ref": "hardware.go2.contracts:Go2WebRtcContract",
+    "inputs": [
+      {
+        "port": "cmd_vel",
+        "type": "Twist"
+      }
+    ],
+    "outputs": [
+      {
+        "port": "odom",
+        "type": "Pose"
+      },
+      {
+        "port": "lidar",
+        "type": "PointCloud"
+      },
+      {
+        "port": "front_camera",
+        "type": "Image",
+        "optional": true
+      }
+    ]
+  },
+  "pose": {
+    "FL_hip_joint": 0.0,
+    "FL_thigh_joint": 0.9,
+    "FL_calf_joint": -1.8,
+    "FR_hip_joint": 0.0,
+    "FR_thigh_joint": 0.9,
+    "FR_calf_joint": -1.8,
+    "RL_hip_joint": 0.0,
+    "RL_thigh_joint": 0.9,
+    "RL_calf_joint": -1.8,
+    "RR_hip_joint": 0.0,
+    "RR_thigh_joint": 0.9,
+    "RR_calf_joint": -1.8
+  },
+  "assets": {
+    "glb": "go2_webrtc.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "699fd7d0465c854f975eb0b2fb823b85be3a951b96300d5b3ac00ce319643a67",
+    "link_nodes": [
+      "base",
+      "Head_upper",
+      "Head_lower",
+      "FL_hip",
+      "FL_hip_rotor",
+      "FL_thigh",
+      "FL_thigh_rotor",
+      "FL_calf",
+      "FL_calflower",
+      "FL_calflower1",
+      "FL_calf_rotor",
+      "FL_foot",
+      "FR_hip",
+      "FR_hip_rotor",
+      "FR_thigh",
+      "FR_thigh_rotor",
+      "FR_calf",
+      "FR_calflower",
+      "FR_calflower1",
+      "FR_calf_rotor",
+      "FR_foot",
+      "RL_hip",
+      "RL_hip_rotor",
+      "RL_thigh",
+      "RL_thigh_rotor",
+      "RL_calf",
+      "RL_calflower",
+      "RL_calflower1",
+      "RL_calf_rotor",
+      "RL_foot",
+      "RR_hip",
+      "RR_hip_rotor",
+      "RR_thigh",
+      "RR_thigh_rotor",
+      "RR_calf",
+      "RR_calflower",
+      "RR_calflower1",
+      "RR_calf_rotor",
+      "RR_foot",
+      "imu",
+      "radar",
+      "front_camera",
+      "go2.front_camera.optical"
+    ],
+    "center": [
+      -0.034934,
+      -0.105486,
+      -2.6e-05
+    ],
+    "bounds": {
+      "min": [
+        -0.401289,
+        -0.299413,
+        -0.161794
+      ],
+      "max": [
+        0.331421,
+        0.08844,
+        0.161741
+      ]
+    }
+  }
+}

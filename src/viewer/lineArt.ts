@@ -321,8 +321,21 @@ function resolveGlbLinkName(
   return rootName.length > 0 ? rootName : undefined;
 }
 
-function loadGlbGeometries(url: string): Promise<THREE.Object3D> {
-  return new Promise((resolve, reject) => {
+export interface BuildLineArtOptions {
+  glbCache?: Map<string, Promise<THREE.Object3D>>;
+}
+
+function loadGlbGeometries(
+  url: string,
+  glbCache?: Map<string, Promise<THREE.Object3D>>,
+): Promise<THREE.Object3D> {
+  if (glbCache) {
+    const cached = glbCache.get(url);
+    if (cached) {
+      return cached.then((scene) => scene.clone(true));
+    }
+  }
+  const promise = new Promise<THREE.Object3D>((resolve, reject) => {
     const loader = new GLTFLoader();
     loader.load(
       url,
@@ -331,6 +344,14 @@ function loadGlbGeometries(url: string): Promise<THREE.Object3D> {
       (err) => reject(err instanceof Error ? err : new Error(String(err))),
     );
   });
+  if (glbCache) {
+    glbCache.set(url, promise);
+    promise.catch(() => {
+      glbCache.delete(url);
+    });
+    return promise.then((scene) => scene.clone(true));
+  }
+  return promise;
 }
 
 export async function buildLineArtRigVisual(
@@ -338,6 +359,7 @@ export async function buildLineArtRigVisual(
   rigId: string,
   isSubRig: boolean,
   palette: ThemePalette,
+  options?: BuildLineArtOptions,
 ): Promise<LineArtRigVisual> {
   const group = new THREE.Group();
   group.name = `rig:${spec.name}`;
@@ -356,7 +378,7 @@ export async function buildLineArtRigVisual(
 
   if (spec.assets?.glb) {
     try {
-      const glbRoot = await loadGlbGeometries(spec.assets.glb);
+      const glbRoot = await loadGlbGeometries(spec.assets.glb, options?.glbCache);
       glbRoot.updateMatrixWorld(true);
       const glbLinkTransforms = new Map<string, THREE.Matrix4>();
       glbRoot.traverse((child) => {

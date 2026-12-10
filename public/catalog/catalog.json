@@ -1,0 +1,89 @@
+{
+  "schema_version": "rig.spec.v1",
+  "entries": [
+    {
+      "id": "go2_webrtc",
+      "title": "Unitree Go2 (WebRTC)",
+      "category": "quadruped",
+      "description": "Stock Unitree Go2 quadruped bound to Wi-Fi high-level WebRTC (`Go2WebRtcContract`).",
+      "spec": "go2_webrtc.rig.json",
+      "glb": "go2_webrtc.glb",
+      "glb_bytes": 261736,
+      "source_hash": "699fd7d0465c854f975eb0b2fb823b85be3a951b96300d5b3ac00ce319643a67",
+      "link_count": 43,
+      "mount_count": 0
+    },
+    {
+      "id": "go2_dds",
+      "title": "Unitree Go2 (DDS)",
+      "category": "quadruped",
+      "description": "Stock Unitree Go2 quadruped bound to wired-LAN low-level DDS (`Go2DdsContract`).",
+      "spec": "go2_dds.rig.json",
+      "glb": "go2_dds.glb",
+      "glb_bytes": 261736,
+      "source_hash": "699fd7d0465c854f975eb0b2fb823b85be3a951b96300d5b3ac00ce319643a67",
+      "link_count": 43,
+      "mount_count": 0
+    },
+    {
+      "id": "mid360",
+      "title": "Livox Mid-360 LiDAR",
+      "category": "sensor",
+      "description": "Standalone Livox Mid-360 3D LiDAR rig (`Mid360Contract`) with mounting base and optical frame.",
+      "spec": "mid360.rig.json",
+      "glb": "mid360.glb",
+      "glb_bytes": 30180,
+      "source_hash": "e89f838905e57384b12312c8268243fc04e77637c744d3cccc858786afdde549",
+      "link_count": 2,
+      "mount_count": 0
+    },
+    {
+      "id": "go2_webrtc_mid360",
+      "title": "Unitree Go2 + Mid-360",
+      "category": "composed",
+      "description": "Unitree Go2 (WebRTC) with bracket-mounted Livox Mid-360 on `front_camera`.",
+      "spec": "go2_webrtc_mid360.rig.json",
+      "glb": "go2_webrtc_mid360.glb",
+      "glb_bytes": 261736,
+      "source_hash": "699fd7d0465c854f975eb0b2fb823b85be3a951b96300d5b3ac00ce319643a67",
+      "link_count": 43,
+      "mount_count": 1
+    },
+    {
+      "id": "piper",
+      "title": "AgileX PiPER",
+      "category": "arm",
+      "description": "6-DoF AgileX PiPER desktop manipulator from `ribcage.robots.piper`.",
+      "spec": "piper.rig.json",
+      "glb": "piper.glb",
+      "glb_bytes": 217012,
+      "source_hash": "c63b982f83827eb232c414c141679f7b224fd424595a87d6aad41f43c63e241c",
+      "link_count": 11,
+      "mount_count": 0
+    },
+    {
+      "id": "panda",
+      "title": "Franka Emika Panda",
+      "category": "arm",
+      "description": "7-DoF Franka Emika Panda manipulator from `ribcage.robots.panda`.",
+      "spec": "panda.rig.json",
+      "glb": "panda.glb",
+      "glb_bytes": 332128,
+      "source_hash": "869ed6d27c2755f69f195fb3b2b44f3258d0ece26eaf6bfb88d085768ebc0505",
+      "link_count": 13,
+      "mount_count": 0
+    },
+    {
+      "id": "rover",
+      "title": "Ribcage Demo Rover",
+      "category": "mobile",
+      "description": "Primitive-body planar rover chassis with roof-mounted 2D LiDAR turret.",
+      "spec": "rover.rig.json",
+      "glb": "rover.glb",
+      "glb_bytes": 3312,
+      "source_hash": "511bd9a9f1d4c96504cdd045cc7a9224549c59cd791cbaa568193e2e59c336f4",
+      "link_count": 1,
+      "mount_count": 1
+    }
+  ]
+}

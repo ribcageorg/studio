@@ -1,0 +1,1541 @@
+import { threeMatrixToRosTransform } from '../spec/coords';
+import { parseRigSpecJson, serializeRigSpecJson } from '../spec/loader';
+import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
+import { createEl } from '../shared/dom';
+import {
+  fetchStudioCatalog,
+  formatBytes,
+  isSensorOrPayloadCategory,
+  loadCatalogEntrySpec,
+  type CatalogEntry,
+  type LoadedCatalog,
+} from './catalog';
+import { aggregateComposedContract } from './contract';
+import { generateRigPythonCode } from './pythonCodegen';
+import {
+  addCustomFrame,
+  attachSubRig,
+  getAllConnectionPoints,
+  getBaseLinks,
+  getValidParentsForFrame,
+  removeCustomFrame,
+  removeMount,
+  updateCustomFrame,
+  updateMount,
+  type StudioSelection,
+} from './state';
+import {
+  STUDIO_CATALOG_MIME,
+  StudioViewport,
+  type GizmoMode,
+} from './StudioViewport';
+
+type LeftTab = 'catalog' | 'hierarchy';
+type ModalMode = 'import' | 'export' | 'python' | null;
+
+export interface StudioAppOptions {
+  initialTheme?: ThemeMode;
+  initialPreset?: string | null;
+  initialRigId?: string | null;
+  initialExploded?: boolean;
+  initialModal?: ModalMode;
+  initialTab?: LeftTab;
+  initialGizmo?: GizmoMode;
+  initialSelect?: string | null;
+  initialSnapPreview?: boolean;
+}
+
+const WORLD_LABELS: Record<string, string> = {
+  mujoco: 'MuJoCo',
+  real: 'Real HW',
+  replay: 'Replay',
+};
+
+export class RibcageStudioApp {
+  private readonly root: HTMLElement;
+  private readonly options: StudioAppOptions;
+
+  private theme: ThemeMode;
+  private leftTab: LeftTab;
+  private activeWorld: WorldKey = 'mujoco';
+  private gizmoMode: GizmoMode;
+  private snapEnabled = false;
+  private exploded: boolean;
+  private modalMode: ModalMode = null;
+
+  private catalog: LoadedCatalog | null = null;
+  private spec: RigSpec | null = null;
+  private selection: StudioSelection | null = null;
+  private treeFilter = '';
+  private activeDragCatalogId: string | null = null;
+  private inspectorError: string | null = null;
+  private toastTimer: number | null = null;
+
+  // DOM refs
+  private rigBadgeEl!: HTMLElement;
+  private translateBtnEl!: HTMLButtonElement;
+  private rotateBtnEl!: HTMLButtonElement;
+  private snapBtnEl!: HTMLButtonElement;
+  private explodeBtnEl!: HTMLButtonElement;
+  private themeBtnEl!: HTMLButtonElement;
+  private catalogTabBtnEl!: HTMLButtonElement;
+  private hierarchyTabBtnEl!: HTMLButtonElement;
+  private leftBodyEl!: HTMLElement;
+  private viewportHostEl!: HTMLElement;
+  private rightBodyEl!: HTMLElement;
+  private modalRootEl!: HTMLElement;
+  private toastEl!: HTMLElement;
+
+  // Live numeric inputs in inspector (updated directly during gizmo drag without rebuilding DOM)
+  private numericInputs: {
+    x?: HTMLInputElement;
+    y?: HTMLInputElement;
+    z?: HTMLInputElement;
+    roll?: HTMLInputElement;
+    pitch?: HTMLInputElement;
+    yaw?: HTMLInputElement;
+  } = {};
+
+  private viewport!: StudioViewport;
+
+  constructor(root: HTMLElement, options: StudioAppOptions = {}) {
+    this.root = root;
+    this.options = options;
+    this.theme = options.initialTheme ?? 'dark';
+    this.leftTab = options.initialTab ?? 'catalog';
+    this.gizmoMode = options.initialGizmo ?? 'translate';
+    this.exploded = Boolean(options.initialExploded);
+
+    this.applyTheme(this.theme);
+    this.buildShell();
+    this.bindGlobalShortcuts();
+    void this.bootstrap();
+  }
+
+  private buildShell(): void {
+    this.root.innerHTML = '';
+
+    // 1. Top Toolbar
+    const toolbar = createEl('header', 'studio-toolbar');
+
+    const leftGroup = createEl('div', 'studio-toolbar-left');
+    const brand = createEl('div', 'studio-brand');
+    brand.append(
+      createEl('span', 'studio-brand-mark'),
+      createEl('span', 'studio-brand-name', 'RIBCAGE STUDIO'),
+    );
+    this.rigBadgeEl = createEl('span', 'studio-rig-badge', 'LOADING…');
+    leftGroup.append(brand, this.rigBadgeEl);
+
+    const centerGroup = createEl('div', 'studio-toolbar-center');
+    const gizmoGroup = createEl('div', 'studio-tool-group');
+    this.translateBtnEl = createEl('button', 'st-btn', 'Translate (G)');
+    this.translateBtnEl.type = 'button';
+    this.translateBtnEl.addEventListener('click', () => this.setGizmoMode('translate'));
+
+    this.rotateBtnEl = createEl('button', 'st-btn', 'Rotate (R)');
+    this.rotateBtnEl.type = 'button';
+    this.rotateBtnEl.addEventListener('click', () => this.setGizmoMode('rotate'));
+    gizmoGroup.append(this.translateBtnEl, this.rotateBtnEl);
+
+    this.snapBtnEl = createEl('button', 'st-btn', 'Snap 5mm/5°');
+    this.snapBtnEl.type = 'button';
+    this.snapBtnEl.addEventListener('click', () => this.setSnapEnabled(!this.snapEnabled));
+
+    this.explodeBtnEl = createEl('button', 'st-btn', 'Explode');
+    this.explodeBtnEl.type = 'button';
+    this.explodeBtnEl.addEventListener('click', () => this.setExploded(!this.exploded));
+
+    const resetBtn = createEl('button', 'st-btn', 'Reset View');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', () => this.viewport.resetView());
+
+    centerGroup.append(
+      gizmoGroup,
+      this.snapBtnEl,
+      createEl('span', 'studio-divider'),
+      this.explodeBtnEl,
+      resetBtn,
+    );
+
+    const rightGroup = createEl('div', 'studio-toolbar-right');
+    const importBtn = createEl('button', 'st-btn', 'Import .rig.json');
+    importBtn.type = 'button';
+    importBtn.addEventListener('click', () => this.openModal('import'));
+
+    const exportBtn = createEl('button', 'st-btn', 'Export .rig.json');
+    exportBtn.type = 'button';
+    exportBtn.addEventListener('click', () => this.openModal('export'));
+
+    const pyBtn = createEl('button', 'st-btn is-accent', 'Copy as Python');
+    pyBtn.type = 'button';
+    pyBtn.addEventListener('click', () => this.openModal('python'));
+
+    const widgetsLink = createEl('a', 'st-btn', 'Widgets ↗');
+    widgetsLink.href = './widgets.html';
+    widgetsLink.title = 'Open standalone embeddable widgets showcase';
+
+    this.themeBtnEl = createEl('button', 'st-btn');
+    this.themeBtnEl.type = 'button';
+    this.themeBtnEl.addEventListener('click', () =>
+      this.applyTheme(this.theme === 'dark' ? 'light' : 'dark'),
+    );
+
+    rightGroup.append(
+      importBtn,
+      exportBtn,
+      pyBtn,
+      createEl('span', 'studio-divider'),
+      widgetsLink,
+      this.themeBtnEl,
+    );
+
+    toolbar.append(leftGroup, centerGroup, rightGroup);
+
+    // 2. 3-Pane Workspace
+    const workspace = createEl('div', 'studio-workspace');
+
+    // Left Sidebar
+    const leftPane = createEl('aside', 'studio-pane studio-pane-left');
+    const leftTabs = createEl('div', 'studio-tabs');
+    this.catalogTabBtnEl = createEl('button', 'studio-tab', 'Catalog');
+    this.catalogTabBtnEl.type = 'button';
+    this.catalogTabBtnEl.addEventListener('click', () => this.setLeftTab('catalog'));
+
+    this.hierarchyTabBtnEl = createEl('button', 'studio-tab', 'Hierarchy');
+    this.hierarchyTabBtnEl.type = 'button';
+    this.hierarchyTabBtnEl.addEventListener('click', () => this.setLeftTab('hierarchy'));
+
+    leftTabs.append(this.catalogTabBtnEl, this.hierarchyTabBtnEl);
+    this.leftBodyEl = createEl('div', 'studio-pane-body');
+    leftPane.append(leftTabs, this.leftBodyEl);
+
+    // Center 3D Viewport
+    const viewportWrap = createEl('main', 'studio-viewport-wrap');
+    this.viewportHostEl = createEl('div', 'studio-viewport-stage');
+    viewportWrap.appendChild(this.viewportHostEl);
+
+    this.viewport = new StudioViewport(this.viewportHostEl, {
+      theme: this.theme,
+      exploded: this.exploded,
+      gizmoMode: this.gizmoMode,
+      snapEnabled: this.snapEnabled,
+      callbacks: {
+        onSelect: (sel) => this.select(sel),
+        onLiveTransformChange: (sel, xyz, rpyDeg) =>
+          this.handleLiveViewportTransform(sel, xyz, rpyDeg),
+        onTransformCommit: (sel, xyz, rpyDeg) =>
+          this.handleCommitViewportTransform(sel, xyz, rpyDeg),
+        onDropCatalogItem: (catalogId, parentFrame) => {
+          void this.attachCatalogEntryById(catalogId, parentFrame);
+        },
+        getActiveDragCatalogId: () => this.activeDragCatalogId,
+      },
+    });
+
+    // Right Inspector
+    const rightPane = createEl('aside', 'studio-pane studio-pane-right');
+    const rightHead = createEl('div', 'studio-tabs');
+    rightHead.style.gridTemplateColumns = '1fr';
+    const inspTitle = createEl('div', 'studio-tab is-active', 'Inspector · Contract · Drivers');
+    inspTitle.style.cursor = 'default';
+    rightHead.appendChild(inspTitle);
+    this.rightBodyEl = createEl('div', 'studio-pane-body');
+    rightPane.append(rightHead, this.rightBodyEl);
+
+    workspace.append(leftPane, viewportWrap, rightPane);
+
+    // Modal & Toast containers
+    this.modalRootEl = createEl('div');
+    this.toastEl = createEl('div', 'studio-toast');
+
+    this.root.append(toolbar, workspace, this.modalRootEl, this.toastEl);
+    this.syncToolbarButtons();
+  }
+
+  private bindGlobalShortcuts(): void {
+    window.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement | null;
+      const isTextInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape' && this.modalMode !== null) {
+        this.closeModal();
+        return;
+      }
+      if (isTextInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'g') {
+        this.setGizmoMode('translate');
+      } else if (lower === 'r') {
+        this.setGizmoMode('rotate');
+      } else if (lower === 's') {
+        this.setSnapEnabled(!this.snapEnabled);
+      } else if (lower === 'e') {
+        this.setExploded(!this.exploded);
+      } else if (lower === '0') {
+        this.viewport.resetView();
+      }
+    });
+  }
+
+  private async bootstrap(): Promise<void> {
+    try {
+      this.catalog = await fetchStudioCatalog();
+    } catch (err) {
+      this.rigBadgeEl.textContent = 'CATALOG ERROR';
+      this.leftBodyEl.innerHTML = `<div class="studio-error-note">${escapeHtml(
+        err instanceof Error ? err.message : String(err),
+      )}</div>`;
+      return;
+    }
+
+    this.renderLeftPane();
+
+    // Determine initial rig load
+    const preset = this.options.initialPreset?.toLowerCase();
+    if (preset === 'go2_demo') {
+      await this.loadGo2DemoComposition();
+    } else {
+      const requestedId = this.options.initialRigId || 'go2_webrtc_mid360';
+      const entry =
+        this.catalog.entries.find((e) => e.id === requestedId) ?? this.catalog.entries[0];
+      if (entry) {
+        await this.loadCatalogEntryAsBase(entry, { silent: true });
+      }
+    }
+
+    if (this.options.initialSelect && this.spec) {
+      const [kind, ...rest] = this.options.initialSelect.split(':');
+      const name = rest.join(':');
+      if ((kind === 'link' || kind === 'frame' || kind === 'mount') && name) {
+        this.select({ kind, name });
+      }
+    }
+
+    if (this.options.initialExploded) {
+      this.setExploded(true, { immediate: true });
+    }
+
+    if (this.options.initialSnapPreview) {
+      const target =
+        this.spec?.frames[0]?.name ??
+        (this.spec?.links?.includes('front_camera') ? 'front_camera' : this.spec?.root_link);
+      this.viewport.setSnapPreviewActive(true, target);
+    }
+
+    if (this.options.initialModal) {
+      this.openModal(this.options.initialModal);
+    }
+  }
+
+  private async loadGo2DemoComposition(): Promise<void> {
+    if (!this.catalog) return;
+    const go2Entry = this.catalog.entries.find((e) => e.id === 'go2_webrtc');
+    const midEntry = this.catalog.entries.find((e) => e.id === 'mid360');
+    if (!go2Entry || !midEntry) {
+      const fallback = this.catalog.entries[0];
+      if (fallback) await this.loadCatalogEntryAsBase(fallback, { silent: true });
+      return;
+    }
+
+    const [go2Spec, midSpec] = await Promise.all([
+      loadCatalogEntrySpec(this.catalog, go2Entry),
+      loadCatalogEntrySpec(this.catalog, midEntry),
+    ]);
+
+    const withFrame = addCustomFrame(go2Spec, {
+      name: 'lidar_bracket',
+      parent: 'front_camera',
+      xyz: [-0.072, 0.0, 0.095],
+      rpy_deg: [0, 0, 0],
+    });
+
+    const withLidar = attachSubRig(withFrame.spec, midSpec, {
+      name: 'lidar',
+      parent: withFrame.frame.name,
+      xyz: [0.0, 0.0, 0.015],
+      rpy_deg: [0, 60, 0],
+    });
+
+    this.spec = withLidar.spec;
+    this.selection = { kind: 'frame', name: withFrame.frame.name };
+    this.inspectorError = null;
+    this.updateRigBadge();
+    await this.viewport.setSpec(this.spec, {
+      selection: this.selection,
+      resetCamera: true,
+    });
+    this.renderLeftPane();
+    this.renderRightPane();
+  }
+
+  private async loadCatalogEntryAsBase(
+    entry: CatalogEntry,
+    opts?: { silent?: boolean },
+  ): Promise<void> {
+    if (!this.catalog) return;
+    try {
+      const loadedSpec = await loadCatalogEntrySpec(this.catalog, entry);
+      this.spec = loadedSpec;
+      this.inspectorError = null;
+      this.selection =
+        loadedSpec.mounts.length > 0
+          ? { kind: 'mount', name: loadedSpec.mounts[0]!.name }
+          : { kind: 'link', name: loadedSpec.root_link };
+      this.updateRigBadge();
+      await this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: true,
+      });
+      this.renderLeftPane();
+      this.renderRightPane();
+      if (!opts?.silent) {
+        this.showToast(`Loaded ${entry.title}`);
+      }
+    } catch (err) {
+      this.showToast(`Error loading ${entry.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async attachCatalogEntryById(
+    catalogId: string,
+    parentFrame?: string,
+  ): Promise<void> {
+    if (!this.catalog || !this.spec) return;
+    const entry = this.catalog.entries.find((e) => e.id === catalogId);
+    if (!entry) return;
+
+    try {
+      const childSpec = await loadCatalogEntrySpec(this.catalog, entry);
+      const targetParent =
+        parentFrame ??
+        (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
+          ? this.selection.name
+          : this.spec.root_link);
+
+      // Default ergonomic offset when attaching Mid-360 directly onto front_camera
+      const defaultXyz: Vec3 =
+        entry.id === 'mid360' && targetParent === 'front_camera'
+          ? [-0.072, 0, 0.095]
+          : [0, 0, 0.02];
+      const defaultRpy: Vec3 =
+        entry.id === 'mid360' && targetParent === 'front_camera' ? [0, 60, 0] : [0, 0, 0];
+
+      const { spec: nextSpec, mount } = attachSubRig(this.spec, childSpec, {
+        parent: targetParent,
+        xyz: defaultXyz,
+        rpy_deg: defaultRpy,
+      });
+
+      this.spec = nextSpec;
+      this.selection = { kind: 'mount', name: mount.name };
+      this.inspectorError = null;
+      this.updateRigBadge();
+      await this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: false,
+      });
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.showToast(`Attached ${mount.name} → ${mount.parent}`);
+    } catch (err) {
+      this.showToast(`Attach failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private handleAddCustomFrame(parentName?: string): void {
+    if (!this.spec) return;
+    const targetParent =
+      parentName ??
+      (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
+        ? this.selection.name
+        : this.spec.root_link);
+
+    const { spec: nextSpec, frame } = addCustomFrame(this.spec, {
+      name: `${targetParent}_mount`,
+      parent: targetParent,
+      xyz: [0, 0, 0.06],
+      rpy_deg: [0, 0, 0],
+    });
+    this.spec = nextSpec;
+    this.selection = { kind: 'frame', name: frame.name };
+    this.inspectorError = null;
+    this.updateRigBadge();
+    this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.showToast(`Added TF frame ${frame.name} on ${frame.parent}`);
+  }
+
+  private handleDeleteCustomFrame(frameName: string): void {
+    if (!this.spec) return;
+    const prev = this.spec.frames.find((f) => f.name === frameName);
+    this.spec = removeCustomFrame(this.spec, frameName);
+    if (this.selection?.kind === 'frame' && this.selection.name === frameName) {
+      this.selection = { kind: 'link', name: prev?.parent ?? this.spec.root_link };
+    }
+    this.inspectorError = null;
+    this.updateRigBadge();
+    this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.showToast(`Removed TF frame ${frameName}`);
+  }
+
+  private async handleDeleteMount(mountName: string): Promise<void> {
+    if (!this.spec) return;
+    this.spec = removeMount(this.spec, mountName);
+    if (this.selection?.kind === 'mount' && this.selection.name === mountName) {
+      this.selection = { kind: 'link', name: this.spec.root_link };
+    }
+    this.inspectorError = null;
+    this.updateRigBadge();
+    await this.viewport.setSpec(this.spec, {
+      selection: this.selection,
+      resetCamera: false,
+    });
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.showToast(`Removed mount ${mountName}`);
+  }
+
+  private select(selection: StudioSelection): void {
+    this.selection = selection;
+    this.inspectorError = null;
+    this.viewport.setSelection(selection);
+    if (this.leftTab === 'hierarchy') {
+      this.renderLeftPane();
+    }
+    this.renderRightPane();
+  }
+
+  private handleLiveViewportTransform(
+    sel: { kind: 'frame' | 'mount'; name: string },
+    xyz: Vec3,
+    rpyDeg: Vec3,
+  ): void {
+    if (!this.spec) return;
+    try {
+      if (sel.kind === 'frame') {
+        this.spec = updateCustomFrame(this.spec, sel.name, { xyz, rpy_deg: rpyDeg }).spec;
+      } else {
+        this.spec = updateMount(this.spec, sel.name, { xyz, rpy_deg: rpyDeg }).spec;
+      }
+    } catch {
+      return;
+    }
+
+    // Update numeric input boxes directly at 60fps without recreating DOM nodes
+    if (this.numericInputs.x) this.numericInputs.x.value = formatCoord(xyz[0], 4);
+    if (this.numericInputs.y) this.numericInputs.y.value = formatCoord(xyz[1], 4);
+    if (this.numericInputs.z) this.numericInputs.z.value = formatCoord(xyz[2], 4);
+    if (this.numericInputs.roll) this.numericInputs.roll.value = formatCoord(rpyDeg[0], 2);
+    if (this.numericInputs.pitch) this.numericInputs.pitch.value = formatCoord(rpyDeg[1], 2);
+    if (this.numericInputs.yaw) this.numericInputs.yaw.value = formatCoord(rpyDeg[2], 2);
+  }
+
+  private handleCommitViewportTransform(
+    sel: { kind: 'frame' | 'mount'; name: string },
+    xyz: Vec3,
+    rpyDeg: Vec3,
+  ): void {
+    this.handleLiveViewportTransform(sel, xyz, rpyDeg);
+  }
+
+  private applyTheme(theme: ThemeMode): void {
+    this.theme = theme;
+    document.documentElement.setAttribute('data-theme', theme);
+    if (this.themeBtnEl) {
+      this.themeBtnEl.textContent = theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
+    }
+    this.viewport?.setTheme(theme);
+  }
+
+  private setGizmoMode(mode: GizmoMode): void {
+    this.gizmoMode = mode;
+    this.viewport.setGizmoMode(mode);
+    this.syncToolbarButtons();
+  }
+
+  private setSnapEnabled(enabled: boolean): void {
+    this.snapEnabled = enabled;
+    this.viewport.setSnapEnabled(enabled);
+    this.syncToolbarButtons();
+  }
+
+  private setExploded(exploded: boolean, opts?: { immediate?: boolean }): void {
+    this.exploded = exploded;
+    this.viewport.setExploded(exploded, opts);
+    this.syncToolbarButtons();
+  }
+
+  private setLeftTab(tab: LeftTab): void {
+    this.leftTab = tab;
+    this.syncToolbarButtons();
+    this.renderLeftPane();
+  }
+
+  private syncToolbarButtons(): void {
+    this.translateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'translate'));
+    this.rotateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'rotate'));
+    this.snapBtnEl.setAttribute('aria-pressed', String(this.snapEnabled));
+    this.explodeBtnEl.setAttribute('aria-pressed', String(this.exploded));
+    this.themeBtnEl.textContent = this.theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
+
+    this.catalogTabBtnEl.classList.toggle('is-active', this.leftTab === 'catalog');
+    this.hierarchyTabBtnEl.classList.toggle('is-active', this.leftTab === 'hierarchy');
+  }
+
+  private updateRigBadge(): void {
+    if (!this.spec) {
+      this.rigBadgeEl.textContent = 'NO RIG';
+      return;
+    }
+    const mountSummary =
+      this.spec.mounts.length > 0
+        ? ` + ${this.spec.mounts.map((m) => m.name).join(' + ')}`
+        : '';
+    this.rigBadgeEl.textContent = `${this.spec.name}${mountSummary}`;
+  }
+
+  // ==================== LEFT PANE RENDERING ====================
+
+  private renderLeftPane(): void {
+    this.leftBodyEl.innerHTML = '';
+    if (this.leftTab === 'catalog') {
+      this.renderCatalogTab();
+    } else {
+      this.renderHierarchyTab();
+    }
+  }
+
+  private renderCatalogTab(): void {
+    if (!this.catalog) {
+      this.leftBodyEl.appendChild(createEl('div', 'studio-section-meta', 'Loading catalog…'));
+      return;
+    }
+
+    const baseEntries = this.catalog.entries.filter((e) => !isSensorOrPayloadCategory(e.category));
+    const attachableEntries = this.catalog.entries.filter((e) =>
+      isSensorOrPayloadCategory(e.category),
+    );
+
+    // Attachable Payloads / Sensors / Arms (draggable into 3D viewport)
+    const sensorHead = createEl('div', 'studio-section-head');
+    sensorHead.append(
+      createEl('span', 'studio-section-title', 'Attachable Hardware (Drag to 3D)'),
+      createEl('span', 'studio-section-meta', `${attachableEntries.length} items`),
+    );
+    this.leftBodyEl.appendChild(sensorHead);
+    const sensorList = createEl('div', 'studio-catalog-list');
+    for (const entry of attachableEntries) {
+      sensorList.appendChild(this.buildCatalogCard(entry, true));
+    }
+    this.leftBodyEl.appendChild(sensorList);
+
+    // Base Robots
+    const baseHead = createEl('div', 'studio-section-head');
+    baseHead.append(
+      createEl('span', 'studio-section-title', 'Base Robots & Presets'),
+      createEl(
+        'span',
+        'studio-section-meta',
+        this.catalog.source === 'api' ? 'LOCAL API' : 'BUNDLED',
+      ),
+    );
+    this.leftBodyEl.appendChild(baseHead);
+    const baseList = createEl('div', 'studio-catalog-list');
+    for (const entry of baseEntries) {
+      baseList.appendChild(this.buildCatalogCard(entry, false));
+    }
+    this.leftBodyEl.appendChild(baseList);
+  }
+
+  private buildCatalogCard(entry: CatalogEntry, isSensor: boolean): HTMLElement {
+    const card = createEl('article', `studio-catalog-card${isSensor ? ' is-sensor' : ''}`);
+    card.draggable = true;
+    card.setAttribute('data-catalog-id', entry.id);
+
+    card.addEventListener('dragstart', (e) => {
+      this.activeDragCatalogId = entry.id;
+      if (e.dataTransfer) {
+        e.dataTransfer.setData(STUDIO_CATALOG_MIME, entry.id);
+        e.dataTransfer.setData('text/plain', entry.id);
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    });
+    card.addEventListener('dragend', () => {
+      this.activeDragCatalogId = null;
+      this.viewport.setSnapPreviewActive(false);
+    });
+
+    const head = createEl('div', 'studio-catalog-head');
+    head.append(
+      createEl('span', 'studio-catalog-title', entry.title),
+      createEl('span', 'studio-catalog-cat', entry.category),
+    );
+
+    const desc = createEl('div', 'studio-catalog-desc', entry.description.replace(/`/g, ''));
+
+    const foot = createEl('div', 'studio-catalog-foot');
+    foot.appendChild(
+      createEl(
+        'span',
+        'studio-catalog-stats',
+        `${formatBytes(entry.glb_bytes)} · ${entry.link_count}L`,
+      ),
+    );
+
+    const actions = createEl('div', 'studio-catalog-actions');
+    const loadBtn = createEl('button', 'st-btn is-sm', 'Load Base');
+    loadBtn.type = 'button';
+    loadBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.loadCatalogEntryAsBase(entry);
+    });
+
+    const attachBtn = createEl('button', 'st-btn is-sm is-accent', '+ Attach');
+    attachBtn.type = 'button';
+    attachBtn.title = 'Attach to selected link or custom TF frame';
+    attachBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.attachCatalogEntryById(entry.id);
+    });
+
+    actions.append(loadBtn, attachBtn);
+    foot.appendChild(actions);
+    card.append(head, desc, foot);
+    return card;
+  }
+
+  private renderHierarchyTab(): void {
+    if (!this.spec) return;
+
+    const controls = createEl('div', 'studio-tree-controls');
+    const searchInput = createEl('input', 'studio-search-input');
+    searchInput.type = 'search';
+    searchInput.placeholder = 'Filter links / frames…';
+    searchInput.value = this.treeFilter;
+    searchInput.addEventListener('input', () => {
+      this.treeFilter = searchInput.value;
+      this.renderHierarchyTreeItems(treeList);
+    });
+
+    const canAddFrame =
+      this.selection?.kind === 'link' || this.selection?.kind === 'frame';
+    const addFrameBtn = createEl('button', 'st-btn is-amber', '+ TF Frame');
+    addFrameBtn.type = 'button';
+    addFrameBtn.disabled = !canAddFrame;
+    addFrameBtn.title = canAddFrame
+      ? `Add custom TF frame parented to "${this.selection!.name}"`
+      : 'Select a link or TF frame to add a child frame';
+    addFrameBtn.addEventListener('click', () => this.handleAddCustomFrame());
+
+    controls.append(searchInput, addFrameBtn);
+    this.leftBodyEl.appendChild(controls);
+
+    const treeList = createEl('div', 'studio-tree-list');
+    this.leftBodyEl.appendChild(treeList);
+    this.renderHierarchyTreeItems(treeList);
+  }
+
+  private renderHierarchyTreeItems(container: HTMLElement): void {
+    container.innerHTML = '';
+    if (!this.spec) return;
+
+    const q = this.treeFilter.trim().toLowerCase();
+    const baseLinks = getBaseLinks(this.spec);
+
+    // Group frames & mounts by parent so children nest visually under their parent link/frame
+    const framesByParent = new Map<string, typeof this.spec.frames>();
+    for (const f of this.spec.frames) {
+      const list = framesByParent.get(f.parent) ?? [];
+      list.push(f);
+      framesByParent.set(f.parent, list);
+    }
+
+    const mountsByParent = new Map<string, typeof this.spec.mounts>();
+    for (const m of this.spec.mounts) {
+      const list = mountsByParent.get(m.parent) ?? [];
+      list.push(m);
+      mountsByParent.set(m.parent, list);
+    }
+
+    const renderSubtree = (parentName: string, depth: number, visited: Set<string>) => {
+      const childFrames = framesByParent.get(parentName) ?? [];
+      for (const frame of childFrames) {
+        if (visited.has(`frame:${frame.name}`)) continue;
+        visited.add(`frame:${frame.name}`);
+        if (!q || frame.name.toLowerCase().includes(q) || frame.parent.toLowerCase().includes(q)) {
+          container.appendChild(
+            this.buildTreeRow({
+              kind: 'frame',
+              name: frame.name,
+              tag: 'TF',
+              depth,
+              onDelete: () => this.handleDeleteCustomFrame(frame.name),
+            }),
+          );
+        }
+        renderSubtree(frame.name, depth + 1, visited);
+      }
+
+      const childMounts = mountsByParent.get(parentName) ?? [];
+      for (const mount of childMounts) {
+        if (visited.has(`mount:${mount.name}`)) continue;
+        visited.add(`mount:${mount.name}`);
+        if (
+          !q ||
+          mount.name.toLowerCase().includes(q) ||
+          mount.rig.name.toLowerCase().includes(q) ||
+          mount.parent.toLowerCase().includes(q)
+        ) {
+          container.appendChild(
+            this.buildTreeRow({
+              kind: 'mount',
+              name: mount.name,
+              displayLabel: `${mount.name} (${mount.rig.name})`,
+              tag: 'MOUNT',
+              depth,
+              onDelete: () => {
+                void this.handleDeleteMount(mount.name);
+              },
+            }),
+          );
+        }
+      }
+    };
+
+    const visited = new Set<string>();
+
+    // Show base links that have children or are root first, or in order
+    const linksWithChildren = new Set<string>([
+      ...framesByParent.keys(),
+      ...mountsByParent.keys(),
+    ]);
+
+    const sortedLinks = [...baseLinks].sort((a, b) => {
+      const score = (n: string) => {
+        if (n === this.spec!.root_link) return 0;
+        if (linksWithChildren.has(n)) return 1;
+        if (/front_camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(n)) return 2;
+        return 3;
+      };
+      return score(a) - score(b);
+    });
+
+    for (const link of sortedLinks) {
+      const hasNested = linksWithChildren.has(link);
+      const matchesLink = !q || link.toLowerCase().includes(q);
+      if (matchesLink || hasNested) {
+        if (matchesLink || q) {
+          container.appendChild(
+            this.buildTreeRow({
+              kind: 'link',
+              name: link,
+              tag: link === this.spec.root_link ? 'ROOT' : 'LINK',
+              depth: 0,
+            }),
+          );
+        }
+        renderSubtree(link, 1, visited);
+      }
+    }
+
+    // Any orphaned frames/mounts whose parent wasn't in baseLinks
+    for (const frame of this.spec.frames) {
+      if (!visited.has(`frame:${frame.name}`)) {
+        visited.add(`frame:${frame.name}`);
+        container.appendChild(
+          this.buildTreeRow({
+            kind: 'frame',
+            name: frame.name,
+            tag: 'TF',
+            depth: 0,
+            onDelete: () => this.handleDeleteCustomFrame(frame.name),
+          }),
+        );
+        renderSubtree(frame.name, 1, visited);
+      }
+    }
+    for (const mount of this.spec.mounts) {
+      if (!visited.has(`mount:${mount.name}`)) {
+        visited.add(`mount:${mount.name}`);
+        container.appendChild(
+          this.buildTreeRow({
+            kind: 'mount',
+            name: mount.name,
+            displayLabel: `${mount.name} (${mount.rig.name})`,
+            tag: 'MOUNT',
+            depth: 0,
+            onDelete: () => {
+              void this.handleDeleteMount(mount.name);
+            },
+          }),
+        );
+      }
+    }
+  }
+
+  private buildTreeRow(params: {
+    kind: 'link' | 'frame' | 'mount';
+    name: string;
+    displayLabel?: string;
+    tag: string;
+    depth: number;
+    onDelete?: () => void;
+  }): HTMLElement {
+    const isSelected =
+      this.selection?.kind === params.kind && this.selection.name === params.name;
+    const row = createEl(
+      'div',
+      `studio-tree-row is-${params.kind}${isSelected ? ' is-selected' : ''}`,
+    );
+    row.style.paddingLeft = `${6 + params.depth * 14}px`;
+    row.setAttribute('data-tree-kind', params.kind);
+    row.setAttribute('data-tree-name', params.name);
+
+    row.addEventListener('click', () => {
+      this.select({ kind: params.kind, name: params.name });
+    });
+
+    const main = createEl('div', 'studio-tree-row-main');
+    main.append(
+      createEl('span', 'studio-tree-glyph'),
+      createEl('span', 'studio-tree-name', params.displayLabel ?? params.name),
+    );
+
+    const right = createEl('div', 'studio-tree-row-right');
+    right.appendChild(createEl('span', 'studio-tree-tag', params.tag));
+    if (params.onDelete) {
+      const delBtn = createEl('button', 'studio-tree-del', '×');
+      delBtn.type = 'button';
+      delBtn.title = `Remove ${params.name}`;
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        params.onDelete?.();
+      });
+      right.appendChild(delBtn);
+    }
+
+    row.append(main, right);
+    return row;
+  }
+
+  // ==================== RIGHT PANE RENDERING ====================
+
+  private renderRightPane(): void {
+    this.rightBodyEl.innerHTML = '';
+    this.numericInputs = {};
+    if (!this.spec) return;
+
+    const stack = createEl('div', 'studio-inspector-stack');
+    stack.append(this.buildSelectionInspectorCard(), this.buildContractAndDriversCard());
+    this.rightBodyEl.appendChild(stack);
+  }
+
+  private buildSelectionInspectorCard(): HTMLElement {
+    const card = createEl('section', 'studio-card');
+    const sel = this.selection ?? { kind: 'link' as const, name: this.spec!.root_link };
+
+    const head = createEl('div', 'studio-card-head');
+    head.append(
+      createEl('span', 'studio-card-title', 'Transform Inspector'),
+      createEl(
+        'span',
+        `studio-kind-pill is-${sel.kind}`,
+        sel.kind === 'link' ? 'LINK' : sel.kind === 'frame' ? 'TF FRAME' : 'MOUNT',
+      ),
+    );
+    card.appendChild(head);
+
+    if (this.inspectorError) {
+      card.appendChild(createEl('div', 'studio-error-note', this.inspectorError));
+    }
+
+    if (sel.kind === 'link') {
+      const nameField = createEl('div', 'studio-field-row');
+      nameField.appendChild(createEl('label', 'studio-field-label', 'Link Name (URDF / GLB)'));
+      const input = createEl('input', 'studio-input');
+      input.value = sel.name;
+      input.readOnly = true;
+      nameField.appendChild(input);
+      card.appendChild(nameField);
+
+      const linkMat = this.viewport.getLinkTransform(sel.name);
+      if (linkMat) {
+        const tf = threeMatrixToRosTransform(linkMat);
+        card.appendChild(this.buildReadOnlyVec3Row('Position in Root (m)', tf.xyz, 4));
+        card.appendChild(this.buildReadOnlyVec3Row('Orientation RPY (deg)', tf.rpy_deg, 1));
+      }
+
+      const actions = createEl('div', 'studio-inline-actions');
+      const addTfBtn = createEl('button', 'st-btn is-amber', '+ Add TF Frame');
+      addTfBtn.type = 'button';
+      addTfBtn.addEventListener('click', () => this.handleAddCustomFrame(sel.name));
+      actions.appendChild(addTfBtn);
+
+      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
+        const attachMidBtn = createEl('button', 'st-btn is-accent', '+ Attach Mid-360');
+        attachMidBtn.type = 'button';
+        attachMidBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById('mid360', sel.name);
+        });
+        actions.appendChild(attachMidBtn);
+      }
+
+      card.appendChild(actions);
+      return card;
+    }
+
+    // Editable custom TF Frame or Mount
+    const isFrame = sel.kind === 'frame';
+    const item = isFrame
+      ? this.spec!.frames.find((f) => f.name === sel.name)
+      : this.spec!.mounts.find((m) => m.name === sel.name);
+
+    if (!item) {
+      card.appendChild(createEl('div', 'studio-section-meta', 'Selected item no longer exists.'));
+      return card;
+    }
+
+    // Name field
+    const nameRow = createEl('div', 'studio-field-row');
+    nameRow.appendChild(
+      createEl('label', 'studio-field-label', isFrame ? 'Frame Name' : 'Mount Name'),
+    );
+    const nameInput = createEl('input', 'studio-input');
+    nameInput.value = item.name;
+    const commitName = () => {
+      if (!this.spec) return;
+      const nextName = nameInput.value.trim();
+      if (!nextName || nextName === item.name) {
+        nameInput.value = item.name;
+        return;
+      }
+      try {
+        if (isFrame) {
+          const res = updateCustomFrame(this.spec, item.name, { name: nextName });
+          this.spec = res.spec;
+          this.selection = { kind: 'frame', name: res.frame.name };
+          this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+        } else {
+          const res = updateMount(this.spec, item.name, { name: nextName });
+          this.spec = res.spec;
+          this.selection = { kind: 'mount', name: res.mount.name };
+          void this.viewport.setSpec(this.spec, {
+            selection: this.selection,
+            resetCamera: false,
+          });
+        }
+        this.inspectorError = null;
+        this.updateRigBadge();
+        this.renderLeftPane();
+        this.renderRightPane();
+      } catch (err) {
+        this.inspectorError = err instanceof Error ? err.message : String(err);
+        this.renderRightPane();
+      }
+    };
+    nameInput.addEventListener('change', commitName);
+    nameRow.appendChild(nameInput);
+    card.appendChild(nameRow);
+
+    // Parent dropdown (cycle-safe for TF frames)
+    const parentRow = createEl('div', 'studio-field-row');
+    parentRow.appendChild(createEl('label', 'studio-field-label', 'Parent Link / TF Frame'));
+    const parentSelect = createEl('select', 'studio-select');
+    const validParents = isFrame
+      ? getValidParentsForFrame(this.spec!, item.name)
+      : getAllConnectionPoints(this.spec!);
+    for (const p of validParents) {
+      const opt = createEl('option', undefined, p);
+      opt.value = p;
+      if (p === item.parent) opt.selected = true;
+      parentSelect.appendChild(opt);
+    }
+    parentSelect.addEventListener('change', () => {
+      if (!this.spec) return;
+      try {
+        if (isFrame) {
+          this.spec = updateCustomFrame(this.spec, item.name, { parent: parentSelect.value }).spec;
+        } else {
+          this.spec = updateMount(this.spec, item.name, { parent: parentSelect.value }).spec;
+        }
+        this.inspectorError = null;
+        this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+        this.renderLeftPane();
+      } catch (err) {
+        this.inspectorError = err instanceof Error ? err.message : String(err);
+        this.renderRightPane();
+      }
+    });
+    parentRow.appendChild(parentSelect);
+    card.appendChild(parentRow);
+
+    // Numeric X/Y/Z (m) and Roll/Pitch/Yaw (deg)
+    const applyNumericPatch = () => {
+      if (!this.spec) return;
+      const xyz: Vec3 = [
+        parseFloat(this.numericInputs.x?.value ?? '0') || 0,
+        parseFloat(this.numericInputs.y?.value ?? '0') || 0,
+        parseFloat(this.numericInputs.z?.value ?? '0') || 0,
+      ];
+      const rpy_deg: Vec3 = [
+        parseFloat(this.numericInputs.roll?.value ?? '0') || 0,
+        parseFloat(this.numericInputs.pitch?.value ?? '0') || 0,
+        parseFloat(this.numericInputs.yaw?.value ?? '0') || 0,
+      ];
+      if (isFrame) {
+        this.spec = updateCustomFrame(this.spec, item.name, { xyz, rpy_deg }).spec;
+      } else {
+        this.spec = updateMount(this.spec, item.name, { xyz, rpy_deg }).spec;
+      }
+      this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+    };
+
+    card.appendChild(
+      this.buildEditableVec3Row(
+        'Translation XYZ (m · ROS Z-up)',
+        [
+          { key: 'x', label: 'X', cls: 'is-x', value: item.xyz[0] },
+          { key: 'y', label: 'Y', cls: 'is-y', value: item.xyz[1] },
+          { key: 'z', label: 'Z', cls: 'is-z', value: item.xyz[2] },
+        ],
+        0.005,
+        4,
+        applyNumericPatch,
+      ),
+    );
+
+    card.appendChild(
+      this.buildEditableVec3Row(
+        'Rotation RPY (deg · Extrinsic XYZ)',
+        [
+          { key: 'roll', label: 'ROLL', cls: 'is-x', value: item.rpy_deg[0] },
+          { key: 'pitch', label: 'PITCH', cls: 'is-y', value: item.rpy_deg[1] },
+          { key: 'yaw', label: 'YAW', cls: 'is-z', value: item.rpy_deg[2] },
+        ],
+        1,
+        2,
+        applyNumericPatch,
+      ),
+    );
+
+    // Actions row
+    const actions = createEl('div', 'studio-inline-actions');
+    if (isFrame) {
+      const addChildBtn = createEl('button', 'st-btn is-amber', '+ Child TF Frame');
+      addChildBtn.type = 'button';
+      addChildBtn.addEventListener('click', () => this.handleAddCustomFrame(item.name));
+      actions.appendChild(addChildBtn);
+
+      const delBtn = createEl('button', 'st-btn is-danger', 'Delete Frame');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => this.handleDeleteCustomFrame(item.name));
+      actions.appendChild(delBtn);
+    } else {
+      const delBtn = createEl('button', 'st-btn is-danger', 'Detach Mount');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        void this.handleDeleteMount(item.name);
+      });
+      actions.appendChild(delBtn);
+    }
+    card.appendChild(actions);
+
+    return card;
+  }
+
+  private buildReadOnlyVec3Row(label: string, values: Vec3, decimals: number): HTMLElement {
+    const row = createEl('div', 'studio-field-row');
+    row.appendChild(createEl('span', 'studio-field-label', label));
+    const grid = createEl('div', 'studio-vec3-grid');
+    const axisLabels = ['X', 'Y', 'Z'];
+    const axisCls = ['is-x', 'is-y', 'is-z'];
+    for (let i = 0; i < 3; i++) {
+      const col = createEl('div', 'studio-axis-field');
+      col.appendChild(createEl('span', `studio-axis-label ${axisCls[i]}`, axisLabels[i]!));
+      const input = createEl('input', 'studio-input');
+      input.readOnly = true;
+      input.value = formatCoord(values[i]!, decimals);
+      col.appendChild(input);
+      grid.appendChild(col);
+    }
+    row.appendChild(grid);
+    return row;
+  }
+
+  private buildEditableVec3Row(
+    label: string,
+    axes: Array<{
+      key: 'x' | 'y' | 'z' | 'roll' | 'pitch' | 'yaw';
+      label: string;
+      cls: string;
+      value: number;
+    }>,
+    step: number,
+    decimals: number,
+    onChange: () => void,
+  ): HTMLElement {
+    const row = createEl('div', 'studio-field-row');
+    row.appendChild(createEl('span', 'studio-field-label', label));
+    const grid = createEl('div', 'studio-vec3-grid');
+    for (const ax of axes) {
+      const col = createEl('div', 'studio-axis-field');
+      col.appendChild(createEl('span', `studio-axis-label ${ax.cls}`, ax.label));
+      const input = createEl('input', 'studio-input');
+      input.type = 'number';
+      input.step = String(step);
+      input.value = formatCoord(ax.value, decimals);
+      input.setAttribute('data-axis-input', ax.key);
+      input.addEventListener('input', onChange);
+      this.numericInputs[ax.key] = input;
+      col.appendChild(input);
+      grid.appendChild(col);
+    }
+    row.appendChild(grid);
+    return row;
+  }
+
+  private buildContractAndDriversCard(): HTMLElement {
+    const card = createEl('section', 'studio-card');
+    const summary = aggregateComposedContract(this.spec!);
+
+    const head = createEl('div', 'studio-card-head');
+    head.append(
+      createEl('span', 'studio-card-title', 'Composed Contract & Drivers'),
+      createEl(
+        'span',
+        'studio-section-meta',
+        `${summary.allInputs.length} IN · ${summary.allOutputs.length} OUT`,
+      ),
+    );
+    card.appendChild(head);
+
+    // Ports per rig
+    for (const rig of summary.rigs) {
+      const block = createEl('div', `studio-contract-rig${rig.isRoot ? '' : ' is-subrig'}`);
+      const rHead = createEl('div', 'studio-contract-rig-head');
+      const rigLabel = rig.isRoot ? rig.rigName : `+ ${rig.mountName} (${rig.rigName})`;
+      rHead.append(
+        createEl('span', 'studio-contract-rig-name', rigLabel),
+        createEl('span', 'studio-contract-class', rig.contractName ?? 'NoContract'),
+      );
+      block.appendChild(rHead);
+
+      if (rig.inputs.length > 0) {
+        block.appendChild(createEl('div', 'studio-port-group-label is-in', '← IN · SINKPORT'));
+        for (const inp of rig.inputs) {
+          const prow = createEl('div', 'studio-port-row is-in');
+          prow.append(
+            createEl('span', 'studio-port-topic', `← ${inp.topic}`),
+            createEl('span', 'studio-port-type', inp.type + (inp.optional ? ' ?' : '')),
+          );
+          block.appendChild(prow);
+        }
+      }
+
+      if (rig.outputs.length > 0) {
+        block.appendChild(createEl('div', 'studio-port-group-label is-out', '→ OUT · STREAM'));
+        for (const out of rig.outputs) {
+          const prow = createEl('div', 'studio-port-row is-out');
+          prow.append(
+            createEl('span', 'studio-port-topic', `→ ${out.topic}`),
+            createEl('span', 'studio-port-type', out.type + (out.optional ? ' ?' : '')),
+          );
+          block.appendChild(prow);
+        }
+      }
+
+      if (rig.inputs.length === 0 && rig.outputs.length === 0) {
+        block.appendChild(createEl('div', 'studio-section-meta', 'No typed contract ports bound'));
+      }
+      card.appendChild(block);
+    }
+
+    // World selector tabs for Drivers
+    const worldTabs = createEl('div', 'studio-world-tabs');
+    for (const world of summary.worlds.slice(0, 3)) {
+      const btn = createEl(
+        'button',
+        `studio-world-tab${world === this.activeWorld ? ' is-active' : ''}`,
+        WORLD_LABELS[world] ?? world,
+      );
+      btn.type = 'button';
+      btn.setAttribute('data-studio-world', world);
+      btn.addEventListener('click', () => {
+        this.activeWorld = world;
+        this.renderRightPane();
+      });
+      worldTabs.appendChild(btn);
+    }
+    card.appendChild(worldTabs);
+
+    const driversList = createEl('div');
+    for (const drv of summary.driversForWorld(this.activeWorld)) {
+      const row = createEl('div', `studio-driver-row${drv.isRoot ? '' : ' is-subrig'}`);
+      const top = createEl('div', 'studio-driver-top');
+      top.append(
+        createEl('span', undefined, drv.isRoot ? drv.rigName : `+ ${drv.mountName} (${drv.rigName})`),
+        createEl('span', undefined, this.activeWorld.toUpperCase()),
+      );
+      const cls = createEl(
+        'div',
+        `studio-driver-class${drv.driver ? '' : ' is-unbound'}`,
+        drv.className,
+      );
+      const modText = drv.kwargsSummary
+        ? `${drv.modulePath} (${drv.kwargsSummary})`
+        : drv.modulePath;
+      const mod = createEl('div', 'studio-driver-mod', modText);
+      row.append(top, cls, mod);
+      driversList.appendChild(row);
+    }
+    card.appendChild(driversList);
+
+    return card;
+  }
+
+  // ==================== MODALS (IMPORT / EXPORT / PYTHON) ====================
+
+  private openModal(mode: Exclude<ModalMode, null>): void {
+    this.modalMode = mode;
+    this.renderModal();
+  }
+
+  private closeModal(): void {
+    this.modalMode = null;
+    this.modalRootEl.innerHTML = '';
+  }
+
+  private renderModal(): void {
+    this.modalRootEl.innerHTML = '';
+    if (!this.modalMode || !this.spec) return;
+
+    const backdrop = createEl('div', 'studio-modal-backdrop');
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeModal();
+    });
+
+    const modal = createEl('div', 'studio-modal');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+
+    const head = createEl('div', 'studio-modal-head');
+    const titleText =
+      this.modalMode === 'python'
+        ? 'COPY AS PYTHON · RIBCAGE RIG BUILDER'
+        : this.modalMode === 'export'
+          ? 'EXPORT RIG.SPEC.V1 JSON'
+          : 'IMPORT RIG.SPEC.V1 JSON';
+    const closeBtn = createEl('button', 'st-btn is-sm', 'Close (Esc)');
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', () => this.closeModal());
+    head.append(createEl('span', 'studio-modal-title', titleText), closeBtn);
+
+    const body = createEl('div', 'studio-modal-body');
+    const foot = createEl('div', 'studio-modal-foot');
+    const footRight = createEl('div', 'studio-modal-foot-right');
+
+    if (this.modalMode === 'python') {
+      const code = generateRigPythonCode(this.spec);
+      body.appendChild(
+        createEl(
+          'div',
+          'studio-modal-hint',
+          'Deterministic runnable Python code matching `Rig.to_python_code()`. Paste directly into a Ribcage script.',
+        ),
+      );
+      const area = createEl('textarea', 'studio-code-area');
+      area.readOnly = true;
+      area.value = code;
+      body.appendChild(area);
+
+      foot.appendChild(
+        createEl('span', 'studio-section-meta', `${code.split('\n').length - 1} lines · ribcage`),
+      );
+      const copyBtn = createEl('button', 'st-btn is-accent', 'Copy Python');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => {
+        void copyTextToClipboard(code).then(() => {
+          copyBtn.textContent = 'COPIED ✓';
+          this.showToast('Python code copied to clipboard');
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy Python';
+          }, 1500);
+        });
+      });
+      footRight.appendChild(copyBtn);
+    } else if (this.modalMode === 'export') {
+      const jsonText = serializeRigSpecJson(this.spec);
+      body.appendChild(
+        createEl(
+          'div',
+          'studio-modal-hint',
+          'Canonical `rig.spec.v1` JSON validated against `schemas/rig.spec.v1.schema.json`.',
+        ),
+      );
+      const area = createEl('textarea', 'studio-code-area');
+      area.readOnly = true;
+      area.value = jsonText;
+      body.appendChild(area);
+
+      foot.appendChild(
+        createEl('span', 'studio-section-meta', `${formatBytes(jsonText.length)} · rig.spec.v1`),
+      );
+
+      const copyBtn = createEl('button', 'st-btn', 'Copy JSON');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => {
+        void copyTextToClipboard(jsonText).then(() => {
+          copyBtn.textContent = 'COPIED ✓';
+          this.showToast('rig.spec.v1 JSON copied');
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy JSON';
+          }, 1500);
+        });
+      });
+
+      const downloadBtn = createEl('button', 'st-btn is-accent', 'Download .rig.json');
+      downloadBtn.type = 'button';
+      downloadBtn.addEventListener('click', () => {
+        const blob = new Blob([jsonText], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${this.spec!.name}.rig.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        this.showToast(`Downloaded ${this.spec!.name}.rig.json`);
+      });
+
+      footRight.append(copyBtn, downloadBtn);
+    } else {
+      // Import modal
+      body.appendChild(
+        createEl(
+          'div',
+          'studio-modal-hint',
+          'Paste a `rig.spec.v1` JSON document or select a local `.rig.json` file to load into Studio.',
+        ),
+      );
+
+      const errorSlot = createEl('div');
+      body.appendChild(errorSlot);
+
+      const area = createEl('textarea', 'studio-code-area');
+      area.placeholder = '{\n  "schema_version": "rig.spec.v1",\n  ...\n}';
+      body.appendChild(area);
+
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = '.json,.rig.json,application/json';
+      fileInput.style.display = 'none';
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        void file.text().then((txt) => {
+          area.value = txt;
+        });
+      });
+      body.appendChild(fileInput);
+
+      const openFileBtn = createEl('button', 'st-btn', 'Open File…');
+      openFileBtn.type = 'button';
+      openFileBtn.addEventListener('click', () => fileInput.click());
+      foot.appendChild(openFileBtn);
+
+      const loadBtn = createEl('button', 'st-btn is-accent', 'Validate & Load');
+      loadBtn.type = 'button';
+      loadBtn.addEventListener('click', () => {
+        try {
+          const parsed = parseRigSpecJson(area.value, this.catalog?.baseUrl);
+          this.spec = parsed;
+          this.selection =
+            parsed.mounts.length > 0
+              ? { kind: 'mount', name: parsed.mounts[0]!.name }
+              : { kind: 'link', name: parsed.root_link };
+          this.inspectorError = null;
+          this.updateRigBadge();
+          void this.viewport.setSpec(parsed, {
+            selection: this.selection,
+            resetCamera: true,
+          });
+          this.renderLeftPane();
+          this.renderRightPane();
+          this.closeModal();
+          this.showToast(`Imported rig "${parsed.name}"`);
+        } catch (err) {
+          errorSlot.innerHTML = `<div class="studio-error-note">${escapeHtml(
+            err instanceof Error ? err.message : String(err),
+          )}</div>`;
+        }
+      });
+      footRight.appendChild(loadBtn);
+    }
+
+    foot.appendChild(footRight);
+    modal.append(head, body, foot);
+    backdrop.appendChild(modal);
+    this.modalRootEl.appendChild(backdrop);
+  }
+
+  private showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.add('is-visible');
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('is-visible');
+      this.toastTimer = null;
+    }, 2400);
+  }
+
+  public getSpec(): RigSpec | null {
+    return this.spec;
+  }
+
+  public destroy(): void {
+    this.viewport.destroy();
+    this.root.innerHTML = '';
+  }
+}
+
+function formatCoord(val: number, decimals: number): string {
+  const cleaned = Math.abs(val) < 1e-9 ? 0 : val;
+  return Number(cleaned.toFixed(decimals)).toString();
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+}
