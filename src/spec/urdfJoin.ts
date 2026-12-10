@@ -363,18 +363,31 @@ function prefixIdentifier(prefix: string, name: string): string {
 
 function extractFilenameExtension(filename: string): string {
   const withoutQuery = filename.split(/[?#]/)[0] ?? filename;
-  const base = withoutQuery.split('/').pop() ?? withoutQuery;
+  const base = withoutQuery.split(/[/\\]/).pop() ?? withoutQuery;
   const dot = base.lastIndexOf('.');
   if (dot <= 0 || dot === base.length - 1) return '';
   return base.slice(dot + 1).toLowerCase();
 }
 
-function extractCleanBasename(filename: string): string {
+function extractCleanBasename(filename: string, fallbackExt?: string): string {
   const withoutQuery = filename.split(/[?#]/)[0] ?? filename;
-  const rawBase = withoutQuery.split('/').pop() ?? 'mesh.stl';
+  const rawSeg = withoutQuery.split(/[/\\]/).pop() ?? 'mesh.stl';
+  let rawBase = rawSeg;
+  try {
+    rawBase = decodeURIComponent(rawSeg);
+  } catch {
+    rawBase = rawSeg;
+  }
+  const cleanFallbackExt = fallbackExt
+    ? fallbackExt.replace(/[^A-Za-z0-9]+/g, '').toLowerCase()
+    : '';
   const dot = rawBase.lastIndexOf('.');
   if (dot <= 0) {
-    return sanitizeUrdfIdentifier(rawBase);
+    const stem = rawBase
+      .replace(/[^A-Za-z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    const safeStem = stem || 'mesh';
+    return cleanFallbackExt ? `${safeStem}.${cleanFallbackExt}` : safeStem;
   }
   const stem = rawBase
     .slice(0, dot)
@@ -384,7 +397,7 @@ function extractCleanBasename(filename: string): string {
     .slice(dot + 1)
     .replace(/[^A-Za-z0-9]+/g, '')
     .toLowerCase();
-  return `${stem || 'mesh'}.${ext || 'stl'}`;
+  return `${stem || 'mesh'}.${ext || cleanFallbackExt || 'stl'}`;
 }
 
 function resolveMeshUrlFromMap(
@@ -891,8 +904,13 @@ function allocateMountPrefix(parentPrefix: string, mountName: string, used: Set<
   return allocateUniqueName(base, used);
 }
 
-function allocateArchivePath(prefix: string, rawFilename: string, used: Set<string>): string {
-  const base = extractCleanBasename(rawFilename);
+function allocateArchivePath(
+  prefix: string,
+  rawFilename: string,
+  used: Set<string>,
+  fallbackExt?: string,
+): string {
+  const base = extractCleanBasename(rawFilename, fallbackExt);
   const prefixed = prefix ? `${prefix}__${base}` : base;
   const candidate = `meshes/${prefixed}`;
   if (!used.has(candidate)) {
@@ -955,7 +973,7 @@ function rewriteMeshElementsInTree(
 
     let ref = ctx.meshDedup.get(dedupKey);
     if (!ref) {
-      const archivePath = allocateArchivePath(prefix, rawFilename, ctx.usedArchivePaths);
+      const archivePath = allocateArchivePath(prefix, rawFilename, ctx.usedArchivePaths, format);
       ref = {
         archivePath,
         url: resolvedUrl,
@@ -1526,6 +1544,12 @@ export async function composeJoinedUrdfForSpec(
               urdfUrl = resolvedEntry.urdf;
               if (resolvedEntry.urdf_meshes) {
                 meshes = { ...resolvedEntry.urdf_meshes };
+              } else if (meshes && catalog.baseUrl) {
+                const rebasedMeshes: Record<string, string> = {};
+                for (const [k, v] of Object.entries(meshes)) {
+                  rebasedMeshes[k] = resolveAssetUrl(v, catalog.baseUrl);
+                }
+                meshes = rebasedMeshes;
               }
             }
           } else if (!resolvedEntry.urdf && resolvedEntry.urdf_manifest) {

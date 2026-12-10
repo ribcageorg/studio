@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RigSpec } from '../src/spec/types';
+import { resolveAssetUrl } from '../src/spec/loader';
 import {
   CatalogSpecLoader,
   computeCatalogCategoryPills,
@@ -16,6 +17,7 @@ import {
   matchesCatalogSearch,
   normalizeCatalogCategory,
   normalizeCatalogTargetUrl,
+  resolveCatalogEntryUrdfAssets,
   resolveConfiguredCatalogUrl,
   type CatalogEntry,
   type LoadedCatalog,
@@ -728,5 +730,110 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     expect(spec.assets?.urdf_manifest).toBe(
       'https://cdn.example.com/studio-assets/manifests/go2.json',
     );
+  });
+
+  it('preserves absolute HTTPS/HTTP CDN urdf_meshes URLs verbatim while resolving relative and /api paths (#382)', async () => {
+    const cdnBaseDae =
+      'https://raw.githubusercontent.com/unitreerobotics/unitree_ros/0123456789abcdef0123456789abcdef01234567/robots/go2_description/dae/base.dae';
+    const httpMirrorStl = 'http://meshes.example.org/robots/go2/hip.STL?raw=1';
+    const apiMesh = '/api/urdf-meshes/custom/bracket.stl';
+    const relMesh = 'urdf_meshes/go2_compute/meshes/go2_compute.glb';
+
+    for (const baseUrl of [
+      './catalog/catalog.json',
+      'http://localhost:5173/catalog/catalog.json',
+      'https://studio.ribcage.dev/app/catalog/catalog.json',
+    ]) {
+      expect(resolveAssetUrl(cdnBaseDae, baseUrl)).toBe(cdnBaseDae);
+      expect(resolveAssetUrl(httpMirrorStl, baseUrl)).toBe(httpMirrorStl);
+      expect(resolveAssetUrl(apiMesh, baseUrl)).toBe(apiMesh);
+    }
+
+    expect(resolveAssetUrl(relMesh, 'https://studio.ribcage.dev/app/catalog/catalog.json')).toBe(
+      'https://studio.ribcage.dev/app/catalog/urdf_meshes/go2_compute/meshes/go2_compute.glb',
+    );
+
+    const rawEntry: CatalogEntry = {
+      id: 'go2_hybrid',
+      title: 'Hybrid Go2',
+      category: 'quadruped',
+      description: 'Mix of CDN, HTTP, API, and catalog-relative meshes',
+      spec: 'go2_hybrid.rig.json',
+      glb: 'go2_hybrid.glb',
+      glb_bytes: 2048,
+      source_hash: 'b'.repeat(64),
+      link_count: 12,
+      mount_count: 0,
+      urdf: 'urdf/go2_hybrid.urdf',
+      urdf_meshes: {
+        'package://go2_description/dae/base.dae': cdnBaseDae,
+        'meshes/hip.STL': httpMirrorStl,
+        'meshes/bracket.stl': apiMesh,
+        'meshes/go2_compute.glb': relMesh,
+      },
+    };
+
+    const resolved = resolveCatalogEntryUrdfAssets(
+      rawEntry,
+      'https://studio.ribcage.dev/app/catalog/catalog.json',
+    );
+    expect(resolved.urdf).toBe('https://studio.ribcage.dev/app/catalog/urdf/go2_hybrid.urdf');
+    expect(resolved.urdf_meshes).toEqual({
+      'package://go2_description/dae/base.dae': cdnBaseDae,
+      'meshes/hip.STL': httpMirrorStl,
+      'meshes/bracket.stl': apiMesh,
+      'meshes/go2_compute.glb':
+        'https://studio.ribcage.dev/app/catalog/urdf_meshes/go2_compute/meshes/go2_compute.glb',
+    });
+
+    // Also verify bundled starter catalog entries on disk carry valid immutable CDN URLs for upstream robots
+    // and relative urdf_meshes/ paths for custom Ribcage hardware.
+    const starterEntries = loadStarterCatalogEntries();
+    const immutableGitHubRawRe =
+      /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\/.+$/;
+
+    for (const id of [
+      'go2_webrtc',
+      'go2_dds',
+      'go2_webrtc_mid360',
+      'piper',
+      'panda',
+      'z1',
+      'robotiq_2f85',
+      'g1',
+      'so_arm100',
+      'cf2',
+    ]) {
+      const entry = starterEntries.find((e) => e.id === id);
+      expect(entry, `missing starter entry ${id}`).toBeDefined();
+      const meshUrls = Object.values(entry!.urdf_meshes ?? {});
+      expect(meshUrls.length, `${id} should have urdf_meshes`).toBeGreaterThan(0);
+      for (const u of meshUrls) {
+        expect(u, `${id}: expected immutable GitHub raw CDN URL, got ${u}`).toMatch(
+          immutableGitHubRawRe,
+        );
+        expect(resolveAssetUrl(u, './catalog/catalog.json')).toBe(u);
+      }
+      const resolvedEntry = resolveCatalogEntryUrdfAssets(
+        entry!,
+        'http://localhost:5173/catalog/catalog.json',
+      );
+      expect(resolvedEntry.urdf_meshes).toEqual(entry!.urdf_meshes);
+    }
+
+    for (const id of ['go2_compute', 'mid360']) {
+      const entry = starterEntries.find((e) => e.id === id);
+      expect(entry, `missing custom entry ${id}`).toBeDefined();
+      const meshUrls = Object.values(entry!.urdf_meshes ?? {});
+      expect(meshUrls.length).toBeGreaterThan(0);
+      for (const u of meshUrls) {
+        expect(u.startsWith('urdf_meshes/'), `${id}: expected relative urdf_meshes/ path, got ${u}`).toBe(
+          true,
+        );
+        expect(fs.existsSync(path.join(CATALOG_DIR, u)), `${id}: missing local file ${u}`).toBe(
+          true,
+        );
+      }
+    }
   });
 });

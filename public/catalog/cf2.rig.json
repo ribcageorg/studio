@@ -48,7 +48,7 @@
     },
     "urdf": "urdf/cf2.urdf",
     "urdf_meshes": {
-      "./cf2.dae": "urdf_meshes/cf2/cf2.dae"
+      "./cf2.dae": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2.dae"
     }
   }
 }

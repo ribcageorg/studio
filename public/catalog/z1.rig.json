@@ -52,13 +52,13 @@
     },
     "urdf": "urdf/z1.urdf",
     "urdf_meshes": {
-      "package://z1_description/meshes/visual/z1_Link00.dae": "urdf_meshes/z1/meshes/visual/z1_Link00.dae",
-      "package://z1_description/meshes/visual/z1_Link01.dae": "urdf_meshes/z1/meshes/visual/z1_Link01.dae",
-      "package://z1_description/meshes/visual/z1_Link02.dae": "urdf_meshes/z1/meshes/visual/z1_Link02.dae",
-      "package://z1_description/meshes/visual/z1_Link03.dae": "urdf_meshes/z1/meshes/visual/z1_Link03.dae",
-      "package://z1_description/meshes/visual/z1_Link04.dae": "urdf_meshes/z1/meshes/visual/z1_Link04.dae",
-      "package://z1_description/meshes/visual/z1_Link05.dae": "urdf_meshes/z1/meshes/visual/z1_Link05.dae",
-      "package://z1_description/meshes/visual/z1_Link06.dae": "urdf_meshes/z1/meshes/visual/z1_Link06.dae"
+      "package://z1_description/meshes/visual/z1_Link00.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link00.dae",
+      "package://z1_description/meshes/visual/z1_Link01.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link01.dae",
+      "package://z1_description/meshes/visual/z1_Link02.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link02.dae",
+      "package://z1_description/meshes/visual/z1_Link03.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link03.dae",
+      "package://z1_description/meshes/visual/z1_Link04.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link04.dae",
+      "package://z1_description/meshes/visual/z1_Link05.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link05.dae",
+      "package://z1_description/meshes/visual/z1_Link06.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link06.dae"
     }
   }
 }

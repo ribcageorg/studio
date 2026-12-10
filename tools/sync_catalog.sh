@@ -33,7 +33,22 @@ echo "Cleaning stale URDF catalog assets..."
 rm -rf "$ROOT_DIR/public/catalog/urdf" "$ROOT_DIR/public/catalog/urdf_meshes"
 
 echo "Exporting starter studio catalog into public/catalog..."
-PYTHONPATH="$RIBCAGE_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" "$EXPORTER" --out-dir "$ROOT_DIR/public/catalog" "$@"
+HAS_URDF_MESHES_MODE=0
+for arg in "$@"; do
+  case "$arg" in
+    --urdf-meshes-mode|--urdf-meshes-mode=*)
+      HAS_URDF_MESHES_MODE=1
+      break
+      ;;
+  esac
+done
+
+EXPORT_ARGS=(--out-dir "$ROOT_DIR/public/catalog")
+if [ "$HAS_URDF_MESHES_MODE" -eq 0 ]; then
+  EXPORT_ARGS+=(--urdf-meshes-mode cdn)
+fi
+
+PYTHONPATH="$RIBCAGE_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" "$EXPORTER" "${EXPORT_ARGS[@]}" "$@"
 
 if [ -d "$ROOT_DIR/public/catalog/urdf_meshes" ]; then
   echo "Deduplicating identical URDF mesh files..."

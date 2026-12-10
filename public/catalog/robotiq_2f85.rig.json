@@ -54,16 +54,16 @@
     },
     "urdf": "urdf/robotiq_2f85.urdf",
     "urdf_meshes": {
-      "package://robotiq_arg85_description/meshes/robotiq_85_base_link_fine.STL": "urdf_meshes/robotiq_2f85/meshes/robotiq_85_base_link_fine.STL",
-      "package://robotiq_arg85_description/meshes/robotiq_85_base_link_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/robotiq_85_base_link_coarse.STL",
-      "package://robotiq_arg85_description/meshes/outer_knuckle_fine.STL": "urdf_meshes/robotiq_2f85/meshes/outer_knuckle_fine.STL",
-      "package://robotiq_arg85_description/meshes/outer_knuckle_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/outer_knuckle_coarse.STL",
-      "package://robotiq_arg85_description/meshes/outer_finger_fine.STL": "urdf_meshes/robotiq_2f85/meshes/outer_finger_fine.STL",
-      "package://robotiq_arg85_description/meshes/outer_finger_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/outer_finger_coarse.STL",
-      "package://robotiq_arg85_description/meshes/inner_knuckle_fine.STL": "urdf_meshes/robotiq_2f85/meshes/inner_knuckle_fine.STL",
-      "package://robotiq_arg85_description/meshes/inner_knuckle_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/inner_knuckle_coarse.STL",
-      "package://robotiq_arg85_description/meshes/inner_finger_fine.STL": "urdf_meshes/robotiq_2f85/meshes/inner_finger_fine.STL",
-      "package://robotiq_arg85_description/meshes/inner_finger_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/inner_finger_coarse.STL"
+      "package://robotiq_arg85_description/meshes/robotiq_85_base_link_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/robotiq_85_base_link_fine.STL",
+      "package://robotiq_arg85_description/meshes/robotiq_85_base_link_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/robotiq_85_base_link_coarse.STL",
+      "package://robotiq_arg85_description/meshes/outer_knuckle_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/outer_knuckle_fine.STL",
+      "package://robotiq_arg85_description/meshes/outer_knuckle_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/outer_knuckle_coarse.STL",
+      "package://robotiq_arg85_description/meshes/outer_finger_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/outer_finger_fine.STL",
+      "package://robotiq_arg85_description/meshes/outer_finger_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/outer_finger_coarse.STL",
+      "package://robotiq_arg85_description/meshes/inner_knuckle_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_knuckle_fine.STL",
+      "package://robotiq_arg85_description/meshes/inner_knuckle_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_knuckle_coarse.STL",
+      "package://robotiq_arg85_description/meshes/inner_finger_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_fine.STL",
+      "package://robotiq_arg85_description/meshes/inner_finger_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_coarse.STL"
     }
   }
 }

@@ -250,13 +250,13 @@
     },
     "urdf": "urdf/go2_webrtc_mid360.urdf",
     "urdf_meshes": {
-      "package://go2_description/dae/base.dae": "urdf_meshes/go2_dds/dae/base.dae",
-      "package://go2_description/dae/hip.dae": "urdf_meshes/go2_dds/dae/hip.dae",
-      "package://go2_description/dae/thigh.dae": "urdf_meshes/go2_dds/dae/thigh.dae",
-      "package://go2_description/dae/calf.dae": "urdf_meshes/go2_dds/dae/calf.dae",
-      "package://go2_description/dae/foot.dae": "urdf_meshes/go2_dds/dae/foot.dae",
-      "package://go2_description/dae/thigh_mirror.dae": "urdf_meshes/go2_dds/dae/thigh_mirror.dae",
-      "package://go2_description/dae/calf_mirror.dae": "urdf_meshes/go2_dds/dae/calf_mirror.dae"
+      "package://go2_description/dae/base.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/base.dae",
+      "package://go2_description/dae/hip.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/hip.dae",
+      "package://go2_description/dae/thigh.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh.dae",
+      "package://go2_description/dae/calf.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf.dae",
+      "package://go2_description/dae/foot.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/foot.dae",
+      "package://go2_description/dae/thigh_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh_mirror.dae",
+      "package://go2_description/dae/calf_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf_mirror.dae"
     }
   }
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { parseRigSpecJson, serializeRigSpecJson } from '../src/spec/loader';
+import { parseRigSpecJson, resolveAssetUrl, serializeRigSpecJson } from '../src/spec/loader';
 import { addCustomFrameAtPath, attachSubRigAtPath } from '../src/studio/state';
 import type { RigSpec } from '../src/spec/types';
 import {
@@ -16,6 +16,7 @@ import { bundleJoinedUrdfZip, crc32 } from '../src/spec/zipWriter';
 import {
   fetchStudioCatalog,
   loadCatalogEntrySpec,
+  resolveCatalogEntryUrdfAssets,
   type LoadedCatalog,
 } from '../src/studio/catalog';
 
@@ -675,16 +676,183 @@ describe('Pure client-side physics-grade URDF merger (src/spec/urdfJoin.ts)', ()
       'https://cdn.example.com/catalog/broken_cam.glb',
     );
   });
+
+  it('passes absolute HTTPS/HTTP CDN mesh URLs verbatim through rebased fallback, filename sanitization, and ZIP bundling (#382)', async () => {
+    const cdnDae =
+      'https://raw.githubusercontent.com/unitreerobotics/unitree_ros/0123456789abcdef0123456789abcdef01234567/robots/go2_description/dae/Base%20Shell.DAE?raw=1#v1';
+    const cdnStl =
+      'https://raw.githubusercontent.com/unitreerobotics/unitree_ros/0123456789abcdef0123456789abcdef01234567/robots/go2_description/meshes/hip.STL?download=1';
+    const httpObj = 'http://cdn.internal.local/meshes/bracket.stl';
+    const relLocalMesh = 'urdf_meshes/custom_pod/pod.stl';
+    const apiLocalMesh = '/api/urdf-meshes/custom_pod/cap.stl';
+
+    const customUrdf = `<?xml version="1.0"?>
+<robot name="hybrid_bot">
+  <link name="base">
+    <visual><geometry><mesh filename="package://go2_description/dae/Base%20Shell.DAE?raw=1#v1"/></geometry></visual>
+    <visual><geometry><mesh filename="package://go2_description/meshes/hip"/></geometry></visual>
+    <visual><geometry><mesh filename="${httpObj}"/></geometry></visual>
+    <visual><geometry><mesh filename="meshes/pod.stl"/></geometry></visual>
+    <visual><geometry><mesh filename="meshes/cap.stl"/></geometry></visual>
+  </link>
+</robot>`;
+
+    const fetchedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url === 'http://studio.local/catalog/urdf/hybrid_bot.urdf') {
+        return new Response(customUrdf, { status: 200 });
+      }
+      if (
+        url === cdnDae ||
+        url === cdnStl ||
+        url === httpObj ||
+        url === 'http://studio.local/catalog/urdf_meshes/custom_pod/pod.stl' ||
+        url === apiLocalMesh
+      ) {
+        return new Response(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), { status: 200 });
+      }
+      return new Response(`Not found: ${url}`, { status: 404 });
+    });
+
+    const catalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: 'http://studio.local/catalog/catalog.json',
+      entries: [],
+    };
+
+    // Spec with catalog-relative `urdf` triggers the #378 rebased fallback path in composeJoinedUrdfForSpec
+    const spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'hybrid_bot',
+      root_link: 'base',
+      base: { kind: 'catalog', robot: 'hybrid_bot' },
+      frames: [],
+      mounts: [],
+      assets: {
+        urdf: 'urdf/hybrid_bot.urdf',
+        urdf_meshes: {
+          'package://go2_description/dae/Base%20Shell.DAE?raw=1#v1': cdnDae,
+          'package://go2_description/meshes/hip': cdnStl,
+          'meshes/pod.stl': relLocalMesh,
+          'meshes/cap.stl': apiLocalMesh,
+        },
+      },
+    };
+
+    const joined = await composeJoinedUrdfForSpec(spec, {
+      catalog,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(joined.summary.synthesizedRigs).toEqual([]);
+    expect(joined.meshes).toHaveLength(5);
+
+    const byUrl = new Map(joined.meshes.map((m) => [m.url, m]));
+    // Absolute https:// and http:// URLs pass through verbatim without prepending catalog.baseUrl
+    expect(byUrl.get(cdnDae)?.archivePath).toBe('meshes/Base_Shell.dae');
+    expect(byUrl.get(cdnDae)?.format).toBe('dae');
+    // Extensionless rawFilename inherits clean `.stl` extension from resolved CDN URL
+    expect(byUrl.get(cdnStl)?.archivePath).toBe('meshes/hip.stl');
+    expect(byUrl.get(cdnStl)?.format).toBe('stl');
+    expect(byUrl.get(httpObj)?.archivePath).toBe('meshes/bracket.stl');
+    // Relative path rebased against catalog.baseUrl; root-relative /api path preserved
+    expect(byUrl.get('http://studio.local/catalog/urdf_meshes/custom_pod/pod.stl')?.archivePath).toBe(
+      'meshes/pod.stl',
+    );
+    expect(byUrl.get(apiLocalMesh)?.archivePath).toBe('meshes/cap.stl');
+
+    const bundled = await bundleJoinedUrdfZip(joined, {
+      format: 'stl',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      compression: 'store',
+    });
+    expect(bundled.meshCount).toBe(5);
+    expect(fetchedUrls).toContain(cdnDae);
+    expect(fetchedUrls).toContain(cdnStl);
+    expect(fetchedUrls).toContain(httpObj);
+    expect(fetchedUrls).toContain('http://studio.local/catalog/urdf_meshes/custom_pod/pod.stl');
+    expect(fetchedUrls).toContain(apiLocalMesh);
+    const zipFiles = readAndVerifyZipArchive(bundled.zipBytes);
+    expect(zipFiles.has('hybrid_bot/meshes/Base_Shell.dae')).toBe(true);
+    expect(zipFiles.has('hybrid_bot/meshes/hip.stl')).toBe(true);
+    expect(zipFiles.has('hybrid_bot/meshes/bracket.stl')).toBe(true);
+    expect(zipFiles.has('hybrid_bot/meshes/pod.stl')).toBe(true);
+    expect(zipFiles.has('hybrid_bot/meshes/cap.stl')).toBe(true);
+  });
 });
 
 // ==================== REAL-ASSET CATALOG E2E INTEGRATION TESTS ====================
 
 const REAL_CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
 const REAL_CATALOG_ORIGIN = 'http://studio.local';
+const IMMUTABLE_GITHUB_RAW_RE =
+  /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\/.+$/;
 
-function createDiskCatalogFetch(): typeof fetch {
+function createDummyBinaryStlBytes(): Uint8Array {
+  // Valid 1-triangle binary STL: 80-byte header + uint32 count (1) + 50-byte facet = 134 bytes
+  const buf = new Uint8Array(84 + 50);
+  const view = new DataView(buf.buffer);
+  const header = new TextEncoder().encode('ribcage-test-cdn-stl');
+  buf.set(header, 0);
+  view.setUint32(80, 1, true);
+  // normal (0, 0, 1)
+  view.setFloat32(84 + 8, 1, true);
+  // v0=(0,0,0), v1=(0.1,0,0), v2=(0,0.1,0)
+  view.setFloat32(84 + 24, 0.1, true);
+  view.setFloat32(84 + 40, 0.1, true);
+  return buf;
+}
+
+function createDummyColladaBytes(url: string): Uint8Array {
+  return new TextEncoder().encode(
+    `<?xml version="1.0" encoding="utf-8"?><COLLADA version="1.4.1"><!-- fixture for ${url} --></COLLADA>\n`,
+  );
+}
+
+function getDirectorySizeBytes(dir: string): number {
+  let total = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += getDirectorySizeBytes(full);
+    } else if (entry.isFile()) {
+      total += fs.statSync(full).size;
+    }
+  }
+  return total;
+}
+
+function createDiskCatalogFetch(): {
+  fetchImpl: typeof fetch;
+  fetchedCdnUrls: string[];
+  fetchedLocalUrls: string[];
+} {
+  const fetchedCdnUrls: string[] = [];
+  const fetchedLocalUrls: string[] = [];
+
   const impl = async (input: RequestInfo | URL): Promise<Response> => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    // Serve immutable upstream GitHub raw CDN URLs offline with realistic fixture bytes
+    if (rawUrl.startsWith('https://raw.githubusercontent.com/')) {
+      if (!IMMUTABLE_GITHUB_RAW_RE.test(rawUrl)) {
+        return new Response(`Non-immutable GitHub raw URL rejected: ${rawUrl}`, { status: 400 });
+      }
+      fetchedCdnUrls.push(rawUrl);
+      const ext = path.extname(new URL(rawUrl).pathname).toLowerCase();
+      const bytes =
+        ext === '.dae' ? createDummyColladaBytes(rawUrl) : createDummyBinaryStlBytes();
+      const contentType = ext === '.dae' ? 'application/xml' : 'application/octet-stream';
+      const res = new Response(Buffer.from(bytes), {
+        status: 200,
+        headers: { 'content-type': contentType },
+      });
+      Object.defineProperty(res, 'url', { value: rawUrl });
+      return res;
+    }
+
     const parsed = new URL(rawUrl, `${REAL_CATALOG_ORIGIN}/`);
     if (parsed.pathname === '/api/catalog') {
       return new Response('Not found', { status: 404 });
@@ -697,6 +865,7 @@ function createDiskCatalogFetch(): typeof fetch {
     if (!absPath.startsWith(REAL_CATALOG_DIR) || !fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
       return new Response(`Missing catalog file: ${rel}`, { status: 404 });
     }
+    fetchedLocalUrls.push(parsed.toString());
     const bytes = fs.readFileSync(absPath);
     const ext = path.extname(absPath).toLowerCase();
     const contentType =
@@ -712,7 +881,11 @@ function createDiskCatalogFetch(): typeof fetch {
     Object.defineProperty(res, 'url', { value: parsed.toString() });
     return res;
   };
-  return impl as typeof fetch;
+  return {
+    fetchImpl: impl as typeof fetch,
+    fetchedCdnUrls,
+    fetchedLocalUrls,
+  };
 }
 
 function readAndVerifyZipArchive(zipBytes: Uint8Array): Map<string, Uint8Array> {
@@ -765,9 +938,95 @@ function collectMeshFilenames(node: XmlElement, out: string[] = []): string[] {
   return out;
 }
 
-describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
+describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () => {
+  it('keeps public/catalog/urdf_meshes/ compact (< 2 MiB) with only custom Ribcage hardware and valid upstream CDN URLs', () => {
+    const meshesDir = path.join(REAL_CATALOG_DIR, 'urdf_meshes');
+    expect(fs.existsSync(meshesDir)).toBe(true);
+
+    const topDirs = fs
+      .readdirSync(meshesDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+    expect(topDirs).toEqual(['go2_compute', 'mid360']);
+
+    const forbiddenUpstreamDirs = [
+      'go2_dds',
+      'go2_webrtc',
+      'g1',
+      'z1',
+      'panda',
+      'piper',
+      'so_arm100',
+      'robotiq_2f85',
+      'cf2',
+    ];
+    for (const dirName of forbiddenUpstreamDirs) {
+      expect(topDirs).not.toContain(dirName);
+    }
+
+    const totalSizeBytes = getDirectorySizeBytes(meshesDir);
+    expect(totalSizeBytes).toBeGreaterThan(0);
+    expect(totalSizeBytes).toBeLessThan(2 * 1024 * 1024);
+
+    // Verify raw catalog.json URLs: immutable GitHub raw CDN for upstream robots, local disk files for custom hardware
+    const rawCatalog = JSON.parse(
+      fs.readFileSync(path.join(REAL_CATALOG_DIR, 'catalog.json'), 'utf-8'),
+    ) as { entries: Array<{ id: string; urdf?: string; urdf_meshes?: Record<string, string> }> };
+
+    const upstreamRobotIds = new Set([
+      'go2_webrtc',
+      'go2_dds',
+      'go2_webrtc_mid360',
+      'piper',
+      'panda',
+      'z1',
+      'robotiq_2f85',
+      'g1',
+      'so_arm100',
+      'cf2',
+    ]);
+    const customHardwareIds = new Set(['go2_compute', 'mid360']);
+
+    for (const entry of rawCatalog.entries) {
+      if (upstreamRobotIds.has(entry.id)) {
+        const meshes = entry.urdf_meshes ?? {};
+        expect(Object.keys(meshes).length, `${entry.id} should declare urdf_meshes`).toBeGreaterThan(0);
+        for (const url of Object.values(meshes)) {
+          expect(url, `${entry.id}: expected immutable GitHub raw URL`).toMatch(
+            IMMUTABLE_GITHUB_RAW_RE,
+          );
+          expect(resolveAssetUrl(url, `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`)).toBe(url);
+        }
+        const resolved = resolveCatalogEntryUrdfAssets(
+          entry as never,
+          `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+        );
+        expect(resolved.urdf_meshes).toEqual(meshes);
+      } else if (customHardwareIds.has(entry.id)) {
+        const meshes = entry.urdf_meshes ?? {};
+        expect(Object.keys(meshes).length, `${entry.id} should declare local urdf_meshes`).toBeGreaterThan(
+          0,
+        );
+        for (const rel of Object.values(meshes)) {
+          expect(rel.startsWith('urdf_meshes/'), `${entry.id}: ${rel}`).toBe(true);
+          expect(fs.existsSync(path.join(REAL_CATALOG_DIR, rel)), `${entry.id}: missing ${rel}`).toBe(
+            true,
+          );
+        }
+        const resolved = resolveCatalogEntryUrdfAssets(
+          entry as never,
+          `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+        );
+        for (const url of Object.values(resolved.urdf_meshes ?? {})) {
+          expect(url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/urdf_meshes/`)).toBe(true);
+        }
+      }
+    }
+  });
+
   it('composes every real bundled catalog spec cleanly with zero dangling mesh references', async () => {
-    const fetchImpl = createDiskCatalogFetch();
+    const { fetchImpl, fetchedCdnUrls, fetchedLocalUrls } = createDiskCatalogFetch();
     const catalog = await fetchStudioCatalog({
       fetchImpl,
       apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
@@ -790,6 +1049,18 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
       'cf2',
       'go2_compute',
     ]);
+    const upstreamRobotIds = new Set([
+      'go2_webrtc',
+      'go2_dds',
+      'piper',
+      'panda',
+      'z1',
+      'robotiq_2f85',
+      'g1',
+      'so_arm100',
+      'cf2',
+    ]);
+    const customHardwareIds = new Set(['go2_compute', 'mid360']);
 
     for (const entry of catalog.entries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });
@@ -803,15 +1074,26 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
         expect(joined.summary.synthesizedRigs, `entry ${entry.id} should not synthesize`).toEqual([]);
       }
 
-      // Every <mesh filename="..."> in XML must correspond to a MeshFileRef whose URL fetches 200 OK
+      // Every <mesh filename="..."> in XML must correspond to a MeshFileRef whose URL is either
+      // an immutable upstream GitHub raw CDN URL or a local catalog asset, and fetches 200 OK.
       const xmlMeshPaths = collectMeshFilenames(robot);
       const refByArchivePath = new Map(joined.meshes.map((m) => [m.archivePath, m]));
       for (const mp of xmlMeshPaths) {
         const ref = refByArchivePath.get(mp);
         expect(ref, `entry ${entry.id}: dangling mesh ref "${mp}"`).toBeDefined();
-        expect(ref!.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/`), `${entry.id}: ${ref!.url}`).toBe(
-          true,
-        );
+        const isCdn = IMMUTABLE_GITHUB_RAW_RE.test(ref!.url);
+        const isLocalCatalog = ref!.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/`);
+        expect(isCdn || isLocalCatalog, `${entry.id}: unexpected mesh URL ${ref!.url}`).toBe(true);
+        if (upstreamRobotIds.has(entry.id)) {
+          expect(isCdn, `${entry.id}: upstream robot mesh should use immutable CDN URL (${ref!.url})`).toBe(
+            true,
+          );
+        } else if (customHardwareIds.has(entry.id)) {
+          expect(
+            ref!.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/urdf_meshes/`),
+            `${entry.id}: custom hardware mesh should resolve to local urdf_meshes/ (${ref!.url})`,
+          ).toBe(true);
+        }
         const res = await fetchImpl(ref!.url);
         expect(res.ok, `${entry.id}: failed fetching ${ref!.url}`).toBe(true);
         const buf = await res.arrayBuffer();
@@ -819,14 +1101,19 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
       }
     }
 
-    // Pre-composed go2_webrtc_mid360 must load BOTH Go2 and mounted Mid-360 from real URDFs
+    expect(fetchedCdnUrls.length).toBeGreaterThan(0);
+    expect(fetchedLocalUrls.length).toBeGreaterThan(0);
+
+    // Pre-composed go2_webrtc_mid360 must load BOTH Go2 (CDN meshes) and mounted Mid-360 (local disk mesh)
     const composedEntry = catalog.entries.find((e) => e.id === 'go2_webrtc_mid360')!;
     const composedSpec = await loadCatalogEntrySpec(catalog, composedEntry, { fetchImpl });
     const composedJoined = await composeJoinedUrdfForSpec(composedSpec, { catalog, fetchImpl });
     expect(composedJoined.summary.synthesizedRigs).toEqual([]);
     expect(composedJoined.summary.actuatedJointCount).toBe(12);
-    expect(composedJoined.meshes.map((m) => m.archivePath)).toContain('meshes/base.dae');
-    expect(composedJoined.meshes.map((m) => m.archivePath)).toContain('meshes/lidar__mid360.glb');
+    const go2BaseRef = composedJoined.meshes.find((m) => m.archivePath === 'meshes/base.dae');
+    const mid360Ref = composedJoined.meshes.find((m) => m.archivePath === 'meshes/lidar__mid360.glb');
+    expect(go2BaseRef?.url).toMatch(IMMUTABLE_GITHUB_RAW_RE);
+    expect(mid360Ref?.url).toBe(`${REAL_CATALOG_ORIGIN}/catalog/urdf_meshes/mid360/meshes/mid360.glb`);
 
     // Also verify catalog fallback when spec.assets.urdf & urdf_meshes are omitted or re-imported via JSON
     const strippedGo2 = await loadCatalogEntrySpec(
@@ -841,8 +1128,11 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
     const recoveredGo2 = await composeJoinedUrdfForSpec(strippedGo2, { catalog, fetchImpl });
     expect(recoveredGo2.summary.synthesizedRigs).toEqual([]);
     expect(recoveredGo2.summary.actuatedJointCount).toBe(12);
+    for (const meshRef of recoveredGo2.meshes) {
+      expect(meshRef.url).toMatch(IMMUTABLE_GITHUB_RAW_RE);
+    }
 
-    // JSON export -> JSON import (without baseUrl) must still resolve real catalog URDF + meshes
+    // JSON export -> JSON import (without baseUrl) must still resolve real catalog URDF + CDN/local meshes
     const reimportedComposed = parseRigSpecJson(serializeRigSpecJson(composedSpec));
     const reimportedJoined = await composeJoinedUrdfForSpec(reimportedComposed, {
       catalog,
@@ -857,7 +1147,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
   });
 
   it('composes real Go2 (WebRTC) + Go2 Compute (flush on base) + Mid-360 (flush on lidar_mount) + deck_imu and bundles valid .zip archives in STL & GLB modes', async () => {
-    const fetchImpl = createDiskCatalogFetch();
+    const { fetchImpl, fetchedCdnUrls, fetchedLocalUrls } = createDiskCatalogFetch();
     const catalog = await fetchStudioCatalog({
       fetchImpl,
       apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
@@ -907,7 +1197,15 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
     expect(joined.summary.jointCount).toBe(46); // 41 Go2 + 1 compute internal + 1 compute mount + 1 mid360 internal + 1 mid360 mount + 1 deck_imu
     expect(joined.summary.inertialCount).toBe(35); // 33 Go2 + 1 Go2 Compute + 1 Mid-360
     expect(joined.summary.collisionCount).toBe(29); // 27 Go2 + 1 Go2 Compute + 1 Mid-360
-    expect(joined.summary.meshCount).toBe(9); // 7 Go2 .dae + 1 Go2 Compute .glb + 1 Mid-360 .glb
+    expect(joined.summary.meshCount).toBe(9); // 7 Go2 .dae (CDN) + 1 Go2 Compute .glb (local) + 1 Mid-360 .glb (local)
+
+    // Verify mixed CDN (Go2) + local disk (go2_compute, mid360) mesh URLs in the same joined rig
+    const cdnRefs = joined.meshes.filter((m) => IMMUTABLE_GITHUB_RAW_RE.test(m.url));
+    const localRefs = joined.meshes.filter((m) =>
+      m.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/urdf_meshes/`),
+    );
+    expect(cdnRefs).toHaveLength(7);
+    expect(localRefs).toHaveLength(2);
 
     const robot = parseUrdfXml(joined.urdfXml);
     const links = getChildrenByTag(robot, 'link');
@@ -1012,6 +1310,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
     };
 
     for (const format of ['stl', 'glb'] as const) {
+      const cdnCountBefore = fetchedCdnUrls.length;
+      const localCountBefore = fetchedLocalUrls.length;
       const bundled = await bundleJoinedUrdfZip(joined, {
         format,
         fetchImpl,
@@ -1019,6 +1319,9 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
       });
       expect(bundled.filename).toBe('go2_compute_mid360.zip');
       expect(bundled.meshCount).toBe(9);
+      // Prove BOTH mocked upstream CDN HTTPS fetches (7 Go2 .dae) and local disk fetches (2 custom .glb) ran
+      expect(fetchedCdnUrls.length - cdnCountBefore).toBe(7);
+      expect(fetchedLocalUrls.length - localCountBefore).toBe(2);
 
       const zipFiles = readAndVerifyZipArchive(bundled.zipBytes);
       const urdfEntryPath = 'go2_compute_mid360/go2_compute_mid360.urdf';
