@@ -62,6 +62,33 @@ describe('rig.spec.v1 loader & validator', () => {
     ]);
   });
 
+  it('declares every body.link in base.links across fixtures/go2_mid360.rig.json and its mounts', () => {
+    const rootSpec = parseRigSpecJson(FIXTURE_RAW);
+    const verifyPrimitiveBaseLinks = (rig: typeof rootSpec, label: string) => {
+      if (rig.base.kind === 'primitives') {
+        expect(rig.base.links, `${label} must declare base.links`).toBeDefined();
+        const declared = new Set(rig.base.links);
+        expect(declared.has(rig.root_link), `${label}.base.links must include root_link`).toBe(
+          true,
+        );
+        for (const body of rig.base.bodies) {
+          expect(
+            declared.has(body.link),
+            `${label}.base.links must include body.link "${body.link}" (body "${body.name ?? ''}")`,
+          ).toBe(true);
+        }
+      }
+      for (const mount of rig.mounts) {
+        verifyPrimitiveBaseLinks(mount.rig, `${label}.${mount.name}`);
+      }
+    };
+
+    verifyPrimitiveBaseLinks(rootSpec, rootSpec.name);
+    if (rootSpec.base.kind === 'primitives') {
+      expect(rootSpec.base.links).toContain('front_camera');
+    }
+  });
+
   it('rejects unsupported schema_version and invalid primitives', () => {
     expect(() =>
       validateRigSpec({

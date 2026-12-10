@@ -5,8 +5,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountAll, unmount } from '../src/embed/index';
 import { getThemePalette } from '../src/shared/theme';
-import { computeFrameTransformsThree, rosTransformToThreeMatrix } from '../src/spec/coords';
+import {
+  computeFrameTransformsThree,
+  extractGlbLinkTransforms,
+  rosTransformToThreeMatrix,
+} from '../src/spec/coords';
 import { parseRigSpecJson } from '../src/spec/loader';
+import type { RigSpec } from '../src/spec/types';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
 import { RibcageRigViewer } from '../src/viewer/RigViewer';
 
@@ -460,6 +465,423 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     expect(cardsText).toContain('MujocoGo2WebRtc');
     expect(cardsText).toContain('MujocoMid360Sensor');
     expect(cardsText).not.toContain('[object Object]');
+
+    viewer.destroy();
+  });
+
+  it('evaluates primitive base.joints FK with spec.pose for linkTransforms and body mesh placement', async () => {
+    const articulatedSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'articulated_arm',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base', 'arm_link', 'slider_link', 'unused_link'],
+        joints: [
+          {
+            name: 'wrist_slide',
+            joint_type: 'prismatic',
+            parent: 'arm_link',
+            child: 'slider_link',
+            xyz: [0.3, 0.0, 0.0],
+            rpy_deg: [0, 0, 0],
+            axis: [0, 0, 1],
+          },
+          {
+            name: 'shoulder_yaw',
+            joint_type: 'revolute',
+            parent: 'base',
+            child: 'arm_link',
+            xyz: [0.2, 0.0, 0.1],
+            rpy_deg: [0, 0, 0],
+            axis: [0, 0, 1],
+          },
+        ],
+        bodies: [
+          {
+            name: 'base_chassis',
+            link: 'base',
+            shape: { kind: 'box', size: [0.2, 0.2, 0.1] },
+          },
+          {
+            name: 'arm_tip_visual',
+            link: 'slider_link',
+            xyz: [0.1, 0.0, 0.0],
+            rpy_deg: [0, 0, 0],
+            shape: {
+              kind: 'box',
+              size: [0.04, 0.04, 0.04],
+              xyz: [0.0, 0.0, 0.02],
+            },
+          },
+        ],
+      },
+      pose: {
+        shoulder_yaw: Math.PI / 2,
+        wrist_slide: 0.15,
+      },
+      frames: [
+        {
+          name: 'ee_frame',
+          parent: 'slider_link',
+          xyz: [0.05, 0.0, 0.0],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+      mounts: [],
+    };
+
+    const visual = await buildLineArtRigVisual(
+      articulatedSpec,
+      'root:articulated_arm',
+      false,
+      getThemePalette('dark'),
+    );
+
+    expect(visual.linkTransforms.has('base')).toBe(true);
+    expect(visual.linkTransforms.has('arm_link')).toBe(true);
+    expect(visual.linkTransforms.has('slider_link')).toBe(true);
+    expect(visual.linkTransforms.has('unused_link')).toBe(true);
+
+    // arm_link: ROS (0.2, 0, 0.1) yaw +90 deg -> Three (0.2, 0.1, 0)
+    const armPos = new THREE.Vector3().setFromMatrixPosition(visual.linkTransforms.get('arm_link')!);
+    expect(armPos.x).toBeCloseTo(0.2, 6);
+    expect(armPos.y).toBeCloseTo(0.1, 6);
+    expect(armPos.z).toBeCloseTo(0.0, 6);
+
+    // slider_link: arm_link + Rz(+90)*(0.3, 0, 0) + (0, 0, 0.15) = ROS (0.2, 0.3, 0.25) -> Three (0.2, 0.25, -0.3)
+    const sliderPos = new THREE.Vector3().setFromMatrixPosition(
+      visual.linkTransforms.get('slider_link')!,
+    );
+    expect(sliderPos.x).toBeCloseTo(0.2, 6);
+    expect(sliderPos.y).toBeCloseTo(0.25, 6);
+    expect(sliderPos.z).toBeCloseTo(-0.3, 6);
+
+    // Rendered pickMesh for arm_tip_visual must sit at ROS (0.2, 0.4, 0.27) -> Three (0.2, 0.27, -0.4)
+    visual.group.updateMatrixWorld(true);
+    const tipMesh = visual.pickMeshes.find((m) => m.userData.linkName === 'arm_tip_visual');
+    expect(tipMesh).toBeDefined();
+    const tipWorldPos = new THREE.Vector3().setFromMatrixPosition(tipMesh!.matrixWorld);
+    expect(tipWorldPos.x).toBeCloseTo(0.2, 6);
+    expect(tipWorldPos.y).toBeCloseTo(0.27, 6);
+    expect(tipWorldPos.z).toBeCloseTo(-0.4, 6);
+
+    // Downstream frame attached to slider_link composes cleanly: ROS (0.2, 0.35, 0.25) -> Three (0.2, 0.25, -0.35)
+    const frames = computeFrameTransformsThree(articulatedSpec, visual.linkTransforms);
+    const eePos = new THREE.Vector3().setFromMatrixPosition(frames.get('ee_frame')!);
+    expect(eePos.x).toBeCloseTo(0.2, 6);
+    expect(eePos.y).toBeCloseTo(0.25, 6);
+    expect(eePos.z).toBeCloseTo(-0.35, 6);
+
+    visual.dispose();
+  });
+
+  it('converts ros_z_up GLB mesh geometry and linkTransforms and unifies extractGlbLinkTransforms across coordinate systems', async () => {
+    // 1) Raw ROS Z-up GLB (no ros_z_up_to_gltf_y_up wrapper, coordinate_system: 'ros_z_up')
+    const rosScene = new THREE.Group();
+    rosScene.name = 'Scene';
+
+    const rosBase = new THREE.Group();
+    rosBase.name = 'base';
+    const rosBox = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.4));
+    // Centered at ROS (0.0, 0.2, 0.5): +Y left = 0.2, +Z up = 0.5
+    rosBox.position.set(0.0, 0.2, 0.5);
+    rosBase.add(rosBox);
+    rosScene.add(rosBase);
+
+    const rosHead = new THREE.Group();
+    rosHead.name = 'head';
+    // ROS Z-up: pos (0.3, 0.1, 0.2), yaw +90 deg about ROS +Z
+    rosHead.position.set(0.3, 0.1, 0.2);
+    rosHead.rotation.z = Math.PI / 2;
+    rosBase.add(rosHead);
+
+    vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+      onLoad({ scene: rosScene } as never);
+    });
+
+    const rosSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'ros_glb_bot',
+      root_link: 'base',
+      base: { kind: 'urdf', path: '/assets/ros_bot.urdf' },
+      links: ['base', 'head'],
+      assets: {
+        glb: '/assets/ros_bot.glb',
+        coordinate_system: 'ros_z_up',
+      },
+      frames: [
+        {
+          name: 'head_tip',
+          parent: 'head',
+          xyz: [0.1, 0.0, 0.05],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+      mounts: [],
+    };
+
+    const rosVisual = await buildLineArtRigVisual(
+      rosSpec,
+      'root:ros_glb_bot',
+      false,
+      getThemePalette('dark'),
+    );
+
+    // Baked mesh must be rotated Rx(-90 deg) so ROS (0, 0.2, 0.5) -> Three (0, 0.5, -0.2)
+    expect(rosVisual.pickMeshes).toHaveLength(1);
+    const meshGeo = rosVisual.pickMeshes[0]!.geometry;
+    meshGeo.computeBoundingBox();
+    const center = new THREE.Vector3();
+    meshGeo.boundingBox!.getCenter(center);
+    expect(center.x).toBeCloseTo(0.0, 6);
+    expect(center.y).toBeCloseTo(0.5, 6);
+    expect(center.z).toBeCloseTo(-0.2, 6);
+
+    // Extracted head link transform must match rosTransformToThreeMatrix([0.3, 0.1, 0.2], [0, 0, 90])
+    const expectedHeadMat = rosTransformToThreeMatrix([0.3, 0.1, 0.2], [0, 0, 90]);
+    const visualHeadMat = rosVisual.linkTransforms.get('head')!;
+    const coordsExtracted = extractGlbLinkTransforms(rosScene, 'ros_z_up');
+    const coordsHeadMat = coordsExtracted.get('head')!;
+    for (let i = 0; i < 16; i++) {
+      expect(visualHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+      expect(coordsHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+    }
+
+    // Chained child frame on head composes identically: ROS (0.3, 0.2, 0.25) -> Three (0.3, 0.25, -0.2)
+    const frames = computeFrameTransformsThree(rosSpec, rosVisual.linkTransforms);
+    const tipPos = new THREE.Vector3().setFromMatrixPosition(frames.get('head_tip')!);
+    expect(tipPos.x).toBeCloseTo(0.3, 6);
+    expect(tipPos.y).toBeCloseTo(0.25, 6);
+    expect(tipPos.z).toBeCloseTo(-0.2, 6);
+    rosVisual.dispose();
+
+    // 2) Pure gltf_y_up GLB (no ros_z_up_to_gltf_y_up wrapper): extractGlbLinkTransforms must NOT apply extra Rx(+90 deg)
+    const pureYUpScene = new THREE.Group();
+    pureYUpScene.name = 'Scene';
+    const pureHead = new THREE.Group();
+    pureHead.name = 'head';
+    pureHead.position.set(0.3, 0.2, -0.1);
+    pureHead.rotation.y = Math.PI / 2;
+    pureYUpScene.add(pureHead);
+
+    const pureExtracted = extractGlbLinkTransforms(pureYUpScene, 'gltf_y_up');
+    const pureHeadMat = pureExtracted.get('head')!;
+    for (let i = 0; i < 16; i++) {
+      expect(pureHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+    }
+
+    // 3) Wrapped gltf_y_up GLB (under ros_z_up_to_gltf_y_up): extractGlbLinkTransforms right-multiplies by Rx(+90 deg)
+    const wrappedScene = new THREE.Group();
+    wrappedScene.name = 'Scene';
+    const wrapper = new THREE.Group();
+    wrapper.name = 'ros_z_up_to_gltf_y_up';
+    wrapper.rotation.x = -Math.PI / 2;
+    wrappedScene.add(wrapper);
+    const wrappedHead = new THREE.Group();
+    wrappedHead.name = 'head';
+    wrappedHead.position.set(0.3, 0.1, 0.2);
+    wrappedHead.rotation.z = Math.PI / 2;
+    wrapper.add(wrappedHead);
+
+    const wrappedExtracted = extractGlbLinkTransforms(wrappedScene, 'gltf_y_up');
+    expect(wrappedExtracted.has('ros_z_up_to_gltf_y_up')).toBe(false);
+    const wrappedHeadMat = wrappedExtracted.get('head')!;
+    for (let i = 0; i < 16; i++) {
+      expect(wrappedHeadMat.elements[i]).toBeCloseTo(expectedHeadMat.elements[i]!, 6);
+    }
+  });
+
+  it('recursively renders, highlights, and explodes depth-2 mounts (root -> arm -> wrist_lidar) in RibcageRigViewer', async () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const wristLidarSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'wrist_lidar',
+      root_link: 'lidar_base',
+      base: {
+        kind: 'primitives',
+        links: ['lidar_base'],
+        bodies: [
+          {
+            name: 'lidar_body',
+            link: 'lidar_base',
+            shape: { kind: 'cylinder', radius: 0.03, height: 0.05 },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+      contract: {
+        name: 'WristLidarContract',
+        inputs: [],
+        outputs: [{ port: 'scan', type: 'rc.msgs.PointCloud' }],
+      },
+      drivers: {
+        mujoco: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+      },
+    };
+
+    const armSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'arm_rig',
+      root_link: 'arm_base',
+      base: {
+        kind: 'primitives',
+        links: ['arm_base', 'wrist_link'],
+        joints: [
+          {
+            name: 'elbow',
+            joint_type: 'fixed',
+            parent: 'arm_base',
+            child: 'wrist_link',
+            xyz: [0.3, 0.0, 0.05],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          {
+            name: 'arm_tube',
+            link: 'arm_base',
+            xyz: [0.15, 0.0, 0.025],
+            shape: { kind: 'box', size: [0.3, 0.04, 0.04] },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [
+        {
+          name: 'wrist_lidar',
+          parent: 'wrist_link',
+          xyz: [0.0, 0.0, 0.04],
+          rpy_deg: [0, 0, 0],
+          rig: wristLidarSpec,
+        },
+      ],
+      contract: {
+        name: 'ArmContract',
+        inputs: [{ port: 'joint_cmd', type: 'rc.msgs.JointCommand' }],
+        outputs: [{ port: 'joint_state', type: 'rc.msgs.JointState' }],
+      },
+      drivers: {
+        mujoco: 'hardware.arm.mujoco:MujocoArmDriver',
+      },
+    };
+
+    const rootSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base'],
+        bodies: [
+          {
+            name: 'chassis',
+            link: 'base',
+            shape: { kind: 'box', size: [0.4, 0.2, 0.1] },
+          },
+        ],
+      },
+      frames: [
+        {
+          name: 'arm_socket',
+          parent: 'base',
+          xyz: [0.2, 0.0, 0.1],
+          rpy_deg: [0, 0, 90],
+        },
+      ],
+      mounts: [
+        {
+          name: 'arm',
+          parent: 'arm_socket',
+          xyz: [0.0, 0.0, 0.0],
+          rpy_deg: [0, 0, 0],
+          rig: armSpec,
+        },
+      ],
+      contract: {
+        name: 'Go2Contract',
+        inputs: [{ port: 'cmd_vel', type: 'rc.msgs.Twist' }],
+        outputs: [{ port: 'odom', type: 'rc.msgs.Pose' }],
+      },
+      drivers: {
+        mujoco: 'hardware.go2.mujoco:MujocoGo2WebRtc',
+      },
+    };
+
+    const viewer = new RibcageRigViewer(el, { spec: rootSpec, world: 'mujoco' });
+    await flush();
+
+    // 3 cards (root + depth-1 arm + depth-2 wrist_lidar) and 3 leader paths
+    const cards = Array.from(el.querySelectorAll<HTMLElement>('.rc-rig-card'));
+    expect(cards).toHaveLength(3);
+    expect(cards.map((c) => c.getAttribute('data-rig-id'))).toEqual([
+      'root:go2',
+      'mount:arm:arm_rig',
+      'mount:arm/wrist_lidar:wrist_lidar',
+    ]);
+    expect(el.querySelectorAll('.rc-leader-path')).toHaveLength(3);
+    expect(el.querySelector('.rc-viewer-title')?.textContent).toBe('go2 + arm + wrist_lidar');
+
+    // Inspect internal subRigs for exact assembled world coordinates
+    const subRigs = (
+      viewer as unknown as {
+        subRigs: Array<{
+          id: string;
+          wrapper: THREE.Group;
+          baseWorldPosition: THREE.Vector3;
+          guideLine: THREE.Line;
+          guideGeo: THREE.BufferGeometry;
+        }>;
+      }
+    ).subRigs;
+    expect(subRigs).toHaveLength(2);
+
+    const armSub = subRigs.find((s) => s.id === 'mount:arm:arm_rig')!;
+    const lidarSub = subRigs.find((s) => s.id === 'mount:arm/wrist_lidar:wrist_lidar')!;
+    expect(armSub).toBeDefined();
+    expect(lidarSub).toBeDefined();
+
+    // arm mounted at ROS (0.2, 0, 0.1) yaw +90 deg -> Three (0.2, 0.1, 0)
+    expect(armSub.wrapper.position.x).toBeCloseTo(0.2, 6);
+    expect(armSub.wrapper.position.y).toBeCloseTo(0.1, 6);
+    expect(armSub.wrapper.position.z).toBeCloseTo(0.0, 6);
+
+    // wrist_lidar on arm's wrist_link (arm-local ROS [0.3, 0, 0.05] + mount [0, 0, 0.04]):
+    // under +90 deg ROS yaw -> world ROS (0.2, 0.3, 0.19) -> Three (0.2, 0.19, -0.3)
+    expect(lidarSub.wrapper.position.x).toBeCloseTo(0.2, 6);
+    expect(lidarSub.wrapper.position.y).toBeCloseTo(0.19, 6);
+    expect(lidarSub.wrapper.position.z).toBeCloseTo(-0.3, 6);
+
+    // Hovering grandchild card highlights it and dims root + depth-1 card
+    const grandchildCard = cards[2]!;
+    grandchildCard.dispatchEvent(new MouseEvent('pointerenter'));
+    expect(viewer.getHoveredRigId()).toBe('mount:arm/wrist_lidar:wrist_lidar');
+    expect(grandchildCard.classList.contains('is-highlighted')).toBe(true);
+    expect(cards[0]!.classList.contains('is-dimmed')).toBe(true);
+    expect(cards[1]!.classList.contains('is-dimmed')).toBe(true);
+    grandchildCard.dispatchEvent(new MouseEvent('pointerleave'));
+    expect(viewer.getHoveredRigId()).toBeNull();
+
+    // Exploding moves both sub-rigs outward away from root center with visible dashed 3D guides
+    const armAssembled = armSub.wrapper.position.clone();
+    const lidarAssembled = lidarSub.wrapper.position.clone();
+    viewer.setExploded(true, { immediate: true });
+
+    expect(armSub.guideLine.visible).toBe(true);
+    expect(lidarSub.guideLine.visible).toBe(true);
+    expect(armSub.wrapper.position.distanceTo(armAssembled)).toBeGreaterThan(0.15);
+    expect(lidarSub.wrapper.position.distanceTo(lidarAssembled)).toBeGreaterThan(0.3);
+    // Grandchild explodes strictly further from its parent's exploded socket
+    const armOffset = armSub.wrapper.position.clone().sub(armAssembled);
+    const expectedLidarGuideStart = lidarAssembled.clone().add(armOffset);
+    const lidarGuidePos = lidarSub.guideGeo.getAttribute('position') as THREE.BufferAttribute;
+    expect(lidarGuidePos.getX(0)).toBeCloseTo(expectedLidarGuideStart.x, 5);
+    expect(lidarGuidePos.getY(0)).toBeCloseTo(expectedLidarGuideStart.y, 5);
+    expect(lidarGuidePos.getZ(0)).toBeCloseTo(expectedLidarGuideStart.z, 5);
+    expect(lidarSub.wrapper.position.distanceTo(expectedLidarGuideStart)).toBeGreaterThan(0.15);
 
     viewer.destroy();
   });

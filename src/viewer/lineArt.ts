@@ -1,7 +1,20 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { rosSizeToThreeSize, rosTransformToThreeMatrix } from '../spec/coords';
-import type { PrimitiveBodySpec, PrimitiveShapeSpec, RigSpec, Vec3 } from '../spec/types';
+import {
+  extractGlbLinkTransforms,
+  ROS_TO_GLTF_WRAPPER_NAME,
+  ROS_Z_UP_TO_GLTF_Y_UP_MATRIX,
+  rosPosToThree,
+  rosSizeToThreeSize,
+  rosTransformToThreeMatrix,
+} from '../spec/coords';
+import type {
+  JointSpec,
+  PrimitiveBodySpec,
+  PrimitiveShapeSpec,
+  RigSpec,
+  Vec3,
+} from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
 
 export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed';
@@ -134,35 +147,91 @@ interface LegacyFlatPrimitiveBody {
   visual?: boolean;
 }
 
-const ROS_TO_GLTF_WRAPPER_NAME = 'ros_z_up_to_gltf_y_up';
-const GLTF_TO_ROS_ROT_X = new THREE.Matrix4().makeRotationX(Math.PI / 2);
-
-function hasAncestorNamed(node: THREE.Object3D, name: string): boolean {
-  let cur = node.parent;
-  while (cur) {
-    if (cur.name.trim() === name) {
-      return true;
-    }
-    cur = cur.parent;
+function evaluateJointLocalTransformThree(
+  joint: JointSpec,
+  q: number,
+): THREE.Matrix4 {
+  const originMat = rosTransformToThreeMatrix(joint.xyz, joint.rpy_deg);
+  if (joint.joint_type === 'fixed' || q === 0 || !Number.isFinite(q)) {
+    return originMat;
   }
-  return false;
+
+  const rawAxis: Vec3 = joint.axis ?? [1, 0, 0];
+  if (joint.joint_type === 'revolute' || joint.joint_type === 'continuous') {
+    const axisThree = rosPosToThree(rawAxis);
+    if (axisThree.lengthSq() > 1e-12) {
+      axisThree.normalize();
+      const rotQuat = new THREE.Quaternion().setFromAxisAngle(axisThree, q);
+      const motionMat = new THREE.Matrix4().makeRotationFromQuaternion(rotQuat);
+      originMat.multiply(motionMat);
+    }
+    return originMat;
+  }
+
+  if (joint.joint_type === 'prismatic') {
+    const axisThree = rosPosToThree(rawAxis);
+    const transMat = new THREE.Matrix4().makeTranslation(
+      axisThree.x * q,
+      axisThree.y * q,
+      axisThree.z * q,
+    );
+    originMat.multiply(transMat);
+    return originMat;
+  }
+
+  return originMat;
 }
 
 /**
- * Extracts a named GLB link's world transform in Three.js Y-up conjugated basis (`C * T_ros * C^-1`).
- *
- * - Legacy wrapped exports place links under `ros_z_up_to_gltf_y_up` (`Rx(-90 deg)` = `C`),
- *   so `node.matrixWorld = C * T_ros`; right-multiplying by `C^-1 = Rx(+90 deg)` yields the
- *   pure Three.js Y-up basis expected by `computeFrameTransformsThree` and sub-rig mounts.
- * - Pure glTF 2.0 Y-up conjugated exports have no such wrapper ancestor, so `node.matrixWorld`
- *   is already `C * T_ros * C^-1` and is used directly with zero extra rotation.
+ * Evaluates forward kinematics for `spec.base.joints` (with optional `spec.pose` joint values)
+ * starting from `spec.root_link`, populating Three.js Y-up conjugated transforms for every
+ * kinematic link in `spec.base.joints` and `spec.base.links`.
  */
-function extractGlbLinkTransform(node: THREE.Object3D): THREE.Matrix4 {
-  const mat = node.matrixWorld.clone();
-  if (hasAncestorNamed(node, ROS_TO_GLTF_WRAPPER_NAME)) {
-    mat.multiply(GLTF_TO_ROS_ROT_X);
+export function computePrimitiveLinkTransforms(spec: RigSpec): Map<string, THREE.Matrix4> {
+  const linkTransforms = new Map<string, THREE.Matrix4>();
+  linkTransforms.set(spec.root_link, new THREE.Matrix4().identity());
+
+  if (spec.base.kind !== 'primitives') {
+    return linkTransforms;
   }
-  return mat;
+
+  const pose = spec.pose ?? {};
+  const pending: JointSpec[] = [...(spec.base.joints ?? [])];
+  let madeProgress = true;
+
+  while (pending.length > 0 && madeProgress) {
+    madeProgress = false;
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const joint = pending[i]!;
+      const parentMat = linkTransforms.get(joint.parent);
+      if (parentMat) {
+        const q = pose[joint.name] ?? 0;
+        const localMat = evaluateJointLocalTransformThree(joint, q);
+        linkTransforms.set(joint.child, parentMat.clone().multiply(localMat));
+        pending.splice(i, 1);
+        madeProgress = true;
+      }
+    }
+  }
+
+  // Fallback for disconnected joints whose parent is not reachable from root_link
+  for (const joint of pending) {
+    const parentMat = linkTransforms.get(joint.parent) ?? new THREE.Matrix4().identity();
+    const q = pose[joint.name] ?? 0;
+    const localMat = evaluateJointLocalTransformThree(joint, q);
+    linkTransforms.set(joint.child, parentMat.clone().multiply(localMat));
+  }
+
+  if (spec.base.links) {
+    for (const linkName of spec.base.links) {
+      const trimmed = linkName.trim();
+      if (trimmed && !linkTransforms.has(trimmed)) {
+        linkTransforms.set(trimmed, new THREE.Matrix4().identity());
+      }
+    }
+  }
+
+  return linkTransforms;
 }
 
 function resolveBodyShape(
@@ -379,22 +448,19 @@ export async function buildLineArtRigVisual(
   if (spec.assets?.glb) {
     try {
       const glbRoot = await loadGlbGeometries(spec.assets.glb, options?.glbCache);
+      const coordinateSystem = spec.assets.coordinate_system;
+      const isRosZUp = coordinateSystem === 'ros_z_up';
       glbRoot.updateMatrixWorld(true);
-      const glbLinkTransforms = new Map<string, THREE.Matrix4>();
+      const glbLinkTransforms = extractGlbLinkTransforms(glbRoot, coordinateSystem);
       glbRoot.traverse((child) => {
-        const nodeName = child.name.trim();
-        if (
-          nodeName.length > 0 &&
-          nodeName !== ROS_TO_GLTF_WRAPPER_NAME &&
-          !glbLinkTransforms.has(nodeName)
-        ) {
-          glbLinkTransforms.set(nodeName, extractGlbLinkTransform(child));
-        }
         if ((child as THREE.Mesh).isMesh) {
           const srcMesh = child as THREE.Mesh;
           if (!srcMesh.geometry) return;
           const bakedGeo = srcMesh.geometry.clone();
           bakedGeo.applyMatrix4(srcMesh.matrixWorld);
+          if (isRosZUp) {
+            bakedGeo.applyMatrix4(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
+          }
           const linkName = resolveGlbLinkName(srcMesh, glbRoot, knownLinks);
           addLineArtMeshParts(
             group,
@@ -419,41 +485,63 @@ export async function buildLineArtRigVisual(
     }
   }
 
-  if (!builtFromGlb && spec.base.kind === 'primitives' && spec.base.bodies.length > 0) {
-    for (const body of spec.base.bodies) {
-      if (body.visual === false) continue;
-      const shape = resolveBodyShape(body);
-      if (!shape) continue;
+  if (!builtFromGlb && spec.base.kind === 'primitives') {
+    const primitiveLinkTransforms = computePrimitiveLinkTransforms(spec);
+    for (const [linkName, mat] of primitiveLinkTransforms) {
+      linkTransforms.set(linkName, mat);
+    }
 
-      const geo = createPrimitiveShapeGeometry(shape);
-      const bodyGroup = new THREE.Group();
-      const bodyName = body.name?.trim() || shape.name?.trim() || undefined;
-      const linkTag = bodyName || body.link?.trim() || undefined;
-      if (bodyName) bodyGroup.name = bodyName;
+    if (spec.base.bodies.length > 0) {
+      for (const body of spec.base.bodies) {
+        if (body.visual === false) continue;
+        const shape = resolveBodyShape(body);
+        if (!shape) continue;
 
-      const mat = rosTransformToThreeMatrix(body.xyz ?? [0, 0, 0], body.rpy_deg ?? [0, 0, 0]);
-      if (shape.xyz || shape.rpy_deg) {
-        mat.multiply(rosTransformToThreeMatrix(shape.xyz ?? [0, 0, 0], shape.rpy_deg ?? [0, 0, 0]));
+        const geo = createPrimitiveShapeGeometry(shape);
+        const bodyGroup = new THREE.Group();
+        const bodyName = body.name?.trim() || shape.name?.trim() || undefined;
+        const owningLink = body.link?.trim() || undefined;
+        const linkTag = bodyName || owningLink || undefined;
+        if (bodyName) bodyGroup.name = bodyName;
+
+        const linkMat =
+          (owningLink ? linkTransforms.get(owningLink) : undefined)?.clone() ??
+          new THREE.Matrix4().identity();
+        const bodyLocalMat = rosTransformToThreeMatrix(
+          body.xyz ?? [0, 0, 0],
+          body.rpy_deg ?? [0, 0, 0],
+        );
+        if (shape.xyz || shape.rpy_deg) {
+          bodyLocalMat.multiply(
+            rosTransformToThreeMatrix(shape.xyz ?? [0, 0, 0], shape.rpy_deg ?? [0, 0, 0]),
+          );
+        }
+        const mat = linkMat.multiply(bodyLocalMat);
+
+        bodyGroup.matrixAutoUpdate = false;
+        bodyGroup.matrix.copy(mat);
+        bodyGroup.matrixWorldNeedsUpdate = true;
+
+        if (bodyName && !linkTransforms.has(bodyName)) {
+          linkTransforms.set(bodyName, mat.clone());
+        }
+
+        addLineArtMeshParts(
+          bodyGroup,
+          geo,
+          mats,
+          rigId,
+          pickMeshes,
+          disposables,
+          20,
+          linkTag,
+        );
+        group.add(bodyGroup);
       }
-      bodyGroup.matrixAutoUpdate = false;
-      bodyGroup.matrix.copy(mat);
-      bodyGroup.matrixWorldNeedsUpdate = true;
-
-      if (bodyName && !linkTransforms.has(bodyName)) {
-        linkTransforms.set(bodyName, mat.clone());
-      }
-
-      addLineArtMeshParts(
-        bodyGroup,
-        geo,
-        mats,
-        rigId,
-        pickMeshes,
-        disposables,
-        20,
-        linkTag,
-      );
-      group.add(bodyGroup);
+    } else {
+      // Fallback CAD bounding block when primitives base has no bodies
+      const fallbackGeo = new THREE.BoxGeometry(0.32, 0.16, 0.22);
+      addLineArtMeshParts(group, fallbackGeo, mats, rigId, pickMeshes, disposables, 20);
     }
   } else if (!builtFromGlb) {
     // Fallback CAD bounding block when neither GLB nor primitives are supplied

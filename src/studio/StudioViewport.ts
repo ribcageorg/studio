@@ -7,7 +7,7 @@ import {
   rosTransformToThreeMatrix,
   threeMatrixToRosTransform,
 } from '../spec/coords';
-import type { RigSpec, ThemeMode, Vec3 } from '../spec/types';
+import type { RigMount, RigSpec, ThemeMode, Vec3 } from '../spec/types';
 import { createEl } from '../shared/dom';
 import { getThemePalette } from '../shared/theme';
 import { computeExplodeOffset, stepExplodeFactor } from '../viewer/explode';
@@ -44,11 +44,15 @@ export interface StudioViewportOptions {
 
 interface MountedSubRigVisual {
   mountName: string;
+  mountPath: string[];
+  topLevelMountName: string;
   parentFrame: string;
+  parentSubRig: MountedSubRigVisual | null;
   spec: RigSpec;
   wrapper: THREE.Group;
   visual: LineArtRigVisual;
   baseWorldPosition: THREE.Vector3;
+  worldMatrix: THREE.Matrix4;
   guideLine: THREE.Line;
   guideGeo: THREE.BufferGeometry;
   guideMat: THREE.LineDashedMaterial;
@@ -820,53 +824,79 @@ export class StudioViewport {
 
     this.frameTransforms = computeFrameTransformsThree(this.spec, rootVisual.linkTransforms);
 
-    // Build all mounted sub-rigs
-    for (const mount of this.spec.mounts) {
-      const subId = `mount:${mount.name}:${mount.rig.name}`;
-      const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
-        glbCache: this.glbCache,
-      });
-      if (this.destroyed || gen !== this.loadGeneration) {
-        subVisual.dispose();
-        return;
+    // Recursively build all mounted sub-rigs (depth >= 1)
+    const buildMountedSubRigsRecursive = async (
+      parentSpec: RigSpec,
+      parentMountPath: string[],
+      parentSubRig: MountedSubRigVisual | null,
+    ): Promise<boolean> => {
+      for (const mount of parentSpec.mounts) {
+        const mountPath = [...parentMountPath, mount.name];
+        const mountPathStr = mountPath.join('/');
+        const topLevelMountName = mountPath[0]!;
+        const subId = `mount:${mountPathStr}:${mount.rig.name}`;
+        const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
+          glbCache: this.glbCache,
+        });
+        if (this.destroyed || gen !== this.loadGeneration) {
+          subVisual.dispose();
+          return false;
+        }
+
+        for (const pm of subVisual.pickMeshes) {
+          pm.userData.mountName = topLevelMountName;
+          pm.userData.mountPath = mountPathStr;
+        }
+
+        const wrapper = new THREE.Group();
+        wrapper.name = `mount:${mountPathStr}`;
+        wrapper.add(subVisual.group);
+        this.assemblyGroup.add(wrapper);
+        this.allPickMeshes.push(...subVisual.pickMeshes);
+
+        const guideGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(),
+          new THREE.Vector3(),
+        ]);
+        const guideMat = new THREE.LineDashedMaterial({
+          color: palette.guideHex,
+          dashSize: 0.018,
+          gapSize: 0.014,
+          transparent: true,
+          opacity: 0.85,
+        });
+        const guideLine = new THREE.Line(guideGeo, guideMat);
+        guideLine.visible = false;
+        this.guidesGroup.add(guideLine);
+
+        const entry: MountedSubRigVisual = {
+          mountName: mount.name,
+          mountPath,
+          topLevelMountName,
+          parentFrame: mount.parent,
+          parentSubRig,
+          spec: mount.rig,
+          wrapper,
+          visual: subVisual,
+          baseWorldPosition: new THREE.Vector3(),
+          worldMatrix: new THREE.Matrix4().identity(),
+          guideLine,
+          guideGeo,
+          guideMat,
+        };
+        this.subRigs.push(entry);
+
+        const ok = await buildMountedSubRigsRecursive(mount.rig, mountPath, entry);
+        if (!ok) {
+          return false;
+        }
       }
+      return true;
+    };
 
-      for (const pm of subVisual.pickMeshes) {
-        pm.userData.mountName = mount.name;
-      }
-
-      const wrapper = new THREE.Group();
-      wrapper.name = `mount:${mount.name}`;
-      wrapper.add(subVisual.group);
-      this.assemblyGroup.add(wrapper);
-      this.allPickMeshes.push(...subVisual.pickMeshes);
-
-      const guideGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-      ]);
-      const guideMat = new THREE.LineDashedMaterial({
-        color: palette.guideHex,
-        dashSize: 0.018,
-        gapSize: 0.014,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const guideLine = new THREE.Line(guideGeo, guideMat);
-      guideLine.visible = false;
-      this.guidesGroup.add(guideLine);
-
-      this.subRigs.push({
-        mountName: mount.name,
-        parentFrame: mount.parent,
-        spec: mount.rig,
-        wrapper,
-        visual: subVisual,
-        baseWorldPosition: new THREE.Vector3(),
-        guideLine,
-        guideGeo,
-        guideMat,
-      });
+    const builtAllMounts = await buildMountedSubRigsRecursive(this.spec, [], null);
+    if (!builtAllMounts) {
+      return;
     }
 
     this.refreshTransformsOnly({ syncGizmo: true });
@@ -895,30 +925,80 @@ export class StudioViewport {
     this.refreshTransformsOnly({ syncGizmo: true });
   }
 
+  private findMountByPath(mountPath: readonly string[]): RigMount | null {
+    if (!this.spec || mountPath.length === 0) return null;
+    let currentMounts = this.spec.mounts;
+    let found: RigMount | null = null;
+    for (const seg of mountPath) {
+      found = currentMounts.find((m) => m.name === seg) ?? null;
+      if (!found) return null;
+      currentMounts = found.rig.mounts;
+    }
+    return found;
+  }
+
+  private computeCumulativeExplodeOffsets(
+    factor: number,
+  ): Map<MountedSubRigVisual, { parentOffset: THREE.Vector3; totalOffset: THREE.Vector3 }> {
+    const offsets = new Map<
+      MountedSubRigVisual,
+      { parentOffset: THREE.Vector3; totalOffset: THREE.Vector3 }
+    >();
+    for (const sub of this.subRigs) {
+      const parentOffset = sub.parentSubRig
+        ? (offsets.get(sub.parentSubRig)?.totalOffset.clone() ?? new THREE.Vector3())
+        : new THREE.Vector3();
+      const ownOffset = computeExplodeOffset(
+        sub.baseWorldPosition,
+        this.rootCenter,
+        this.rootRadius,
+        factor,
+      );
+      const totalOffset = parentOffset.clone().add(ownOffset);
+      offsets.set(sub, { parentOffset, totalOffset });
+    }
+    return offsets;
+  }
+
   private refreshTransformsOnly(options: { syncGizmo: boolean }): void {
     if (!this.spec || !this.rootVisual) return;
 
     this.frameTransforms = computeFrameTransformsThree(this.spec, this.rootVisual.linkTransforms);
+    const rigFrameTransforms = new Map<MountedSubRigVisual | null, Map<string, THREE.Matrix4>>();
+    rigFrameTransforms.set(null, this.frameTransforms);
 
-    // Update each mount wrapper transform
+    // Update each mount wrapper transform in topological parent-before-child order
     for (const sub of this.subRigs) {
-      const mount = this.spec.mounts.find((m) => m.name === sub.mountName);
+      const mount = this.findMountByPath(sub.mountPath);
       if (!mount) continue;
       sub.parentFrame = mount.parent;
-      const parentMat =
-        this.frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+      const parentWorldMat = sub.parentSubRig
+        ? sub.parentSubRig.worldMatrix
+        : new THREE.Matrix4().identity();
+      const parentFrames = rigFrameTransforms.get(sub.parentSubRig) ?? this.frameTransforms;
+      const parentLocalFrameMat =
+        parentFrames.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
       const mountLocalMat = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
-      const composedMat = parentMat.multiply(mountLocalMat);
+      const composedMat = parentWorldMat
+        .clone()
+        .multiply(parentLocalFrameMat)
+        .multiply(mountLocalMat);
 
       const pos = new THREE.Vector3();
       const quat = new THREE.Quaternion();
       const scale = new THREE.Vector3();
       composedMat.decompose(pos, quat, scale);
 
+      sub.worldMatrix.copy(composedMat);
       sub.baseWorldPosition.copy(pos);
       sub.wrapper.position.copy(pos);
       sub.wrapper.quaternion.copy(quat);
       sub.wrapper.scale.copy(scale);
+
+      rigFrameTransforms.set(
+        sub,
+        computeFrameTransformsThree(mount.rig, sub.visual.linkTransforms),
+      );
     }
 
     this.applyExplodePositions();
@@ -929,13 +1009,9 @@ export class StudioViewport {
   private computeSceneFraming(): void {
     this.assemblyGroup.updateMatrixWorld(true);
     const totalBox = new THREE.Box3().setFromObject(this.assemblyGroup);
+    const fullOffsets = this.computeCumulativeExplodeOffsets(1.0);
     for (const sub of this.subRigs) {
-      const fullOffset = computeExplodeOffset(
-        sub.baseWorldPosition,
-        this.rootCenter,
-        this.rootRadius,
-        1.0,
-      );
+      const fullOffset = fullOffsets.get(sub)!.totalOffset;
       const subBox = new THREE.Box3().setFromObject(sub.wrapper);
       subBox.translate(fullOffset);
       totalBox.union(subBox);
@@ -949,20 +1025,17 @@ export class StudioViewport {
   }
 
   private applyExplodePositions(): void {
+    const offsets = this.computeCumulativeExplodeOffsets(this.explodeFactor);
     for (const sub of this.subRigs) {
-      const offset = computeExplodeOffset(
-        sub.baseWorldPosition,
-        this.rootCenter,
-        this.rootRadius,
-        this.explodeFactor,
-      );
-      sub.wrapper.position.copy(sub.baseWorldPosition).add(offset);
+      const { parentOffset, totalOffset } = offsets.get(sub)!;
+      sub.wrapper.position.copy(sub.baseWorldPosition).add(totalOffset);
 
       const showGuide = this.explodeFactor > 0.015;
       sub.guideLine.visible = showGuide;
       if (showGuide) {
+        const guideStart = sub.baseWorldPosition.clone().add(parentOffset);
         const posAttr = sub.guideGeo.getAttribute('position') as THREE.BufferAttribute;
-        posAttr.setXYZ(0, sub.baseWorldPosition.x, sub.baseWorldPosition.y, sub.baseWorldPosition.z);
+        posAttr.setXYZ(0, guideStart.x, guideStart.y, guideStart.z);
         posAttr.setXYZ(1, sub.wrapper.position.x, sub.wrapper.position.y, sub.wrapper.position.z);
         posAttr.needsUpdate = true;
         sub.guideGeo.computeBoundingSphere();
@@ -977,7 +1050,9 @@ export class StudioViewport {
       return this.frameTransforms.get(selection.name)?.clone() ?? null;
     }
     if (selection.kind === 'mount') {
-      const sub = this.subRigs.find((s) => s.mountName === selection.name);
+      const sub = this.subRigs.find(
+        (s) => s.parentSubRig === null && s.mountName === selection.name,
+      );
       if (sub) {
         sub.wrapper.updateMatrix();
         return sub.wrapper.matrix.clone();
@@ -994,11 +1069,14 @@ export class StudioViewport {
   private syncSelectionVisuals(syncGizmo: boolean): void {
     const palette = getThemePalette(this.theme);
 
-    // Highlight selected sub-rig (keep root crisp)
+    // Highlight selected sub-rig (including any nested child mounts) while keeping root crisp
     const selectedMount = this.selection?.kind === 'mount' ? this.selection.name : null;
     this.rootVisual?.applyStyle(palette, 'normal');
     for (const sub of this.subRigs) {
-      sub.visual.applyStyle(palette, sub.mountName === selectedMount ? 'highlighted' : 'normal');
+      sub.visual.applyStyle(
+        palette,
+        sub.topLevelMountName === selectedMount ? 'highlighted' : 'normal',
+      );
     }
 
     const selMat = this.getSelectionWorldMatrix(this.selection);

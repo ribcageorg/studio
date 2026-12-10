@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { RigSpec, Vec3 } from './types';
+import type { AssetCoordinateSystem, RigSpec, Vec3 } from './types';
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
@@ -83,6 +83,19 @@ export function threeMatrixToRosTransform(matrix: THREE.Matrix4): {
   };
 }
 
+export const ROS_TO_GLTF_WRAPPER_NAME = 'ros_z_up_to_gltf_y_up';
+
+function hasAncestorNamed(node: THREE.Object3D, name: string): boolean {
+  let cur = node.parent;
+  while (cur) {
+    if (cur.name.trim() === name) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /**
  * Converts a link node's `matrixWorld` extracted from a `gltf_y_up` GLB (whose root
  * `ros_z_up_to_gltf_y_up` applies `R = rotX(-90 deg)` so `M_world = R * T_L_ros`) into
@@ -93,40 +106,49 @@ export function conjugateGltfRosLinkMatrix(matrixWorld: THREE.Matrix4): THREE.Ma
 }
 
 /**
- * Extracts named link transforms from a loaded GLB scene graph.
- * When the GLB contains a `ros_z_up_to_gltf_y_up` root wrapper or declares
- * `coordinate_system === "gltf_y_up"`, each named link's `matrixWorld` (`R * T_L_ros`)
- * is right-multiplied by `R^-1` (`rotX(+90 deg)`) so child frames and `gltf_y_up` sub-rigs
- * compose cleanly without double-rotation.
+ * Converts a single GLB node's `matrixWorld` into the Three.js Y-up conjugated link basis
+ * (`C * T_ros * C^-1`, matching `rosTransformToThreeMatrix`):
+ * - `coordinateSystem === "ros_z_up"`: left- and right-conjugates `Rx(-90 deg) * M * Rx(+90 deg)`.
+ * - `coordinateSystem === "gltf_y_up"` (or omitted):
+ *   - Descendants of `ros_z_up_to_gltf_y_up` (`Rx(-90 deg)`) are right-multiplied by `Rx(+90 deg)`.
+ *   - Pure glTF Y-up conjugated nodes (no wrapper ancestor) are returned as-is.
+ */
+export function extractGlbNodeLinkTransform(
+  node: THREE.Object3D,
+  coordinateSystem?: AssetCoordinateSystem,
+): THREE.Matrix4 {
+  if (coordinateSystem === 'ros_z_up') {
+    return ROS_Z_UP_TO_GLTF_Y_UP_MATRIX.clone()
+      .multiply(node.matrixWorld)
+      .multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
+  }
+  if (hasAncestorNamed(node, ROS_TO_GLTF_WRAPPER_NAME)) {
+    return conjugateGltfRosLinkMatrix(node.matrixWorld);
+  }
+  return node.matrixWorld.clone();
+}
+
+/**
+ * Extracts named link transforms from a loaded GLB scene graph into the Three.js Y-up
+ * conjugated basis (`C * T_ros * C^-1`), unified with `buildLineArtRigVisual`.
  */
 export function extractGlbLinkTransforms(
   glbRoot: THREE.Object3D,
-  coordinateSystem?: 'gltf_y_up' | 'ros_z_up',
+  coordinateSystem?: AssetCoordinateSystem,
 ): Map<string, THREE.Matrix4> {
   glbRoot.updateMatrixWorld(true);
 
-  let hasRosWrapper = false;
-  glbRoot.traverse((child) => {
-    if (child.name === 'ros_z_up_to_gltf_y_up') {
-      hasRosWrapper = true;
-    }
-  });
-
-  const shouldConjugate = hasRosWrapper || coordinateSystem === 'gltf_y_up';
   const linkTransforms = new Map<string, THREE.Matrix4>();
 
   glbRoot.traverse((child) => {
     const nodeName = child.name.trim();
-    if (!nodeName || nodeName === 'ros_z_up_to_gltf_y_up' || child === glbRoot) {
+    if (!nodeName || nodeName === ROS_TO_GLTF_WRAPPER_NAME || child === glbRoot) {
       return;
     }
     if (linkTransforms.has(nodeName)) {
       return;
     }
-    const mat = shouldConjugate
-      ? conjugateGltfRosLinkMatrix(child.matrixWorld)
-      : child.matrixWorld.clone();
-    linkTransforms.set(nodeName, mat);
+    linkTransforms.set(nodeName, extractGlbNodeLinkTransform(child, coordinateSystem));
   });
 
   return linkTransforms;

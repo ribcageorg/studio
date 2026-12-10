@@ -4,6 +4,26 @@
   "root_link": "base",
   "base": {
     "kind": "primitives",
+    "links": [
+      "base",
+      "front_camera",
+      "FL_hip",
+      "FL_thigh",
+      "FL_calf",
+      "FL_foot",
+      "FR_hip",
+      "FR_thigh",
+      "FR_calf",
+      "FR_foot",
+      "RL_hip",
+      "RL_thigh",
+      "RL_calf",
+      "RL_foot",
+      "RR_hip",
+      "RR_thigh",
+      "RR_calf",
+      "RR_foot"
+    ],
     "bodies": [
       {
         "name": "torso_chassis",
@@ -366,6 +386,7 @@
         "root_link": "mid360_base",
         "base": {
           "kind": "primitives",
+          "links": ["mid360_base"],
           "bodies": [
             {
               "name": "mount_bracket_stem",

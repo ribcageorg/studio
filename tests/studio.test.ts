@@ -33,6 +33,7 @@ import {
   wouldCreateFrameCycle,
 } from '../src/studio/state';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
+import { StudioViewport } from '../src/studio/StudioViewport';
 
 const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
 
@@ -384,5 +385,119 @@ describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback
     expect(fromStatic.source).toBe('static');
     expect(fromStatic.entries.map((e) => e.id)).toContain('go2_webrtc');
     expect(fromStatic.entries.map((e) => e.id)).toContain('mid360');
+  });
+});
+
+describe('StudioViewport recursive depth-2 mounts', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('renders nested grandchild mounts and propagates live parent mount transform updates', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const depth2Spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base'],
+        bodies: [{ name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.4, 0.2, 0.1] } }],
+      },
+      frames: [],
+      mounts: [
+        {
+          name: 'arm',
+          parent: 'base',
+          xyz: [0.1, 0.0, 0.2],
+          rpy_deg: [0, 0, 90],
+          rig: {
+            schema_version: 'rig.spec.v1',
+            name: 'arm_rig',
+            root_link: 'arm_base',
+            base: {
+              kind: 'primitives',
+              links: ['arm_base'],
+              bodies: [
+                {
+                  name: 'arm_link',
+                  link: 'arm_base',
+                  shape: { kind: 'box', size: [0.2, 0.05, 0.05] },
+                },
+              ],
+            },
+            frames: [
+              {
+                name: 'wrist',
+                parent: 'arm_base',
+                xyz: [0.25, 0.0, 0.0],
+                rpy_deg: [0, 0, 0],
+              },
+            ],
+            mounts: [
+              {
+                name: 'wrist_lidar',
+                parent: 'wrist',
+                xyz: [0.0, 0.0, 0.05],
+                rpy_deg: [0, 0, 0],
+                rig: {
+                  schema_version: 'rig.spec.v1',
+                  name: 'mid360',
+                  root_link: 'mid360_base',
+                  base: {
+                    kind: 'primitives',
+                    links: ['mid360_base'],
+                    bodies: [
+                      {
+                        name: 'lidar_dome',
+                        link: 'mid360_base',
+                        shape: { kind: 'cylinder', radius: 0.03, height: 0.04 },
+                      },
+                    ],
+                  },
+                  frames: [],
+                  mounts: [],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const viewport = new StudioViewport(host);
+    await viewport.setSpec(depth2Spec);
+
+    const subRigs = (
+      viewport as unknown as {
+        subRigs: Array<{
+          mountPath: string[];
+          wrapper: THREE.Group;
+          guideLine: THREE.Line;
+        }>;
+      }
+    ).subRigs;
+    expect(subRigs).toHaveLength(2);
+
+    const grandchild = subRigs.find((s) => s.mountPath.join('/') === 'arm/wrist_lidar')!;
+    expect(grandchild).toBeDefined();
+    // arm at ROS (0.1, 0, 0.2) yaw +90 deg + wrist (0.25, 0, 0) + lidar (0, 0, 0.05)
+    // -> world ROS (0.1, 0.25, 0.25) -> Three (0.1, 0.25, -0.25)
+    expect(grandchild.wrapper.position.x).toBeCloseTo(0.1, 6);
+    expect(grandchild.wrapper.position.y).toBeCloseTo(0.25, 6);
+    expect(grandchild.wrapper.position.z).toBeCloseTo(-0.25, 6);
+
+    // Move parent arm mount in ROS +X by +0.15 -> grandchild tracks automatically
+    const updated = structuredClone(depth2Spec);
+    updated.mounts[0]!.xyz = [0.25, 0.0, 0.2];
+    viewport.updateTransformsFromSpec(updated);
+    expect(grandchild.wrapper.position.x).toBeCloseTo(0.25, 6);
+    expect(grandchild.wrapper.position.y).toBeCloseTo(0.25, 6);
+    expect(grandchild.wrapper.position.z).toBeCloseTo(-0.25, 6);
+
+    viewport.destroy();
   });
 });

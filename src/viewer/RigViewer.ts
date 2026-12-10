@@ -7,6 +7,7 @@ import { loadRigSpec, shortDriverName } from '../spec/loader';
 import type { RigSpec, ThemeMode, WorldKey } from '../spec/types';
 import {
   createEl,
+  flattenRigHierarchy,
   markWidgetMounted,
   readSpecSourceFromElement,
   unmarkWidgetMounted,
@@ -50,7 +51,9 @@ export interface RibcageRigViewerOptions {
 interface MountedSubRigEntry {
   id: string;
   mountName: string;
+  mountPath: string;
   parentFrame: string;
+  parentSubRig: MountedSubRigEntry | null;
   spec: RigSpec;
   wrapper: THREE.Group;
   visual: LineArtRigVisual;
@@ -482,7 +485,10 @@ export class RibcageRigViewer {
     this.clearSceneContents();
     const palette = getThemePalette(this.theme);
 
-    const mountNames = spec.mounts.map((m) => m.name);
+    const mountNames = flattenRigHierarchy(spec)
+      .slice(1)
+      .map((node) => node.mountName)
+      .filter((name): name is string => Boolean(name));
     this.headerTitleEl.textContent =
       mountNames.length > 0 ? `${spec.name} + ${mountNames.join(' + ')}` : spec.name;
     this.headerMetaEl.textContent = `${spec.schema_version.toUpperCase()} · ${spec.root_link} · ORTHO 45°`;
@@ -513,8 +519,6 @@ export class RibcageRigViewer {
       THREE.MathUtils.lerp(rootBox.min.z, rootBox.max.z, 0.52),
     );
 
-    const frameTransforms = computeFrameTransformsThree(spec, rootVisual.linkTransforms);
-
     // Add root card in left column
     this.registerRigCard({
       rigId: rootId,
@@ -526,90 +530,131 @@ export class RibcageRigViewer {
       anchorLocal: rootAnchorLocal,
     });
 
-    // Build mounted sub-rigs
-    for (const mount of spec.mounts) {
-      const subId = `mount:${mount.name}:${mount.rig.name}`;
-      const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette);
-      if (this.destroyed || gen !== this.loadGeneration) {
-        subVisual.dispose();
-        return;
+    // Recursively build mounted sub-rigs (depth >= 1) matching FlowGraph's hierarchy
+    const mountSubRigsRecursive = async (
+      parentSpec: RigSpec,
+      parentWorldMat: THREE.Matrix4,
+      parentLinkTransforms: ReadonlyMap<string, THREE.Matrix4>,
+      parentMountPath: string[],
+      parentSubRig: MountedSubRigEntry | null,
+    ): Promise<boolean> => {
+      const parentFrameTransforms = computeFrameTransformsThree(parentSpec, parentLinkTransforms);
+
+      for (const mount of parentSpec.mounts) {
+        const mountPath = [...parentMountPath, mount.name];
+        const mountPathStr = mountPath.join('/');
+        const subId = `mount:${mountPathStr}:${mount.rig.name}`;
+        const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette);
+        if (this.destroyed || gen !== this.loadGeneration) {
+          subVisual.dispose();
+          return false;
+        }
+
+        const parentLocalFrameMat =
+          parentFrameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+        const mountLocalMat = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
+        const composedMat = parentWorldMat
+          .clone()
+          .multiply(parentLocalFrameMat)
+          .multiply(mountLocalMat);
+
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+        composedMat.decompose(pos, quat, scale);
+
+        // Compute local anchor before attaching to wrapper so anchorLocal is strictly wrapper-local
+        subVisual.group.updateMatrixWorld(true);
+        const subLocalBox = new THREE.Box3().setFromObject(subVisual.group);
+        const subAnchorLocal = new THREE.Vector3();
+        if (!subLocalBox.isEmpty()) {
+          subLocalBox.getCenter(subAnchorLocal);
+        }
+
+        const wrapper = new THREE.Group();
+        wrapper.name = `mount:${mountPathStr}`;
+        wrapper.position.copy(pos);
+        wrapper.quaternion.copy(quat);
+        wrapper.scale.copy(scale);
+        wrapper.add(subVisual.group);
+        this.assemblyGroup.add(wrapper);
+        this.allPickMeshes.push(...subVisual.pickMeshes);
+
+        // Dashed 3D assembly guide line from mount attachment point to exploded sub-rig
+        const guideGeo = new THREE.BufferGeometry().setFromPoints([
+          pos.clone(),
+          pos.clone(),
+        ]);
+        const guideMat = new THREE.LineDashedMaterial({
+          color: palette.guideHex,
+          dashSize: 0.018,
+          gapSize: 0.014,
+          transparent: true,
+          opacity: 0.85,
+        });
+        const guideLine = new THREE.Line(guideGeo, guideMat);
+        guideLine.visible = false;
+        this.guidesGroup.add(guideLine);
+
+        const subEntry: MountedSubRigEntry = {
+          id: subId,
+          mountName: mount.name,
+          mountPath: mountPathStr,
+          parentFrame: mount.parent,
+          parentSubRig,
+          spec: mount.rig,
+          wrapper,
+          visual: subVisual,
+          baseLocalPosition: pos.clone(),
+          baseWorldPosition: pos.clone(),
+          guideLine,
+          guideGeo,
+          guideMat,
+        };
+        this.subRigs.push(subEntry);
+
+        this.registerRigCard({
+          rigId: subId,
+          isSubRig: true,
+          side: 'right',
+          spec: mount.rig,
+          roleLabel: `MOUNT · ${mountPathStr}`,
+          targetObject: wrapper,
+          anchorLocal: subAnchorLocal,
+        });
+
+        const ok = await mountSubRigsRecursive(
+          mount.rig,
+          composedMat,
+          subVisual.linkTransforms,
+          mountPath,
+          subEntry,
+        );
+        if (!ok) {
+          return false;
+        }
       }
 
-      const parentMat =
-        frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
-      const mountLocalMat = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
-      const composedMat = parentMat.multiply(mountLocalMat);
+      return true;
+    };
 
-      const pos = new THREE.Vector3();
-      const quat = new THREE.Quaternion();
-      const scale = new THREE.Vector3();
-      composedMat.decompose(pos, quat, scale);
-
-      const wrapper = new THREE.Group();
-      wrapper.name = `mount:${mount.name}`;
-      wrapper.position.copy(pos);
-      wrapper.quaternion.copy(quat);
-      wrapper.scale.copy(scale);
-      wrapper.add(subVisual.group);
-      this.assemblyGroup.add(wrapper);
-      this.allPickMeshes.push(...subVisual.pickMeshes);
-
-      // Dashed 3D assembly guide line from mount attachment point to exploded sub-rig
-      const guideGeo = new THREE.BufferGeometry().setFromPoints([
-        pos.clone(),
-        pos.clone(),
-      ]);
-      const guideMat = new THREE.LineDashedMaterial({
-        color: palette.guideHex,
-        dashSize: 0.018,
-        gapSize: 0.014,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const guideLine = new THREE.Line(guideGeo, guideMat);
-      guideLine.visible = false;
-      this.guidesGroup.add(guideLine);
-
-      subVisual.group.updateMatrixWorld(true);
-      const subLocalBox = new THREE.Box3().setFromObject(subVisual.group);
-      const subAnchorLocal = new THREE.Vector3();
-      subLocalBox.getCenter(subAnchorLocal);
-
-      this.subRigs.push({
-        id: subId,
-        mountName: mount.name,
-        parentFrame: mount.parent,
-        spec: mount.rig,
-        wrapper,
-        visual: subVisual,
-        baseLocalPosition: pos.clone(),
-        baseWorldPosition: pos.clone(),
-        guideLine,
-        guideGeo,
-        guideMat,
-      });
-
-      this.registerRigCard({
-        rigId: subId,
-        isSubRig: true,
-        side: 'right',
-        spec: mount.rig,
-        roleLabel: `MOUNT · ${mount.name}`,
-        targetObject: wrapper,
-        anchorLocal: subAnchorLocal,
-      });
+    const builtAllMounts = await mountSubRigsRecursive(
+      spec,
+      new THREE.Matrix4().identity(),
+      rootVisual.linkTransforms,
+      [],
+      null,
+    );
+    if (!builtAllMounts) {
+      return;
     }
 
     // Compute combined bounds across both assembled and exploded positions so framing never clips
     this.assemblyGroup.updateMatrixWorld(true);
     const totalBox = new THREE.Box3().setFromObject(this.assemblyGroup);
+    const fullOffsets = this.computeCumulativeExplodeOffsets(1.0);
     for (const sub of this.subRigs) {
-      const fullOffset = computeExplodeOffset(
-        sub.baseWorldPosition,
-        this.rootCenter,
-        this.rootRadius,
-        1.0,
-      );
+      const fullOffset = fullOffsets.get(sub)!.totalOffset;
       const subBox = new THREE.Box3().setFromObject(sub.wrapper);
       subBox.translate(fullOffset);
       totalBox.union(subBox);
@@ -747,25 +792,40 @@ export class RibcageRigViewer {
     });
   }
 
-  private applyExplodePositions(): void {
+  private computeCumulativeExplodeOffsets(
+    factor: number,
+  ): Map<MountedSubRigEntry, { parentOffset: THREE.Vector3; totalOffset: THREE.Vector3 }> {
+    const offsets = new Map<
+      MountedSubRigEntry,
+      { parentOffset: THREE.Vector3; totalOffset: THREE.Vector3 }
+    >();
     for (const sub of this.subRigs) {
-      const offset = computeExplodeOffset(
+      const parentOffset = sub.parentSubRig
+        ? (offsets.get(sub.parentSubRig)?.totalOffset.clone() ?? new THREE.Vector3())
+        : new THREE.Vector3();
+      const ownOffset = computeExplodeOffset(
         sub.baseWorldPosition,
         this.rootCenter,
         this.rootRadius,
-        this.explodeFactor,
+        factor,
       );
-      sub.wrapper.position.copy(sub.baseLocalPosition).add(offset);
+      const totalOffset = parentOffset.clone().add(ownOffset);
+      offsets.set(sub, { parentOffset, totalOffset });
+    }
+    return offsets;
+  }
+
+  private applyExplodePositions(): void {
+    const offsets = this.computeCumulativeExplodeOffsets(this.explodeFactor);
+    for (const sub of this.subRigs) {
+      const { parentOffset, totalOffset } = offsets.get(sub)!;
+      sub.wrapper.position.copy(sub.baseLocalPosition).add(totalOffset);
 
       if (this.explodeFactor > 0.015) {
         sub.guideLine.visible = true;
+        const guideStart = sub.baseLocalPosition.clone().add(parentOffset);
         const posAttr = sub.guideGeo.getAttribute('position') as THREE.BufferAttribute;
-        posAttr.setXYZ(
-          0,
-          sub.baseLocalPosition.x,
-          sub.baseLocalPosition.y,
-          sub.baseLocalPosition.z,
-        );
+        posAttr.setXYZ(0, guideStart.x, guideStart.y, guideStart.z);
         posAttr.setXYZ(
           1,
           sub.wrapper.position.x,
@@ -773,6 +833,7 @@ export class RibcageRigViewer {
           sub.wrapper.position.z,
         );
         posAttr.needsUpdate = true;
+        sub.guideGeo.computeBoundingSphere();
         sub.guideLine.computeLineDistances();
         sub.guideMat.opacity = Math.min(0.9, this.explodeFactor * 1.15);
       } else {
