@@ -1,0 +1,60 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "lidar",
+  "root_link": "lidar",
+  "base": {
+    "kind": "preset",
+    "ref": "rigs.rover:Lidar2D"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "hardware.rover.mujoco:MujocoLidar2D",
+      "kwargs": {
+        "hz": 10.0,
+        "max_range": 12.0,
+        "rays": 72
+      }
+    }
+  },
+  "links": [
+    "lidar"
+  ],
+  "contract": {
+    "name": "Lidar2DContract",
+    "ref": "hardware.rover.contract:Lidar2DContract",
+    "inputs": [],
+    "outputs": [
+      {
+        "port": "scan",
+        "type": "PointCloud"
+      }
+    ]
+  },
+  "assets": {
+    "glb": "lidar_2d.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "d0bc1743775cef6e58be5feb6dd41b03d37a266b0f9197cabf4a6923480a949f",
+    "link_nodes": [
+      "lidar"
+    ],
+    "center": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.045,
+        -0.035,
+        -0.045
+      ],
+      "max": [
+        0.045,
+        0.035,
+        0.045
+      ]
+    }
+  }
+}

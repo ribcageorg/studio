@@ -1,0 +1,56 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "robotiq_2f85",
+  "root_link": "robotiq_85_base_link",
+  "base": {
+    "kind": "catalog",
+    "robot": "robotiq_2f85"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "robotiq_85_base_link",
+    "left_outer_knuckle",
+    "left_outer_finger",
+    "left_inner_knuckle",
+    "left_inner_finger",
+    "right_inner_knuckle",
+    "right_inner_finger",
+    "right_outer_knuckle",
+    "right_outer_finger"
+  ],
+  "assets": {
+    "glb": "robotiq_2f85.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "0dbb375c0a9df45c23a55dc19c4c914e3fa509ffbd30583057e40f25a00a235a",
+    "link_nodes": [
+      "robotiq_85_base_link",
+      "left_outer_knuckle",
+      "left_outer_finger",
+      "left_inner_knuckle",
+      "left_inner_finger",
+      "right_inner_knuckle",
+      "right_inner_finger",
+      "right_outer_knuckle",
+      "right_outer_finger"
+    ],
+    "center": [
+      -4e-06,
+      0.078082,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.071194,
+        -0.003,
+        -0.037498
+      ],
+      "max": [
+        0.071186,
+        0.159164,
+        0.037498
+      ]
+    }
+  }
+}

@@ -611,6 +611,28 @@ export function parseRigSpecJson(jsonText: string, baseUrl?: string): RigSpec {
   return validateRigSpec(parsed, 'rig', baseUrl);
 }
 
+export async function extractResponseErrorMessage(response: Response): Promise<string | null> {
+  if (typeof response.text !== 'function') {
+    return null;
+  }
+  try {
+    const bodyText = (await response.text()).trim();
+    if (!bodyText) return null;
+    if (bodyText.startsWith('{')) {
+      const parsed: unknown = JSON.parse(bodyText);
+      if (isRecord(parsed)) {
+        const msg = parsed.error ?? parsed.message ?? parsed.detail;
+        if (typeof msg === 'string' && msg.trim().length > 0) {
+          return msg.trim();
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable or non-JSON error payloads and fall back to status code
+  }
+  return null;
+}
+
 export async function loadRigSpec(
   source: RigSpec | string,
   options?: { baseUrl?: string; fetchImpl?: typeof fetch },
@@ -636,6 +658,10 @@ export async function loadRigSpec(
   }
   const response = await fetchFn(trimmed);
   if (!response.ok) {
+    const serverError = await extractResponseErrorMessage(response);
+    if (serverError) {
+      throw new RigSpecError(serverError);
+    }
     throw new RigSpecError(`Failed to fetch rig spec "${trimmed}": HTTP ${response.status}`);
   }
   const raw: unknown = await response.json();

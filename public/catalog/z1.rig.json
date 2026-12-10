@@ -1,0 +1,54 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "z1",
+  "root_link": "world",
+  "base": {
+    "kind": "catalog",
+    "robot": "z1"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "world",
+    "link00",
+    "link01",
+    "link02",
+    "link03",
+    "link04",
+    "link05",
+    "link06"
+  ],
+  "assets": {
+    "glb": "z1.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "cc3207b261308aba39cabb3815a50511310c6791363ee0bdc09f14144ade1f62",
+    "link_nodes": [
+      "world",
+      "link00",
+      "link01",
+      "link02",
+      "link03",
+      "link04",
+      "link05",
+      "link06"
+    ],
+    "center": [
+      -0.164626,
+      0.098999,
+      4e-06
+    ],
+    "bounds": {
+      "min": [
+        -0.382501,
+        0.0,
+        -0.065857
+      ],
+      "max": [
+        0.053249,
+        0.197998,
+        0.065865
+      ]
+    }
+  }
+}

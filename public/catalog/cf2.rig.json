@@ -1,0 +1,50 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "cf2",
+  "root_link": "base_link",
+  "base": {
+    "kind": "catalog",
+    "robot": "cf2"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "base_link",
+    "prop0_link",
+    "prop1_link",
+    "prop2_link",
+    "prop3_link",
+    "center_of_mass_link"
+  ],
+  "assets": {
+    "glb": "cf2.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "1267c436269ff7eae92521fccd5549436c3860cba4149c287ee87fdf33fe5f49",
+    "link_nodes": [
+      "base_link",
+      "prop0_link",
+      "prop1_link",
+      "prop2_link",
+      "prop3_link",
+      "center_of_mass_link"
+    ],
+    "center": [
+      -0.003157,
+      0.002993,
+      0.000295
+    ],
+    "bounds": {
+      "min": [
+        -0.074888,
+        -0.012517,
+        -0.071613
+      ],
+      "max": [
+        0.068574,
+        0.018503,
+        0.072202
+      ]
+    }
+  }
+}

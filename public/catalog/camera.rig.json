@@ -1,0 +1,54 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "camera",
+  "root_link": "optical",
+  "base": {
+    "kind": "preset",
+    "ref": "rigs.rover:Camera"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "sim.mujoco.camera:MujocoCameraSensor",
+      "kwargs": {
+        "encode_jpeg": true,
+        "fovy_deg": 65.0,
+        "height": 240,
+        "hz": 10.0,
+        "include_housing": false,
+        "jpeg_quality": 80,
+        "link_name": "optical",
+        "width": 320
+      }
+    }
+  },
+  "links": [
+    "optical"
+  ],
+  "assets": {
+    "glb": "camera.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "07f42b02ad3e519f4ba9577ccabc2c7c4831a8ee408a07529f1a61eb41e6d531",
+    "link_nodes": [
+      "optical"
+    ],
+    "center": [
+      0.0,
+      -0.024,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.035,
+        -0.044,
+        -0.02
+      ],
+      "max": [
+        0.035,
+        -0.004,
+        0.02
+      ]
+    }
+  }
+}

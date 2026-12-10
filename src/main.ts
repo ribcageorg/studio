@@ -48,6 +48,8 @@ if (rootEl) {
     initialTfMode,
     initialTetherPreview,
     initialHoverRig: params.get('hoverRig'),
+    initialCatalogSearch: params.get('search'),
+    initialCatalogCategory: params.get('category'),
   });
   (window as unknown as { __ribcageStudio?: RibcageStudioApp }).__ribcageStudio = app;
 }

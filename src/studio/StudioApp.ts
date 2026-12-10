@@ -4,10 +4,15 @@ import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
 import { createEl } from '../shared/dom';
 import { applyThemeTokens } from '../shared/theme';
 import {
+  CatalogSpecLoader,
+  computeCatalogCategoryPills,
   fetchStudioCatalog,
+  filterCatalogEntries,
   formatBytes,
-  isSensorOrPayloadCategory,
-  loadCatalogEntrySpec,
+  formatCatalogEntryStats,
+  formatCatalogMakerDof,
+  isAttachableCatalogEntry,
+  isLazyCatalogEntry,
   type CatalogEntry,
   type LoadedCatalog,
 } from './catalog';
@@ -65,6 +70,8 @@ export interface StudioAppOptions {
   initialTfMode?: TfVisibilityMode;
   initialTetherPreview?: boolean;
   initialHoverRig?: string | null;
+  initialCatalogSearch?: string | null;
+  initialCatalogCategory?: string | null;
 }
 
 const WORLD_LABELS: Record<string, string> = {
@@ -89,8 +96,12 @@ export class RibcageStudioApp {
   private spec: RigSpec | null = null;
   private selection: StudioSelection | null = null;
   private treeFilter = '';
+  private catalogSearchQuery = '';
+  private catalogCategory = 'all';
   private activeDragCatalogId: string | null = null;
-  private catalogSpecCache = new Map<string, RigSpec>();
+  private readonly catalogLoader = new CatalogSpecLoader();
+  private readonly loadingCatalogIds = new Map<string, string>();
+  private baseLoadSeq = 0;
   private inspectorError: string | null = null;
   private toastTimer: number | null = null;
   private readonly history = new StudioHistory();
@@ -111,9 +122,18 @@ export class RibcageStudioApp {
   private hierarchyTabBtnEl!: HTMLButtonElement;
   private leftBodyEl!: HTMLElement;
   private viewportHostEl!: HTMLElement;
+  private statusBannerEl!: HTMLElement;
+  private statusBannerTextEl!: HTMLElement;
   private rightBodyEl!: HTMLElement;
   private modalRootEl!: HTMLElement;
   private toastEl!: HTMLElement;
+
+  // Persistent Catalog tab DOM refs (keeps search <input> mounted across filter & load updates)
+  private catalogPanelEl: HTMLElement | null = null;
+  private catalogSearchInputEl: HTMLInputElement | null = null;
+  private catalogSearchClearEl: HTMLButtonElement | null = null;
+  private catalogPillsEl: HTMLElement | null = null;
+  private catalogResultsEl: HTMLElement | null = null;
 
   // Live numeric inputs in inspector (updated directly during gizmo drag without rebuilding DOM)
   private numericInputs: {
@@ -134,6 +154,8 @@ export class RibcageStudioApp {
     this.leftTab = options.initialTab ?? 'catalog';
     this.gizmoMode = options.initialGizmo ?? 'translate';
     this.exploded = Boolean(options.initialExploded);
+    this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
+    this.catalogCategory = options.initialCatalogCategory?.trim().toLowerCase() || 'all';
 
     this.applyTheme(this.theme);
     this.buildShell();
@@ -264,7 +286,14 @@ export class RibcageStudioApp {
     // Center 3D Viewport
     const viewportWrap = createEl('main', 'studio-viewport-wrap');
     this.viewportHostEl = createEl('div', 'studio-viewport-stage');
-    viewportWrap.appendChild(this.viewportHostEl);
+    this.statusBannerEl = createEl('div', 'studio-status-banner');
+    this.statusBannerEl.setAttribute('data-loading-banner', 'true');
+    this.statusBannerEl.setAttribute('role', 'status');
+    this.statusBannerEl.setAttribute('aria-live', 'polite');
+    const statusDot = createEl('span', 'studio-status-dot');
+    this.statusBannerTextEl = createEl('span', 'studio-status-banner-text');
+    this.statusBannerEl.append(statusDot, this.statusBannerTextEl);
+    viewportWrap.append(this.viewportHostEl, this.statusBannerEl);
 
     this.viewport = new StudioViewport(this.viewportHostEl, {
       theme: this.theme,
@@ -301,7 +330,7 @@ export class RibcageStudioApp {
         },
         getActiveDragCatalogId: () => this.activeDragCatalogId,
         getActiveDragCatalogSpec: () =>
-          this.activeDragCatalogId ? (this.catalogSpecCache.get(this.activeDragCatalogId) ?? null) : null,
+          this.activeDragCatalogId ? this.catalogLoader.getCached(this.activeDragCatalogId) : null,
         isModalOpen: () => this.modalMode !== null,
       },
     });
@@ -477,6 +506,57 @@ export class RibcageStudioApp {
     }
   }
 
+  private async fetchCatalogEntrySpecWithStatus(
+    entry: CatalogEntry,
+    opts?: { showBanner?: boolean },
+  ): Promise<RigSpec> {
+    if (!this.catalog) {
+      throw new Error('Catalog not loaded');
+    }
+    if (this.catalogLoader.hasCached(entry.id)) {
+      return this.catalogLoader.load(this.catalog, entry);
+    }
+
+    const wasLazy = isLazyCatalogEntry(entry);
+    const bannerMessage = wasLazy
+      ? `Fetching & decimating ${entry.title}…`
+      : `Loading ${entry.title}…`;
+    const shouldShowBanner = opts?.showBanner !== false || wasLazy;
+
+    const alreadyTracked = this.loadingCatalogIds.has(entry.id);
+    if (!alreadyTracked) {
+      this.loadingCatalogIds.set(entry.id, shouldShowBanner ? bannerMessage : '');
+      this.syncStatusBanner();
+      this.refreshCatalogViewIfActive();
+    }
+
+    try {
+      return await this.catalogLoader.load(this.catalog, entry);
+    } finally {
+      if (!alreadyTracked) {
+        this.loadingCatalogIds.delete(entry.id);
+        this.syncStatusBanner();
+        this.refreshCatalogViewIfActive();
+      }
+    }
+  }
+
+  private syncStatusBanner(): void {
+    let activeMessage = '';
+    for (const msg of this.loadingCatalogIds.values()) {
+      if (msg) {
+        activeMessage = msg;
+      }
+    }
+    if (activeMessage) {
+      this.statusBannerTextEl.textContent = activeMessage;
+      this.statusBannerEl.classList.add('is-visible');
+    } else {
+      this.statusBannerEl.classList.remove('is-visible');
+      this.statusBannerTextEl.textContent = '';
+    }
+  }
+
   private async loadGo2DemoComposition(): Promise<void> {
     if (!this.catalog) return;
     const go2Entry = this.catalog.entries.find((e) => e.id === 'go2_webrtc');
@@ -488,8 +568,8 @@ export class RibcageStudioApp {
     }
 
     const [go2Spec, midSpec] = await Promise.all([
-      loadCatalogEntrySpec(this.catalog, go2Entry),
-      loadCatalogEntrySpec(this.catalog, midEntry),
+      this.catalogLoader.load(this.catalog, go2Entry),
+      this.catalogLoader.load(this.catalog, midEntry),
     ]);
 
     const withFrame = addCustomFrame(go2Spec, {
@@ -523,8 +603,14 @@ export class RibcageStudioApp {
     opts?: { silent?: boolean; recordHistory?: boolean },
   ): Promise<void> {
     if (!this.catalog) return;
+    const seq = ++this.baseLoadSeq;
     try {
-      const loadedSpec = await loadCatalogEntrySpec(this.catalog, entry);
+      const loadedSpec = await this.fetchCatalogEntrySpecWithStatus(entry, {
+        showBanner: !opts?.silent || isLazyCatalogEntry(entry),
+      });
+      if (seq !== this.baseLoadSeq) {
+        return;
+      }
       if (opts?.recordHistory !== false) {
         this.recordHistoryCheckpoint();
       }
@@ -543,7 +629,11 @@ export class RibcageStudioApp {
         this.showToast(`Loaded ${entry.title}`);
       }
     } catch (err) {
-      this.showToast(`Error loading ${entry.id}: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Error loading ${entry.title}: ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
     }
   }
 
@@ -563,9 +653,11 @@ export class RibcageStudioApp {
     }
 
     try {
-      const childSpec =
-        this.catalogSpecCache.get(entry.id) ?? (await loadCatalogEntrySpec(this.catalog, entry));
-      this.catalogSpecCache.set(entry.id, childSpec);
+      const childSpec = await this.fetchCatalogEntrySpecWithStatus(entry);
+      if (!this.spec) {
+        await this.loadCatalogEntryAsBase(entry);
+        return;
+      }
 
       const targetRigPath =
         dropOptions?.targetRigPath ??
@@ -617,7 +709,11 @@ export class RibcageStudioApp {
         targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
       this.showToast(`Attached ${mount.name} → ${targetQualified}`);
     } catch (err) {
-      this.showToast(`Attach failed: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Attach failed (${entry.title}): ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
     }
   }
 
@@ -1039,67 +1135,284 @@ export class RibcageStudioApp {
   // ==================== LEFT PANE RENDERING ====================
 
   private renderLeftPane(): void {
-    this.leftBodyEl.innerHTML = '';
     if (this.leftTab === 'catalog') {
+      this.leftBodyEl.classList.add('is-catalog-mode');
       this.renderCatalogTab();
     } else {
+      this.leftBodyEl.classList.remove('is-catalog-mode');
+      this.catalogPanelEl = null;
+      this.catalogSearchInputEl = null;
+      this.catalogSearchClearEl = null;
+      this.catalogPillsEl = null;
+      this.catalogResultsEl = null;
+      this.leftBodyEl.innerHTML = '';
       this.renderHierarchyTab();
+    }
+  }
+
+  private refreshCatalogViewIfActive(): void {
+    if (this.leftTab === 'catalog' && this.catalog && this.catalogPanelEl) {
+      this.renderCatalogPillsAndResults();
     }
   }
 
   private renderCatalogTab(): void {
     if (!this.catalog) {
+      this.catalogPanelEl = null;
+      this.catalogSearchInputEl = null;
+      this.catalogSearchClearEl = null;
+      this.catalogPillsEl = null;
+      this.catalogResultsEl = null;
+      this.leftBodyEl.innerHTML = '';
       this.leftBodyEl.appendChild(createEl('div', 'studio-section-meta', 'Loading catalog…'));
       return;
     }
 
-    const baseEntries = this.catalog.entries.filter((e) => !isSensorOrPayloadCategory(e.category));
-    const attachableEntries = this.catalog.entries.filter((e) =>
-      isSensorOrPayloadCategory(e.category),
-    );
+    // Keep the search <input> mounted across filter updates and lazy load refreshes
+    if (!this.catalogPanelEl || this.catalogPanelEl.parentElement !== this.leftBodyEl) {
+      this.leftBodyEl.innerHTML = '';
 
-    // Attachable Payloads / Sensors / Arms (draggable into 3D viewport)
-    const sensorHead = createEl('div', 'studio-section-head');
-    sensorHead.append(
-      createEl('span', 'studio-section-title', 'Attachable Hardware (Drag to 3D)'),
-      createEl('span', 'studio-section-meta', `${attachableEntries.length} items`),
-    );
-    this.leftBodyEl.appendChild(sensorHead);
-    const sensorList = createEl('div', 'studio-catalog-list');
-    for (const entry of attachableEntries) {
-      sensorList.appendChild(this.buildCatalogCard(entry, true));
-    }
-    this.leftBodyEl.appendChild(sensorList);
+      const panel = createEl('div', 'studio-catalog-panel');
+      const controls = createEl('div', 'studio-catalog-controls');
 
-    // Base Robots
-    const baseHead = createEl('div', 'studio-section-head');
-    baseHead.append(
-      createEl('span', 'studio-section-title', 'Base Robots & Presets'),
-      createEl(
-        'span',
-        'studio-section-meta',
-        this.catalog.source === 'api' ? 'LOCAL API' : 'BUNDLED',
-      ),
-    );
-    this.leftBodyEl.appendChild(baseHead);
-    const baseList = createEl('div', 'studio-catalog-list');
-    for (const entry of baseEntries) {
-      baseList.appendChild(this.buildCatalogCard(entry, false));
+      const searchRow = createEl('div', 'studio-catalog-search-row');
+      const searchInput = createEl('input', 'studio-search-input studio-catalog-search-input');
+      searchInput.type = 'text';
+      searchInput.autocomplete = 'off';
+      searchInput.spellcheck = false;
+      searchInput.placeholder = 'Filter robots, arms, hands, sensors…';
+      searchInput.setAttribute('aria-label', 'Filter catalog');
+      searchInput.setAttribute('data-catalog-search', 'true');
+      searchInput.value = this.catalogSearchQuery;
+
+      const clearBtn = createEl('button', 'studio-catalog-search-clear', '×');
+      clearBtn.type = 'button';
+      clearBtn.title = 'Clear search';
+      clearBtn.setAttribute('aria-label', 'Clear search');
+      clearBtn.setAttribute('data-catalog-search-clear', 'true');
+      clearBtn.classList.toggle('is-hidden', this.catalogSearchQuery.length === 0);
+
+      searchInput.addEventListener('input', () => {
+        this.catalogSearchQuery = searchInput.value;
+        clearBtn.classList.toggle('is-hidden', this.catalogSearchQuery.length === 0);
+        this.renderCatalogPillsAndResults();
+      });
+
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && this.catalogSearchQuery.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.catalogSearchQuery = '';
+          searchInput.value = '';
+          clearBtn.classList.add('is-hidden');
+          this.renderCatalogPillsAndResults();
+        }
+      });
+
+      clearBtn.addEventListener('click', () => {
+        this.catalogSearchQuery = '';
+        searchInput.value = '';
+        clearBtn.classList.add('is-hidden');
+        this.renderCatalogPillsAndResults();
+        searchInput.focus();
+      });
+
+      searchRow.append(searchInput, clearBtn);
+
+      const pillsEl = createEl('div', 'studio-catalog-pills');
+      pillsEl.setAttribute('role', 'tablist');
+      pillsEl.setAttribute('aria-label', 'Filter catalog by category');
+
+      controls.append(searchRow, pillsEl);
+
+      const resultsEl = createEl('div', 'studio-catalog-results');
+      resultsEl.setAttribute('data-catalog-results', 'true');
+
+      panel.append(controls, resultsEl);
+      this.leftBodyEl.appendChild(panel);
+
+      this.catalogPanelEl = panel;
+      this.catalogSearchInputEl = searchInput;
+      this.catalogSearchClearEl = clearBtn;
+      this.catalogPillsEl = pillsEl;
+      this.catalogResultsEl = resultsEl;
+    } else if (this.catalogSearchInputEl && this.catalogSearchClearEl) {
+      if (this.catalogSearchInputEl.value !== this.catalogSearchQuery) {
+        this.catalogSearchInputEl.value = this.catalogSearchQuery;
+      }
+      this.catalogSearchClearEl.classList.toggle('is-hidden', this.catalogSearchQuery.length === 0);
     }
-    this.leftBodyEl.appendChild(baseList);
+
+    this.renderCatalogPillsAndResults();
   }
 
-  private buildCatalogCard(entry: CatalogEntry, isSensor: boolean): HTMLElement {
-    const card = createEl('article', `studio-catalog-card${isSensor ? ' is-sensor' : ''}`);
-    card.draggable = true;
+  private renderCatalogPillsAndResults(): void {
+    if (!this.catalog || !this.catalogPillsEl || !this.catalogResultsEl) {
+      return;
+    }
+
+    const pills = computeCatalogCategoryPills(this.catalog.entries, this.catalogSearchQuery);
+    if (!pills.some((p) => p.key === this.catalogCategory)) {
+      this.catalogCategory = 'all';
+    }
+
+    this.catalogPillsEl.innerHTML = '';
+    for (const pill of pills) {
+      const btn = createEl(
+        'button',
+        `studio-cat-pill${this.catalogCategory === pill.key ? ' is-active' : ''}${pill.count === 0 ? ' is-empty' : ''}`,
+      );
+      btn.type = 'button';
+      btn.setAttribute('data-catalog-category', pill.key);
+      btn.setAttribute('aria-pressed', String(this.catalogCategory === pill.key));
+      btn.append(
+        createEl('span', 'studio-cat-pill-label', pill.label),
+        createEl('span', 'studio-cat-pill-count', String(pill.count)),
+      );
+      btn.addEventListener('click', () => {
+        this.catalogCategory = pill.key;
+        this.renderCatalogPillsAndResults();
+      });
+      this.catalogPillsEl.appendChild(btn);
+    }
+
+    const filtered = filterCatalogEntries(this.catalog.entries, {
+      query: this.catalogSearchQuery,
+      category: this.catalogCategory,
+    });
+
+    const prevScrollTop = this.catalogResultsEl.scrollTop;
+    this.catalogResultsEl.innerHTML = '';
+
+    const hasActiveFilter =
+      this.catalogCategory !== 'all' || this.catalogSearchQuery.trim().length > 0;
+    const sourceBadge = this.catalog.source === 'api' ? 'LOCAL API' : 'BUNDLED';
+
+    if (filtered.length === 0) {
+      const empty = createEl('div', 'studio-catalog-empty');
+      empty.setAttribute('data-catalog-empty', 'true');
+      empty.append(
+        createEl('div', 'studio-catalog-empty-title', 'No matching robots or sensors'),
+        createEl(
+          'div',
+          'studio-catalog-empty-sub',
+          this.catalogSearchQuery.trim().length > 0
+            ? `No entries match "${this.catalogSearchQuery.trim()}" in ${
+                pills.find((p) => p.key === this.catalogCategory)?.label ?? 'All'
+              }.`
+            : 'No catalog entries in this category.',
+        ),
+      );
+      const resetBtn = createEl('button', 'st-btn is-sm is-accent', 'Reset filters');
+      resetBtn.type = 'button';
+      resetBtn.setAttribute('data-action', 'reset-catalog-filters');
+      resetBtn.addEventListener('click', () => {
+        this.catalogSearchQuery = '';
+        this.catalogCategory = 'all';
+        if (this.catalogSearchInputEl) {
+          this.catalogSearchInputEl.value = '';
+        }
+        if (this.catalogSearchClearEl) {
+          this.catalogSearchClearEl.classList.add('is-hidden');
+        }
+        this.renderCatalogPillsAndResults();
+        this.catalogSearchInputEl?.focus();
+      });
+      empty.appendChild(resetBtn);
+      this.catalogResultsEl.appendChild(empty);
+      return;
+    }
+
+    if (hasActiveFilter) {
+      const activePill = pills.find((p) => p.key === this.catalogCategory);
+      const sectionLabel =
+        this.catalogCategory === 'all'
+          ? 'Matching Hardware'
+          : `${activePill?.label ?? this.catalogCategory} Hardware`;
+      const head = createEl('div', 'studio-section-head');
+      head.append(
+        createEl('span', 'studio-section-title', sectionLabel),
+        createEl(
+          'span',
+          'studio-section-meta',
+          `${filtered.length} of ${this.catalog.entries.length} · ${sourceBadge}`,
+        ),
+      );
+      this.catalogResultsEl.appendChild(head);
+
+      const list = createEl('div', 'studio-catalog-list');
+      for (const entry of filtered) {
+        list.appendChild(this.buildCatalogCard(entry, isAttachableCatalogEntry(entry)));
+      }
+      this.catalogResultsEl.appendChild(list);
+    } else {
+      const attachableEntries = filtered.filter((e) => isAttachableCatalogEntry(e));
+      const baseEntries = filtered.filter((e) => !isAttachableCatalogEntry(e));
+
+      if (attachableEntries.length > 0) {
+        const sensorHead = createEl('div', 'studio-section-head');
+        sensorHead.append(
+          createEl('span', 'studio-section-title', 'Attachable (Drag to 3D)'),
+          createEl('span', 'studio-section-meta', `${attachableEntries.length} items`),
+        );
+        this.catalogResultsEl.appendChild(sensorHead);
+        const sensorList = createEl('div', 'studio-catalog-list');
+        for (const entry of attachableEntries) {
+          sensorList.appendChild(this.buildCatalogCard(entry, true));
+        }
+        this.catalogResultsEl.appendChild(sensorList);
+      }
+
+      if (baseEntries.length > 0) {
+        const baseHead = createEl('div', 'studio-section-head');
+        baseHead.append(
+          createEl('span', 'studio-section-title', 'Base Robots & Presets'),
+          createEl('span', 'studio-section-meta', `${baseEntries.length} · ${sourceBadge}`),
+        );
+        this.catalogResultsEl.appendChild(baseHead);
+        const baseList = createEl('div', 'studio-catalog-list');
+        for (const entry of baseEntries) {
+          baseList.appendChild(this.buildCatalogCard(entry, false));
+        }
+        this.catalogResultsEl.appendChild(baseList);
+      }
+    }
+
+    this.catalogResultsEl.scrollTop = prevScrollTop;
+  }
+
+  private buildCatalogCard(entry: CatalogEntry, isAttachable: boolean): HTMLElement {
+    const isLazy = isLazyCatalogEntry(entry);
+    const isLoading = this.loadingCatalogIds.has(entry.id);
+    const cardClasses = [
+      'studio-catalog-card',
+      isAttachable ? 'is-sensor' : '',
+      isLazy ? 'is-lazy' : '',
+      isLoading ? 'is-loading' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const card = createEl('article', cardClasses);
+    card.draggable = !isLoading;
     card.setAttribute('data-catalog-id', entry.id);
+    if (isLazy) {
+      card.setAttribute('data-catalog-lazy', 'true');
+    }
+    if (isLoading) {
+      card.setAttribute('data-catalog-loading', 'true');
+    }
 
     card.addEventListener('dragstart', (e) => {
+      if (this.loadingCatalogIds.has(entry.id)) {
+        e.preventDefault();
+        return;
+      }
       this.activeDragCatalogId = entry.id;
-      if (this.catalog && !this.catalogSpecCache.has(entry.id)) {
-        void loadCatalogEntrySpec(this.catalog, entry)
-          .then((loaded) => this.catalogSpecCache.set(entry.id, loaded))
-          .catch(() => {});
+      // Only speculatively prefetch already-materialized entries on dragstart;
+      // defer lazy on-demand robots until drop so errors surface cleanly and
+      // cancelled drags never trigger remote decimation.
+      if (this.catalog && !isLazyCatalogEntry(entry) && !this.catalogLoader.hasCached(entry.id)) {
+        void this.catalogLoader.load(this.catalog, entry).catch(() => {});
       }
       if (e.dataTransfer) {
         e.dataTransfer.setData(STUDIO_CATALOG_MIME, entry.id);
@@ -1113,25 +1426,52 @@ export class RibcageStudioApp {
     });
 
     const head = createEl('div', 'studio-catalog-head');
-    head.append(
-      createEl('span', 'studio-catalog-title', entry.title),
-      createEl('span', 'studio-catalog-cat', entry.category),
+    const titleEl = createEl('span', 'studio-catalog-title', entry.title);
+    titleEl.title = entry.title;
+    const catEl = createEl(
+      'span',
+      `studio-catalog-cat${isAttachable ? '' : ' is-base'}`,
+      entry.category,
     );
+    head.append(titleEl, catEl);
 
-    const desc = createEl('div', 'studio-catalog-desc', entry.description.replace(/`/g, ''));
+    const { maker, dofLabel } = formatCatalogMakerDof(entry);
+    let metaEl: HTMLElement | null = null;
+    if (maker || dofLabel) {
+      metaEl = createEl('div', 'studio-catalog-meta');
+      if (maker) {
+        metaEl.appendChild(createEl('span', 'studio-catalog-maker', maker));
+      }
+      if (maker && dofLabel) {
+        metaEl.appendChild(createEl('span', 'studio-catalog-meta-sep', '·'));
+      }
+      if (dofLabel) {
+        metaEl.appendChild(createEl('span', 'studio-catalog-dof', dofLabel));
+      }
+    }
+
+    const cleanDesc = entry.description.replace(/`/g, '');
+    const desc = createEl('div', 'studio-catalog-desc', cleanDesc);
+    desc.title = cleanDesc;
 
     const foot = createEl('div', 'studio-catalog-foot');
-    foot.appendChild(
-      createEl(
-        'span',
-        'studio-catalog-stats',
-        `${formatBytes(entry.glb_bytes)} · ${entry.link_count}L`,
-      ),
-    );
+    if (isLoading) {
+      foot.appendChild(createEl('span', 'studio-catalog-stats is-loading', 'LOADING…'));
+    } else {
+      const stats = formatCatalogEntryStats(entry);
+      foot.appendChild(
+        createEl(
+          'span',
+          `studio-catalog-stats${stats.isOnDemand ? ' is-lazy' : ''}`,
+          stats.text,
+        ),
+      );
+    }
 
     const actions = createEl('div', 'studio-catalog-actions');
-    const loadBtn = createEl('button', 'st-btn is-sm', 'Load Base');
+    const loadBtn = createEl('button', 'st-btn is-sm', isLoading ? 'Loading…' : 'Load Base');
     loadBtn.type = 'button';
+    loadBtn.disabled = isLoading;
     loadBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       void this.loadCatalogEntryAsBase(entry);
@@ -1139,6 +1479,7 @@ export class RibcageStudioApp {
 
     const attachBtn = createEl('button', 'st-btn is-sm is-accent', '+ Attach');
     attachBtn.type = 'button';
+    attachBtn.disabled = isLoading;
     attachBtn.title = 'Attach to selected link or custom TF frame';
     attachBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1147,7 +1488,11 @@ export class RibcageStudioApp {
 
     actions.append(loadBtn, attachBtn);
     foot.appendChild(actions);
-    card.append(head, desc, foot);
+    if (metaEl) {
+      card.append(head, metaEl, desc, foot);
+    } else {
+      card.append(head, desc, foot);
+    }
     return card;
   }
 
@@ -2100,16 +2445,21 @@ export class RibcageStudioApp {
     this.modalRootEl.appendChild(backdrop);
   }
 
-  private showToast(message: string): void {
+  private showToast(
+    message: string,
+    opts?: { variant?: 'default' | 'error'; durationMs?: number },
+  ): void {
     this.toastEl.textContent = message;
+    this.toastEl.classList.toggle('is-error', opts?.variant === 'error');
     this.toastEl.classList.add('is-visible');
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
     }
+    const durationMs = opts?.durationMs ?? (opts?.variant === 'error' ? 4500 : 2400);
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.classList.remove('is-visible');
       this.toastTimer = null;
-    }, 2400);
+    }, durationMs);
   }
 
   public getSpec(): RigSpec | null {

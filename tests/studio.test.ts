@@ -46,17 +46,17 @@ function loadCatalogSpecFromDisk(filename: string): RigSpec {
 }
 
 describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => {
-  const catalogFiles = [
-    'go2_webrtc.rig.json',
-    'go2_dds.rig.json',
-    'mid360.rig.json',
-    'go2_webrtc_mid360.rig.json',
-    'piper.rig.json',
-    'panda.rig.json',
-    'rover.rig.json',
-  ];
+  const catalogDoc = JSON.parse(
+    fs.readFileSync(path.join(CATALOG_DIR, 'catalog.json'), 'utf-8'),
+  ) as { entries: Array<{ id: string; spec: string; glb: string }> };
+  const catalogFiles = catalogDoc.entries.map((e) => e.spec);
 
-  it('loads and losslessly round-trips every real synced catalog *.rig.json', () => {
+  it('loads and losslessly round-trips every real synced catalog *.rig.json (14 starter entries)', () => {
+    expect(catalogDoc.entries.length).toBe(14);
+    for (const entry of catalogDoc.entries) {
+      expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
+      expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
+    }
     for (const file of catalogFiles) {
       const rawText = fs.readFileSync(path.join(CATALOG_DIR, file), 'utf-8');
       const rawJson = JSON.parse(rawText) as Record<string, unknown>;
@@ -528,7 +528,7 @@ describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback
 
     const fromApi = await fetchStudioCatalog({ fetchImpl: apiFetch as unknown as typeof fetch });
     expect(fromApi.source).toBe('api');
-    expect(fromApi.entries.length).toBe(7);
+    expect(fromApi.entries.length).toBe(14);
 
     const staticFallbackFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

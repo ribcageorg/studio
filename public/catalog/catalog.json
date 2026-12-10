@@ -11,7 +11,14 @@
       "glb_bytes": 623832,
       "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
       "link_count": 43,
-      "mount_count": 0
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped",
+        "webrtc"
+      ],
+      "attachable": false
     },
     {
       "id": "go2_dds",
@@ -23,7 +30,14 @@
       "glb_bytes": 623832,
       "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
       "link_count": 43,
-      "mount_count": 0
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped",
+        "dds"
+      ],
+      "attachable": false
     },
     {
       "id": "mid360",
@@ -35,7 +49,15 @@
       "glb_bytes": 91708,
       "source_hash": "dcb00bf73a290d7500976e59c87eb800df57161568a89c8ecf302fc999b2af68",
       "link_count": 2,
-      "mount_count": 0
+      "mount_count": 0,
+      "maker": "Livox",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "lidar",
+        "3d_lidar"
+      ],
+      "attachable": true
     },
     {
       "id": "go2_webrtc_mid360",
@@ -47,7 +69,15 @@
       "glb_bytes": 623832,
       "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
       "link_count": 43,
-      "mount_count": 1
+      "mount_count": 1,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped",
+        "lidar",
+        "composed"
+      ],
+      "attachable": false
     },
     {
       "id": "piper",
@@ -59,7 +89,13 @@
       "glb_bytes": 892104,
       "source_hash": "2dfbe54b705cffff03ff40b76d953f24ab05b6eebbc81042bec22ade757241b2",
       "link_count": 11,
-      "mount_count": 0
+      "mount_count": 0,
+      "maker": "AgileX",
+      "dof": 6,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true
     },
     {
       "id": "panda",
@@ -71,7 +107,13 @@
       "glb_bytes": 707628,
       "source_hash": "1903434737809c1a9956a77bfb6afe57f586aad2bbfa8980880b84e0cfa341b7",
       "link_count": 13,
-      "mount_count": 0
+      "mount_count": 0,
+      "maker": "Franka Robotics",
+      "dof": 7,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true
     },
     {
       "id": "rover",
@@ -83,7 +125,148 @@
       "glb_bytes": 3204,
       "source_hash": "83890e12a25e73384e0f3e6312c8e5e019155bd2765bc6fb423fe6ea060b640d",
       "link_count": 1,
-      "mount_count": 1
+      "mount_count": 1,
+      "maker": "Ribcage",
+      "dof": null,
+      "tags": [
+        "mobile",
+        "wheeled",
+        "rover"
+      ],
+      "attachable": false
+    },
+    {
+      "id": "z1",
+      "title": "Unitree Z1",
+      "category": "arm",
+      "description": "6-DoF Unitree Z1 manipulator arm from `ribcage.robots.z1`.",
+      "spec": "z1.rig.json",
+      "glb": "z1.glb",
+      "glb_bytes": 328948,
+      "source_hash": "cc3207b261308aba39cabb3815a50511310c6791363ee0bdc09f14144ade1f62",
+      "link_count": 8,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 6,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true
+    },
+    {
+      "id": "robotiq_2f85",
+      "title": "Robotiq 2F-85",
+      "category": "hand",
+      "description": "Robotiq 2F-85 adaptive 2-finger gripper from `ribcage.robots.robotiq_2f85`.",
+      "spec": "robotiq_2f85.rig.json",
+      "glb": "robotiq_2f85.glb",
+      "glb_bytes": 245232,
+      "source_hash": "0dbb375c0a9df45c23a55dc19c4c914e3fa509ffbd30583057e40f25a00a235a",
+      "link_count": 9,
+      "mount_count": 0,
+      "maker": "Robotiq",
+      "dof": null,
+      "tags": [
+        "end_effector",
+        "hand",
+        "gripper"
+      ],
+      "attachable": true
+    },
+    {
+      "id": "g1",
+      "title": "Unitree G1",
+      "category": "humanoid",
+      "description": "Unitree G1 bipedal humanoid robot from `ribcage.robots.g1`.",
+      "spec": "g1.rig.json",
+      "glb": "g1.glb",
+      "glb_bytes": 2104828,
+      "source_hash": "ed1127a9dbd2d4940943ce3511d8e8c7a2827c9df5bf6627d51e693d2a974229",
+      "link_count": 40,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false
+    },
+    {
+      "id": "so_arm100",
+      "title": "SO-ARM100",
+      "category": "arm",
+      "description": "Open-source SO-ARM100 desktop manipulator arm from `ribcage.robots.so_arm100`.",
+      "spec": "so_arm100.rig.json",
+      "glb": "so_arm100.glb",
+      "glb_bytes": 928984,
+      "source_hash": "4b9849937d348f9e4897919ce5575680af44d87454103550715d985bfbd128ce",
+      "link_count": 7,
+      "mount_count": 0,
+      "maker": "The Robot Studio",
+      "dof": 6,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true
+    },
+    {
+      "id": "cf2",
+      "title": "Bitcraze Crazyflie 2.0",
+      "category": "drone",
+      "description": "Bitcraze Crazyflie 2.0 nano quadrotor drone from `ribcage.robots.cf2`.",
+      "spec": "cf2.rig.json",
+      "glb": "cf2.glb",
+      "glb_bytes": 80956,
+      "source_hash": "1267c436269ff7eae92521fccd5549436c3860cba4149c287ee87fdf33fe5f49",
+      "link_count": 6,
+      "mount_count": 0,
+      "maker": "Bitcraze",
+      "dof": 0,
+      "tags": [
+        "drone",
+        "quadrotor"
+      ],
+      "attachable": false
+    },
+    {
+      "id": "lidar_2d",
+      "title": "2D Planar LiDAR",
+      "category": "sensor",
+      "description": "Standalone 2D planar LiDAR turret (`Lidar2DContract`) for mobile robots.",
+      "spec": "lidar_2d.rig.json",
+      "glb": "lidar_2d.glb",
+      "glb_bytes": 4048,
+      "source_hash": "d0bc1743775cef6e58be5feb6dd41b03d37a266b0f9197cabf4a6923480a949f",
+      "link_count": 1,
+      "mount_count": 0,
+      "maker": "Ribcage",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "lidar",
+        "2d_lidar"
+      ],
+      "attachable": true
+    },
+    {
+      "id": "camera",
+      "title": "RGB Camera",
+      "category": "sensor",
+      "description": "Standalone pinhole RGB camera sensor rig with optical frame.",
+      "spec": "camera.rig.json",
+      "glb": "camera.glb",
+      "glb_bytes": 1740,
+      "source_hash": "07f42b02ad3e519f4ba9577ccabc2c7c4831a8ee408a07529f1a61eb41e6d531",
+      "link_count": 1,
+      "mount_count": 0,
+      "maker": "Ribcage",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "camera",
+        "rgb"
+      ],
+      "attachable": true
     }
   ]
 }

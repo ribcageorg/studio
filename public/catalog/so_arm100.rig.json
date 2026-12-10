@@ -1,0 +1,52 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "so_arm100",
+  "root_link": "base",
+  "base": {
+    "kind": "catalog",
+    "robot": "so_arm100"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "base",
+    "shoulder",
+    "upper_arm",
+    "lower_arm",
+    "wrist",
+    "gripper",
+    "jaw"
+  ],
+  "assets": {
+    "glb": "so_arm100.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "4b9849937d348f9e4897919ce5575680af44d87454103550715d985bfbd128ce",
+    "link_nodes": [
+      "base",
+      "shoulder",
+      "upper_arm",
+      "lower_arm",
+      "wrist",
+      "gripper",
+      "jaw"
+    ],
+    "center": [
+      0.000236,
+      0.087751,
+      0.100073
+    ],
+    "bounds": {
+      "min": [
+        -0.054989,
+        0.0,
+        -0.056847
+      ],
+      "max": [
+        0.055462,
+        0.175502,
+        0.256993
+      ]
+    }
+  }
+}
