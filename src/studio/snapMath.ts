@@ -497,9 +497,10 @@ export function snapTranslation(options: TranslationSnapOptions): TranslationSna
  * - `snapMode === 'flush'`: snaps flush to `xyz = [0, 0, 0], rpy_deg = [0, 0, 0]`.
  * - `snapMode === 'offset'` with `bypassSnap === true` (`Alt` held): preserves exact raw spatial
  *   offset and orientation relative to the target TF frame.
- * - `snapMode === 'offset'` without `Alt`: preserves the spatial offset `xyz` and snaps orientation
- *   to the nearest right-angle relative to the target TF frame (or world-flat / world right-angle
- *   when within `±6°` geodesic angle) so offset-mounted rigs never land at arbitrary skewed angles.
+ * - `snapMode === 'offset'` without `Alt`: preserves the spatial offset `xyz` and magnetically
+ *   snaps orientation to a relative or world right angle only when within `±6°` geodesic angle
+ *   (`worldThresholdDeg` / `MAGNETIC_ROTATION_THRESHOLD_DEG`); outside that capture window,
+ *   preserves deliberate tilts untouched (`snapped: false, kind: 'none', label: null`).
  */
 export function snapDragConnectTransform(params: {
   hostFrameWorldMatrix: THREE.Matrix4;
@@ -542,7 +543,7 @@ export function snapDragConnectTransform(params: {
     };
   }
 
-  const worldThreshold = params.worldThresholdDeg ?? MAGNETIC_ROTATION_THRESHOLD_DEG;
+  const thresholdDeg = params.worldThresholdDeg ?? MAGNETIC_ROTATION_THRESHOLD_DEG;
   const qParent = threeMatrixToRosWorldQuat(params.hostFrameWorldMatrix);
   const qLocal = rosRpyDegToRosQuat(cleanRawRpy).normalize();
   const qWorld = qParent.clone().multiply(qLocal).normalize();
@@ -551,14 +552,28 @@ export function snapDragConnectTransform(params: {
   const worldBest = findNearestRightAngleOrientationRos(qWorld);
   const parentWorldAligned = isQuatWorldRightAngleAligned(qParent);
 
-  const worldQualifies = worldBest.errorDeg <= worldThreshold;
+  const relQualifies = relBest.errorDeg <= thresholdDeg;
+  const worldQualifies = worldBest.errorDeg <= thresholdDeg;
+
+  if (!relQualifies && !worldQualifies) {
+    return {
+      xyz: cleanXyz,
+      rpy_deg: cleanRawRpy,
+      snapped: false,
+      kind: 'none',
+      label: null,
+    };
+  }
+
   let pickWorld = false;
-  if (worldQualifies) {
+  if (relQualifies && worldQualifies) {
     if (Math.abs(relBest.errorDeg - worldBest.errorDeg) <= 1e-3) {
       pickWorld = !parentWorldAligned;
     } else {
       pickWorld = worldBest.errorDeg < relBest.errorDeg;
     }
+  } else {
+    pickWorld = worldQualifies;
   }
 
   if (pickWorld) {

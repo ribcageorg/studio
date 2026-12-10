@@ -423,6 +423,36 @@ describe('Magnetic tether proximity, flush vs Alt/offset snap, and cycle prevent
     expect(tetheredTf.xyz[1]).toBeCloseTo(-0.04, 4);
     expect(tetheredTf.xyz[2]).toBeCloseTo(0.06, 4);
 
+    // Tilted rig (45° or 60° pitch) dragged in offset mode preserves its exact tilt (not clobbered to 0°/90°)
+    for (const tiltDeg of [45, 60]) {
+      const tiltedChildMat = tetheredCandidate!.hostNode.worldMatrix
+        .clone()
+        .multiply(rosTransformToThreeMatrix([-0.08, -0.04, 0.06], [0, tiltDeg, 0]));
+      const tiltedOffsetTf = computeMountedTransformFromWorld(
+        tetheredCandidate!.hostNode.worldMatrix,
+        tiltedChildMat,
+        'offset',
+      );
+      expect(tiltedOffsetTf.xyz[0]).toBeCloseTo(-0.08, 4);
+      expect(tiltedOffsetTf.xyz[1]).toBeCloseTo(-0.04, 4);
+      expect(tiltedOffsetTf.xyz[2]).toBeCloseTo(0.06, 4);
+      expect(tiltedOffsetTf.rpy_deg[0]).toBeCloseTo(0, 3);
+      expect(tiltedOffsetTf.rpy_deg[1]).toBeCloseTo(tiltDeg, 3);
+      expect(tiltedOffsetTf.rpy_deg[2]).toBeCloseTo(0, 3);
+    }
+
+    // Same tilted rig dragged within flush radius (12mm) still snaps flush to [0,0,0] / [0,0,0]
+    const tiltedFlushMat = flushCandidate!.hostNode.worldMatrix
+      .clone()
+      .multiply(rosTransformToThreeMatrix([0.005, 0, 0.005], [0, 45, 0]));
+    const tiltedFlushTf = computeMountedTransformFromWorld(
+      flushCandidate!.hostNode.worldMatrix,
+      tiltedFlushMat,
+      'flush',
+    );
+    expect(tiltedFlushTf.xyz).toEqual([0, 0, 0]);
+    expect(tiltedFlushTf.rpy_deg).toEqual([0, 0, 0]);
+
     // Cycle prevention: dragging `arm` right on top of its own child `wrist_lidar` must skip `arm` & `arm/wrist_lidar`
     const wristLidarNode = graph.nodeById.get(makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_base'))!;
     const cycleSafeCandidate = findMagneticTetherCandidate({
@@ -1326,6 +1356,176 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
 
     internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: false });
     expect(snapBadge.style.display).toBe('none');
+
+    viewport.destroy();
+  });
+
+  it('preserves tilted rig orientation and hides bogus snap badge in offset drag-to-connect, while showing target TF name on genuine snaps (#372)', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onReparentMount = vi.fn();
+
+    const viewport = new StudioViewport(host, {
+      theme: 'dark',
+      gizmoMode: 'translate',
+      callbacks: { onReparentMount },
+    });
+
+    const canvas = host.querySelector('canvas')!;
+    const mockRect = {
+      left: 0,
+      top: 0,
+      width: 640,
+      height: 480,
+      right: 640,
+      bottom: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    const spec = makeDepth2RigSpec();
+    spec.mounts.push({
+      name: 'tilted_lidar',
+      parent: 'top_rail',
+      xyz: [0.08, 0, 0.05],
+      rpy_deg: [0, 45, 0],
+      rig: {
+        schema_version: 'rig.spec.v1',
+        name: 'mid360',
+        root_link: 'lidar_base',
+        base: {
+          kind: 'primitives',
+          links: ['lidar_base'],
+          bodies: [
+            {
+              name: 'body',
+              link: 'lidar_base',
+              shape: { kind: 'box', size: [0.06, 0.06, 0.06] },
+            },
+          ],
+        },
+        frames: [],
+        mounts: [],
+      },
+    });
+
+    await viewport.setSpec(spec);
+
+    const snapBadge = host.querySelector<HTMLElement>('[data-snap-readout="true"]')!;
+    const topRailNode = viewport.getTfGraph()!.nodeById.get(makeTfFrameId([], 'top_rail'))!;
+
+    const internal = viewport as unknown as {
+      subRigs: Array<{
+        mountName: string;
+        mountPath: string[];
+        spec: { root_link: string };
+        wrapper: THREE.Group;
+      }>;
+      mountDrag: {
+        subRig: {
+          mountName: string;
+          mountPath: string[];
+          spec: { root_link: string };
+          wrapper: THREE.Group;
+        };
+        descendants: unknown[];
+        dragPlane: THREE.Plane;
+        grabOffset: THREE.Vector3;
+        initialPositions: Map<unknown, THREE.Vector3>;
+        currentRootWorldPos: THREE.Vector3;
+        currentQuaternion: THREE.Quaternion;
+        altKey: boolean;
+        tether: ReturnType<typeof findMagneticTetherCandidate>;
+      } | null;
+      updateOverlayPositions: () => void;
+      finishMountDrag: (altKey: boolean) => void;
+    };
+
+    const subRig = internal.subRigs.find((s) => s.mountName === 'tilted_lidar')!;
+    expect(subRig).toBeDefined();
+
+    const makeMountDragAt = (
+      offsetRos: [number, number, number],
+      localRpyDeg: [number, number, number],
+      snapMode: 'flush' | 'offset',
+    ) => {
+      const worldMat = topRailNode.worldMatrix
+        .clone()
+        .multiply(rosTransformToThreeMatrix(offsetRos, localRpyDeg));
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      worldMat.decompose(pos, quat, scale);
+      const dist = pos.distanceTo(topRailNode.worldPosition);
+      internal.mountDrag = {
+        subRig,
+        descendants: [],
+        dragPlane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+        grabOffset: new THREE.Vector3(),
+        initialPositions: new Map([[subRig, pos.clone()]]),
+        currentRootWorldPos: pos,
+        currentQuaternion: quat,
+        altKey: false,
+        tether: {
+          hostNode: topRailNode,
+          distanceMeters: dist,
+          distanceMm: Math.round(dist * 1000),
+          snapMode,
+          hostLabel: 'top_rail',
+          childLabel: 'tilted_lidar.lidar_base',
+          readout:
+            snapMode === 'flush'
+              ? 'SNAP · top_rail'
+              : `SNAP · top_rail (${Math.round(dist * 1000)}mm)`,
+        },
+      };
+      internal.updateOverlayPositions();
+    };
+
+    // 1. 45°-tilted rig in offset mode -> NO bogus SNAP 0°/90° badge, and drop preserves 45° tilt
+    makeMountDragAt([0.08, -0.02, 0.05], [0, 45, 0], 'offset');
+    expect(snapBadge.style.display).toBe('none');
+    expect(snapBadge.textContent).toBe('');
+
+    internal.finishMountDrag(false);
+    expect(onReparentMount).toHaveBeenCalledTimes(1);
+    const [, , targetFrame1, tf1] = onReparentMount.mock.calls[0]!;
+    expect(targetFrame1).toBe('top_rail');
+    expect(tf1.xyz[0]).toBeCloseTo(0.08, 4);
+    expect(tf1.xyz[1]).toBeCloseTo(-0.02, 4);
+    expect(tf1.xyz[2]).toBeCloseTo(0.05, 4);
+    expect(tf1.rpy_deg[0]).toBeCloseTo(0, 3);
+    expect(tf1.rpy_deg[1]).toBeCloseTo(45, 3);
+    expect(tf1.rpy_deg[2]).toBeCloseTo(0, 3);
+
+    // 2. Rig within ±6° of 90° in offset mode -> displays target TF frame name `SNAP 90° · top_rail`
+    makeMountDragAt([0.08, -0.02, 0.05], [0, 2, 88], 'offset');
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('SNAP 90° · top_rail');
+
+    // 3. Rig within 12mm (flush mode) -> displays `SNAP · top_rail` and drops flush to [0,0,0]/[0,0,0]
+    makeMountDragAt([0.005, 0, 0.004], [0, 45, 0], 'flush');
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('SNAP · top_rail');
+
+    internal.finishMountDrag(false);
+    expect(onReparentMount).toHaveBeenCalledTimes(2);
+    const [, , targetFrame2, tf2] = onReparentMount.mock.calls[1]!;
+    expect(targetFrame2).toBe('top_rail');
+    expect(tf2.xyz).toEqual([0, 0, 0]);
+    expect(tf2.rpy_deg).toEqual([0, 0, 0]);
+
+    // 4. Tether preview (catalog drag path) also passes targetFrameName -> `SNAP 0° · front_camera`
+    viewport.setTetherPreview({
+      hostFrameName: 'front_camera',
+      childRigLabel: 'mid360',
+      childRootFrameName: 'mid360_base',
+      offsetRos: [0.05, 0, 0.05],
+    });
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('SNAP 0° · front_camera');
 
     viewport.destroy();
   });

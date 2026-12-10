@@ -578,8 +578,8 @@ function round5(n: number): number {
  *
  * - `snapMode === 'flush'`: snaps flush to `[0, 0, 0] / [0, 0, 0]`.
  * - `snapMode === 'offset'`: preserves spatial offset `xyz` and (unless `bypassSnap` is true)
- *   snaps orientation to the nearest right-angle relative to the host TF frame (or world-flat
- *   when within ±6°).
+ *   magnetically snaps orientation to a relative or world right angle only when within ±6°
+ *   geodesic angle, leaving deliberate tilts untouched.
  */
 export function computeMountedTransformFromWorld(
   hostFrameWorldMatrix: THREE.Matrix4,

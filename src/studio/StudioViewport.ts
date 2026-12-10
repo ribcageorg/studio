@@ -2621,6 +2621,7 @@ export class StudioViewport {
           childWorldMatrix: childMat,
           snapMode: activeMount.tether.snapMode,
           bypassSnap: false,
+          targetFrameName: activeMount.tether.hostLabel,
         });
         if (snapRes.snapped && snapRes.label) {
           badgeLabel = snapRes.label;
@@ -2638,6 +2639,7 @@ export class StudioViewport {
           childWorldMatrix: childMat,
           snapMode: activeDrag.tether.snapMode,
           bypassSnap: false,
+          targetFrameName: activeDrag.tether.hostLabel,
         });
         if (snapRes.snapped && snapRes.label) {
           badgeLabel = snapRes.label;

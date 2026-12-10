@@ -331,15 +331,15 @@ describe('snapMath — coplanar & axis-zero translation snapping', () => {
 });
 
 describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping', () => {
-  it('snaps flush drops to zero, offset drops to nearest right-angle or world-flat, and honors Alt bypass', () => {
+  it('snaps flush drops to zero, snaps offset drops within ±6° to right-angle or world-flat, preserves deliberate tilts, and honors Alt bypass', () => {
     // Host frame pitched +15° (like a tilted front_camera)
     const hostMat = rosTransformToThreeMatrix([0.2, 0, 0.1], [0, 15, 0]);
     const hostWorldQuatRos = threeMatrixToRosWorldQuat(hostMat);
 
-    // 1. Overlapping flush release -> exact [0,0,0] / [0,0,0] + SNAP · front_camera
+    // 1. Overlapping flush release (within 12mm) -> exact [0,0,0] / [0,0,0] + SNAP · front_camera
     const skewedChildMat = hostMat
       .clone()
-      .multiply(rosTransformToThreeMatrix([0.02, 0.01, 0.01], [14, -22, 71]));
+      .multiply(rosTransformToThreeMatrix([0.008, 0.004, 0.002], [14, -22, 71]));
     const flushRes = snapDragConnectTransform({
       hostFrameWorldMatrix: hostMat,
       childWorldMatrix: skewedChildMat,
@@ -348,28 +348,49 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
     });
     expect(flushRes.xyz).toEqual([0, 0, 0]);
     expect(flushRes.rpy_deg).toEqual([0, 0, 0]);
+    expect(flushRes.snapped).toBe(true);
     expect(flushRes.kind).toBe('flush');
     expect(flushRes.label).toBe('SNAP · front_camera');
 
-    // 2. Offset release with arbitrary skewed angle -> snaps to nearest relative right-angle [0, 0, 90]
-    const offsetSkewedChild = hostMat
+    // 2. Offset release within ±6° of relative 0° -> snaps to [0, 0, 0] + SNAP 0° · front_camera
+    const offsetNearZeroChild = hostMat
       .clone()
-      .multiply(rosTransformToThreeMatrix([0.08, -0.03, 0.05], [14, -22, 71]));
-    const offsetRelRes = snapDragConnectTransform({
+      .multiply(rosTransformToThreeMatrix([0.08, -0.03, 0.05], [2, -2.5, 1.5]));
+    const offsetRelZeroRes = snapDragConnectTransform({
       hostFrameWorldMatrix: hostMat,
-      childWorldMatrix: offsetSkewedChild,
+      childWorldMatrix: offsetNearZeroChild,
       snapMode: 'offset',
       bypassSnap: false,
       targetFrameName: 'front_camera',
     });
-    expect(offsetRelRes.xyz[0]).toBeCloseTo(0.08, 4);
-    expect(offsetRelRes.xyz[1]).toBeCloseTo(-0.03, 4);
-    expect(offsetRelRes.xyz[2]).toBeCloseTo(0.05, 4);
-    expect(offsetRelRes.rpy_deg).toEqual([0, 0, 90]);
-    expect(offsetRelRes.kind).toBe('relative-right-angle');
-    expect(offsetRelRes.label).toBe('SNAP 90° · front_camera');
+    expect(offsetRelZeroRes.xyz[0]).toBeCloseTo(0.08, 4);
+    expect(offsetRelZeroRes.xyz[1]).toBeCloseTo(-0.03, 4);
+    expect(offsetRelZeroRes.xyz[2]).toBeCloseTo(0.05, 4);
+    expect(offsetRelZeroRes.rpy_deg).toEqual([0, 0, 0]);
+    expect(offsetRelZeroRes.snapped).toBe(true);
+    expect(offsetRelZeroRes.kind).toBe('relative-right-angle');
+    expect(offsetRelZeroRes.label).toBe('SNAP 0° · front_camera');
 
-    // 3. Offset release when dragged rig is within ±6° of world-flat on tilted parent -> snaps to WORLD FLAT
+    // 3. Offset release within ±6° of relative 90° -> snaps to [0, 0, 90] + SNAP 90° · front_camera
+    const offsetNear90Child = hostMat
+      .clone()
+      .multiply(rosTransformToThreeMatrix([0.08, -0.03, 0.05], [1.5, -2, 87]));
+    const offsetRel90Res = snapDragConnectTransform({
+      hostFrameWorldMatrix: hostMat,
+      childWorldMatrix: offsetNear90Child,
+      snapMode: 'offset',
+      bypassSnap: false,
+      targetFrameName: 'front_camera',
+    });
+    expect(offsetRel90Res.xyz[0]).toBeCloseTo(0.08, 4);
+    expect(offsetRel90Res.xyz[1]).toBeCloseTo(-0.03, 4);
+    expect(offsetRel90Res.xyz[2]).toBeCloseTo(0.05, 4);
+    expect(offsetRel90Res.rpy_deg).toEqual([0, 0, 90]);
+    expect(offsetRel90Res.snapped).toBe(true);
+    expect(offsetRel90Res.kind).toBe('relative-right-angle');
+    expect(offsetRel90Res.label).toBe('SNAP 90° · front_camera');
+
+    // 4. Offset release when dragged rig is within ±6° of world-flat on tilted parent -> snaps to WORLD FLAT
     const worldFlatChild = rosTransformToThreeMatrix([0.28, -0.02, 0.16], [1.2, -2.1, 0.8]);
     const offsetWorldFlat = snapDragConnectTransform({
       hostFrameWorldMatrix: hostMat,
@@ -378,6 +399,7 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
       bypassSnap: false,
       targetFrameName: 'front_camera',
     });
+    expect(offsetWorldFlat.snapped).toBe(true);
     expect(offsetWorldFlat.kind).toBe('world-flat');
     expect(offsetWorldFlat.label).toBe('SNAP 0° · WORLD');
     const reconWorld = hostWorldQuatRos
@@ -385,18 +407,61 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
       .multiply(rosRpyDegToRosQuat(offsetWorldFlat.rpy_deg));
     expect(geodesicAngleDeg(reconWorld, new THREE.Quaternion())).toBeLessThan(1e-3);
 
-    // 4. Offset release WITH Alt held (bypassSnap: true) -> preserves exact skewed angles untouched
+    // 5. Offset release with deliberate 45° or 60° tilt (outside ±6°) -> preserves exact tilt untouched, no snap badge
+    const levelHostMat = rosTransformToThreeMatrix([0.1, 0, 0.2], [0, 0, 0]);
+    for (const tiltDeg of [45, 60]) {
+      const tiltedChild = levelHostMat
+        .clone()
+        .multiply(rosTransformToThreeMatrix([0.08, -0.03, 0.05], [0, tiltDeg, 0]));
+      const res = snapDragConnectTransform({
+        hostFrameWorldMatrix: levelHostMat,
+        childWorldMatrix: tiltedChild,
+        snapMode: 'offset',
+        bypassSnap: false,
+        targetFrameName: 'top_rail',
+      });
+      expect(res.xyz[0]).toBeCloseTo(0.08, 4);
+      expect(res.xyz[1]).toBeCloseTo(-0.03, 4);
+      expect(res.xyz[2]).toBeCloseTo(0.05, 4);
+      expect(res.snapped).toBe(false);
+      expect(res.kind).toBe('none');
+      expect(res.label).toBeNull();
+      expect(res.rpy_deg[0]).toBeCloseTo(0, 3);
+      expect(res.rpy_deg[1]).toBeCloseTo(tiltDeg, 3);
+      expect(res.rpy_deg[2]).toBeCloseTo(0, 3);
+    }
+
+    // Also on a tilted host frame (+15° pitch), a 45° relative tilt (60° world) stays untouched
+    const tiltedOnTiltedHost = hostMat
+      .clone()
+      .multiply(rosTransformToThreeMatrix([0.08, -0.03, 0.05], [0, 45, 0]));
+    const tiltedOnTiltedRes = snapDragConnectTransform({
+      hostFrameWorldMatrix: hostMat,
+      childWorldMatrix: tiltedOnTiltedHost,
+      snapMode: 'offset',
+      bypassSnap: false,
+      targetFrameName: 'front_camera',
+    });
+    expect(tiltedOnTiltedRes.snapped).toBe(false);
+    expect(tiltedOnTiltedRes.kind).toBe('none');
+    expect(tiltedOnTiltedRes.label).toBeNull();
+    expect(tiltedOnTiltedRes.rpy_deg[0]).toBeCloseTo(0, 3);
+    expect(tiltedOnTiltedRes.rpy_deg[1]).toBeCloseTo(45, 3);
+    expect(tiltedOnTiltedRes.rpy_deg[2]).toBeCloseTo(0, 3);
+
+    // 6. Offset release WITH Alt held (bypassSnap: true) even inside ±6° -> preserves exact angles untouched
     const altRes = snapDragConnectTransform({
       hostFrameWorldMatrix: hostMat,
-      childWorldMatrix: offsetSkewedChild,
+      childWorldMatrix: offsetNear90Child,
       snapMode: 'offset',
       bypassSnap: true,
+      targetFrameName: 'front_camera',
     });
     expect(altRes.snapped).toBe(false);
     expect(altRes.kind).toBe('none');
     expect(altRes.label).toBeNull();
-    expect(altRes.rpy_deg[0]).toBeCloseTo(14, 3);
-    expect(altRes.rpy_deg[1]).toBeCloseTo(-22, 3);
-    expect(altRes.rpy_deg[2]).toBeCloseTo(71, 3);
+    expect(altRes.rpy_deg[0]).toBeCloseTo(1.5, 3);
+    expect(altRes.rpy_deg[1]).toBeCloseTo(-2, 3);
+    expect(altRes.rpy_deg[2]).toBeCloseTo(87, 3);
   });
 });
