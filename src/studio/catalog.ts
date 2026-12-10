@@ -1,5 +1,7 @@
 import { extractResponseErrorMessage, loadRigSpec, resolveAssetUrl } from '../spec/loader';
-import type { RigSpec } from '../spec/types';
+import type { CatalogUrdfSource, RigSpec } from '../spec/types';
+
+export type { CatalogUrdfSource };
 
 export interface CatalogEntry {
   id: string;
@@ -22,6 +24,8 @@ export interface CatalogEntry {
   urdf?: string;
   urdf_meshes?: Record<string, string>;
   urdf_manifest?: string;
+  python_attr?: string;
+  urdf_source?: CatalogUrdfSource;
 }
 
 export interface CatalogDocument {
@@ -101,7 +105,9 @@ function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
         typeof e === 'object' &&
         e !== null &&
         typeof e.id === 'string' &&
-        (typeof e.spec === 'string' || typeof e.specUrl === 'string'),
+        (typeof e.spec === 'string' ||
+          typeof e.specUrl === 'string' ||
+          (typeof e.urdf_source === 'object' && e.urdf_source !== null)),
     )
   );
 }
@@ -293,9 +299,22 @@ export async function fetchStudioCatalog(options?: {
 export async function loadCatalogEntrySpec(
   catalog: LoadedCatalog,
   entry: CatalogEntry,
-  options?: { fetchImpl?: typeof fetch },
+  options?: {
+    fetchImpl?: typeof fetch;
+    onProgress?: (loaded: number, total: number, label: string) => void;
+  },
 ): Promise<RigSpec> {
   const specPath = resolveCatalogEntrySpecPath(entry);
+  if (!specPath && entry.urdf_source) {
+    const { loadRemoteUrdfRig } = await import('../spec/browserUrdfLoader');
+    const result = await loadRemoteUrdfRig({
+      source: entry.urdf_source,
+      entry,
+      fetchImpl: options?.fetchImpl,
+      onProgress: options?.onProgress,
+    });
+    return result.spec;
+  }
   if (!specPath) {
     throw new Error(`Catalog entry "${entry.id}" is missing a spec URL`);
   }

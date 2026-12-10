@@ -9,6 +9,7 @@ import {
   rosSizeToThreeSize,
   rosTransformToThreeMatrix,
 } from '../spec/coords';
+import { cloneInMemoryRigModel, isInMemoryGlbUri } from '../spec/inMemoryRigRegistry';
 import type {
   JointSpec,
   PrimitiveBodySpec,
@@ -580,6 +581,13 @@ function loadGlbGeometries(
   url: string,
   glbCache?: Map<string, Promise<THREE.Object3D>>,
 ): Promise<THREE.Object3D> {
+  if (isInMemoryGlbUri(url)) {
+    const cloned = cloneInMemoryRigModel(url);
+    if (!cloned) {
+      return Promise.reject(new Error(`In-memory URDF rig model not registered for "${url}"`));
+    }
+    return Promise.resolve(cloned);
+  }
   if (glbCache) {
     const cached = glbCache.get(url);
     if (cached) {
@@ -609,6 +617,9 @@ export function prewarmGlbAsset(
   url: string,
   glbCache: Map<string, Promise<THREE.Object3D>>,
 ): Promise<void> {
+  if (isInMemoryGlbUri(url)) {
+    return Promise.resolve();
+  }
   const cached = glbCache.get(url);
   if (cached) {
     return cached.then(

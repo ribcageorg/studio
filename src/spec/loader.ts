@@ -544,7 +544,7 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
 
 export function resolveAssetUrl(assetPath: string, baseUrl?: string): string {
   if (!baseUrl) return assetPath;
-  if (/^(https?:|data:|blob:|\/)/i.test(assetPath)) {
+  if (/^(https?:|data:|blob:|urdf-mem:|\/)/i.test(assetPath)) {
     return assetPath;
   }
   try {

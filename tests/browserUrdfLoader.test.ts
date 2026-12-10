@@ -1,0 +1,945 @@
+import * as THREE from 'three';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getThemePalette } from '../src/shared/theme';
+import {
+  buildCandidateMeshUrls,
+  clearInMemoryRigModel,
+  clearInMemoryUrdfXml,
+  getInMemoryRigModel,
+  getInMemoryUrdfXml,
+  loadRemoteUrdfRig,
+  makeInMemoryGlbUri,
+  parseBrowserUrdfXml,
+  parseMeshPayloadToRosZUp,
+  resolveCandidateRepoPathsForMesh,
+} from '../src/spec/browserUrdfLoader';
+import {
+  extractGlbLinkParents,
+  extractGlbLinkTransforms,
+  rosTransformToThreeMatrix,
+} from '../src/spec/coords';
+import type { CatalogUrdfSource, RigSpec } from '../src/spec/types';
+import { composeJoinedUrdfForSpec, parseUrdfXml } from '../src/spec/urdfJoin';
+import {
+  loadCatalogEntrySpec,
+  type CatalogEntry,
+  type LoadedCatalog,
+} from '../src/studio/catalog';
+import { generateRigPythonCode } from '../src/studio/pythonCodegen';
+import { buildTfTreeGraph } from '../src/studio/tfTree';
+import {
+  buildLineArtRigVisual,
+  prewarmGlbAsset,
+  RIG_RENDER_STYLES,
+} from '../src/viewer/lineArt';
+
+// ==================== SYNTHETIC MESH FIXTURE BUILDERS ====================
+
+function makeBinaryStlBox(
+  min: [number, number, number],
+  max: [number, number, number],
+): ArrayBuffer {
+  const [x0, y0, z0] = min;
+  const [x1, y1, z1] = max;
+  // 12 triangles forming a closed axis-aligned box
+  const tris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]],
+    [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+    [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+    [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+    [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]],
+    [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+  ];
+
+  const buf = new ArrayBuffer(84 + tris.length * 50);
+  const view = new DataView(buf);
+  view.setUint32(80, tris.length, true);
+
+  let off = 84;
+  for (const [v0, v1, v2] of tris) {
+    // normal (0, 0, 1) placeholder; STLLoader recomputes/uses vertex data
+    view.setFloat32(off + 0, 0, true);
+    view.setFloat32(off + 4, 0, true);
+    view.setFloat32(off + 8, 1, true);
+    view.setFloat32(off + 12, v0[0], true);
+    view.setFloat32(off + 16, v0[1], true);
+    view.setFloat32(off + 20, v0[2], true);
+    view.setFloat32(off + 24, v1[0], true);
+    view.setFloat32(off + 28, v1[1], true);
+    view.setFloat32(off + 32, v1[2], true);
+    view.setFloat32(off + 36, v2[0], true);
+    view.setFloat32(off + 40, v2[1], true);
+    view.setFloat32(off + 44, v2[2], true);
+    view.setUint16(off + 48, 0, true);
+    off += 50;
+  }
+  return buf;
+}
+
+function makeAsciiStlTriangle(
+  v0: [number, number, number],
+  v1: [number, number, number],
+  v2: [number, number, number],
+): ArrayBuffer {
+  const text = `solid ascii_tri
+  facet normal 0 0 1
+    outer loop
+      vertex ${v0.join(' ')}
+      vertex ${v1.join(' ')}
+      vertex ${v2.join(' ')}
+    endloop
+  endfacet
+endsolid ascii_tri
+`;
+  return new TextEncoder().encode(text).buffer;
+}
+
+function makeObjTriangle(
+  v0: [number, number, number],
+  v1: [number, number, number],
+  v2: [number, number, number],
+): ArrayBuffer {
+  const text = `# test obj
+v ${v0.join(' ')}
+v ${v1.join(' ')}
+v ${v2.join(' ')}
+f 1 2 3
+`;
+  return new TextEncoder().encode(text).buffer;
+}
+
+function makeColladaDae(options: {
+  upAxis: 'Z_UP' | 'Y_UP' | 'X_UP';
+  unitMeter?: number;
+  positions: number[];
+  withBrokenTexture?: boolean;
+}): ArrayBuffer {
+  const { upAxis, unitMeter = 1, positions, withBrokenTexture = false } = options;
+  const count = positions.length;
+  const vertCount = Math.floor(count / 3);
+  const triCount = Math.floor(vertCount / 3);
+  const indices = Array.from({ length: triCount * 3 }, (_, i) => i).join(' ');
+
+  const imagesSection = withBrokenTexture
+    ? `<library_images>
+    <image id="missing_tex_img"><init_from>textures/does_not_exist_404.png</init_from></image>
+  </library_images>`
+    : '';
+  const textureDiffuse = withBrokenTexture
+    ? `<diffuse><texture texture="missing_tex_img" texcoord="UV0"/></diffuse>`
+    : `<diffuse><color>0.8 0.8 0.8 1</color></diffuse>`;
+
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <unit name="meter" meter="${unitMeter}"/>
+    <up_axis>${upAxis}</up_axis>
+  </asset>
+  ${imagesSection}
+  <library_effects>
+    <effect id="mat-effect">
+      <profile_COMMON>
+        <technique sid="common">
+          <lambert>
+            ${textureDiffuse}
+          </lambert>
+        </technique>
+      </profile_COMMON>
+    </effect>
+  </library_effects>
+  <library_materials>
+    <material id="mat" name="mat"><instance_effect url="#mat-effect"/></material>
+  </library_materials>
+  <library_geometries>
+    <geometry id="mesh-geo" name="mesh-geo">
+      <mesh>
+        <source id="mesh-pos">
+          <float_array id="mesh-pos-arr" count="${count}">${positions.join(' ')}</float_array>
+          <technique_common>
+            <accessor source="#mesh-pos-arr" count="${vertCount}" stride="3">
+              <param name="X" type="float"/>
+              <param name="Y" type="float"/>
+              <param name="Z" type="float"/>
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="mesh-verts">
+          <input semantic="POSITION" source="#mesh-pos"/>
+        </vertices>
+        <triangles material="mat" count="${triCount}">
+          <input semantic="VERTEX" source="#mesh-verts" offset="0"/>
+          <p>${indices}</p>
+        </triangles>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_visual_scenes>
+    <visual_scene id="Scene" name="Scene">
+      <node id="MeshNode" name="MeshNode" type="NODE">
+        <instance_geometry url="#mesh-geo">
+          <bind_material>
+            <technique_common>
+              <instance_material symbol="mat" target="#mat"/>
+            </technique_common>
+          </bind_material>
+        </instance_geometry>
+      </node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene>
+    <instance_visual_scene url="#Scene"/>
+  </scene>
+</COLLADA>`;
+  return new TextEncoder().encode(xml).buffer;
+}
+
+function makeMockResponse(body: string | ArrayBuffer, url: string, status = 200): Response {
+  const ok = status >= 200 && status < 300;
+  const textStr =
+    typeof body === 'string' ? body : new TextDecoder('utf-8').decode(body);
+  const buf =
+    typeof body === 'string'
+      ? new TextEncoder().encode(body).buffer
+      : body.slice(0);
+  return {
+    ok,
+    status,
+    url,
+    headers: new Headers(),
+    text: async () => textStr,
+    arrayBuffer: async () => buf,
+    json: async () => JSON.parse(textStr),
+  } as unknown as Response;
+}
+
+afterEach(() => {
+  clearInMemoryRigModel();
+  clearInMemoryUrdfXml();
+  vi.restoreAllMocks();
+});
+
+// ==================== 1. PATH & URL RESOLUTION TESTS ====================
+
+describe('browserUrdfLoader path & candidate URL resolution', () => {
+  it('resolves package:// paths when package_dir matches pkg basename (GitHub)', () => {
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'agilexrobotics/piper_ros',
+      commit: 'abc1234',
+      package_dir: 'src/piper_description',
+      urdf_path: 'src/piper_description/urdf/piper.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/agilexrobotics/piper_ros/abc1234',
+      urdf_url:
+        'https://raw.githubusercontent.com/agilexrobotics/piper_ros/abc1234/src/piper_description/urdf/piper.urdf',
+    };
+
+    const urls = buildCandidateMeshUrls('package://piper_description/meshes/base_link.STL', source);
+    expect(urls[0]).toBe(
+      'https://raw.githubusercontent.com/agilexrobotics/piper_ros/abc1234/src/piper_description/meshes/base_link.STL',
+    );
+    expect(urls).toContain(
+      'https://raw.githubusercontent.com/agilexrobotics/piper_ros/abc1234/piper_description/meshes/base_link.STL',
+    );
+    expect(urls).toContain(
+      'https://raw.githubusercontent.com/agilexrobotics/piper_ros/abc1234/meshes/base_link.STL',
+    );
+  });
+
+  it('resolves package:// paths when rel already includes package_dir (example-robot-data style)', () => {
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'Gepetto/example-robot-data',
+      commit: 'deadbeef',
+      package_dir: 'robots/panda_description',
+      urdf_path: 'robots/panda_description/urdf/panda.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/Gepetto/example-robot-data/deadbeef',
+      urdf_url:
+        'https://raw.githubusercontent.com/Gepetto/example-robot-data/deadbeef/robots/panda_description/urdf/panda.urdf',
+    };
+
+    const urls = buildCandidateMeshUrls(
+      'package://example-robot-data/robots/panda_description/meshes/visual/link0.dae',
+      source,
+    );
+    expect(urls[0]).toBe(
+      'https://raw.githubusercontent.com/Gepetto/example-robot-data/deadbeef/robots/panda_description/meshes/visual/link0.dae',
+    );
+  });
+
+  it('resolves package:// and relative paths against Codeberg raw base URL with empty package_dir', () => {
+    const source: CatalogUrdfSource = {
+      host: 'codeberg.org',
+      repo: 'acme/bot_desc',
+      commit: '0123456789abcdef',
+      package_dir: '',
+      urdf_path: 'robots/bot_desc/urdf/bot.urdf',
+      raw_base_url: 'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef',
+      urdf_url:
+        'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef/robots/bot_desc/urdf/bot.urdf',
+    };
+
+    const pkgUrls = buildCandidateMeshUrls('package://bot_desc/meshes/chassis.obj', source);
+    expect(pkgUrls[0]).toBe(
+      'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef/robots/bot_desc/meshes/chassis.obj',
+    );
+    expect(pkgUrls).toContain(
+      'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef/meshes/chassis.obj',
+    );
+
+    const parentRelUrls = buildCandidateMeshUrls('../meshes/wheel.stl', source);
+    expect(parentRelUrls).toEqual([
+      'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef/robots/bot_desc/meshes/wheel.stl',
+    ]);
+
+    const siblingRelUrls = buildCandidateMeshUrls('meshes/sensor.dae', source);
+    expect(siblingRelUrls).toEqual([
+      'https://codeberg.org/acme/bot_desc/raw/commit/0123456789abcdef/robots/bot_desc/urdf/meshes/sensor.dae',
+    ]);
+  });
+
+  it('rejects paths escaping repository root and file:// URIs', () => {
+    const source = {
+      package_dir: '',
+      urdf_path: 'urdf/bot.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/org/repo/sha',
+    };
+    expect(resolveCandidateRepoPathsForMesh('../../../etc/passwd', source)).toEqual([]);
+    expect(buildCandidateMeshUrls('file:///local/secret.stl', source)).toEqual([]);
+    expect(buildCandidateMeshUrls('/abs/path.stl', source)).toEqual([]);
+  });
+});
+
+// ==================== 2. MESH FORMATS, COLLADA UP_AXIS & PRIMITIVES ====================
+
+describe('browserUrdfLoader mesh parsing (STL/DAE/OBJ) & Collada up_axis normalization', () => {
+  it('normalizes Collada Z_UP and Y_UP (with mm units & broken texture) into identical ROS Z-up height', () => {
+    // Z_UP DAE: vertical triangle from Z=0 to Z=1500 mm (unit=0.001 => Z=1.5m)
+    const zUpBuf = makeColladaDae({
+      upAxis: 'Z_UP',
+      unitMeter: 0.001,
+      positions: [0, 0, 0, 100, 0, 0, 0, 0, 1500],
+      withBrokenTexture: true,
+    });
+    const zUpObj = parseMeshPayloadToRosZUp(zUpBuf, 'https://example.com/tower_z.dae');
+    zUpObj.updateMatrixWorld(true);
+    const zUpBox = new THREE.Box3().setFromObject(zUpObj);
+    expect(zUpBox.min.z).toBeCloseTo(0, 4);
+    expect(zUpBox.max.z).toBeCloseTo(1.5, 4);
+    expect(zUpBox.max.x).toBeCloseTo(0.1, 4);
+
+    // Y_UP DAE: vertical triangle along +Y from Y=0 to Y=1.5m => normalized to ROS +Z=1.5m
+    const yUpBuf = makeColladaDae({
+      upAxis: 'Y_UP',
+      unitMeter: 1,
+      positions: [0, 0, 0, 0.1, 0, 0, 0, 1.5, 0],
+      withBrokenTexture: true,
+    });
+    const yUpObj = parseMeshPayloadToRosZUp(yUpBuf, 'https://example.com/tower_y.dae');
+    yUpObj.updateMatrixWorld(true);
+    const yUpBox = new THREE.Box3().setFromObject(yUpObj);
+    expect(yUpBox.min.z).toBeCloseTo(0, 4);
+    expect(yUpBox.max.z).toBeCloseTo(1.5, 4);
+    expect(yUpBox.max.x).toBeCloseTo(0.1, 4);
+  });
+
+  it('parses binary STL, ASCII STL, and OBJ cleanly in ROS Z-up', () => {
+    const binStl = makeBinaryStlBox([0, 0, 0], [0.2, 0.3, 0.4]);
+    const binObj = parseMeshPayloadToRosZUp(binStl, 'box.stl');
+    const binBox = new THREE.Box3().setFromObject(binObj);
+    expect(binBox.max.x).toBeCloseTo(0.2, 4);
+    expect(binBox.max.y).toBeCloseTo(0.3, 4);
+    expect(binBox.max.z).toBeCloseTo(0.4, 4);
+
+    const asciiStl = makeAsciiStlTriangle([0, 0, 0], [0.5, 0, 0], [0, 0, 0.8]);
+    const asciiObj = parseMeshPayloadToRosZUp(asciiStl, 'tri.STL');
+    const asciiBox = new THREE.Box3().setFromObject(asciiObj);
+    expect(asciiBox.max.x).toBeCloseTo(0.5, 4);
+    expect(asciiBox.max.z).toBeCloseTo(0.8, 4);
+
+    const objBuf = makeObjTriangle([0, 0, 0], [0, 0.4, 0], [0, 0, 0.9]);
+    const objMesh = parseMeshPayloadToRosZUp(objBuf, 'part.obj');
+    const objBox = new THREE.Box3().setFromObject(objMesh);
+    expect(objBox.max.y).toBeCloseTo(0.4, 4);
+    expect(objBox.max.z).toBeCloseTo(0.9, 4);
+  });
+});
+
+// ==================== 3. END-TO-END ASSEMBLY, UPRIGHTNESS & FK ====================
+
+describe('loadRemoteUrdfRig end-to-end assembly, uprightness, TF tree, and line-art rendering', () => {
+  const source: CatalogUrdfSource = {
+    host: 'github.com',
+    repo: 'acme/tall_bot',
+    commit: '1111222233334444',
+    package_dir: 'tall_bot_description',
+    urdf_path: 'tall_bot_description/urdf/tall_bot.urdf',
+    raw_base_url: 'https://raw.githubusercontent.com/acme/tall_bot/1111222233334444',
+    urdf_url:
+      'https://raw.githubusercontent.com/acme/tall_bot/1111222233334444/tall_bot_description/urdf/tall_bot.urdf',
+  };
+
+  // Tall ROS Z-up robot spanning Z=0..1.5m using binary STL, ASCII STL, Z_UP DAE, Y_UP DAE, OBJ, and primitives
+  const tallRobotUrdf = `<?xml version="1.0"?>
+<robot name="tall_bot">
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://tall_bot_description/meshes/base_bin.stl" scale="1 1 1"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="torso_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/torso_zup.dae" scale="1 1 1"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="neck_link">
+    <visual>
+      <origin xyz="0 0 0.25" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.5"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="head_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://tall_bot_description/meshes/head_yup.dae" scale="0.5 0.5 0.5"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="left_arm">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/arm_ascii.stl"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="right_arm">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/arm.obj"/>
+      </geometry>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.1 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.1 0.1 0.1"/>
+      </geometry>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.2 0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.04"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="base_to_torso" type="fixed">
+    <parent link="base_link"/>
+    <child link="torso_link"/>
+    <origin xyz="0 0 0.5" rpy="0 0 0"/>
+  </joint>
+  <joint name="torso_to_neck" type="revolute">
+    <parent link="torso_link"/>
+    <child link="neck_link"/>
+    <origin xyz="0 0 0.5" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1.5" upper="1.5" effort="10" velocity="2"/>
+  </joint>
+  <joint name="neck_to_head" type="fixed">
+    <parent link="neck_link"/>
+    <child link="head_link"/>
+    <origin xyz="0 0 0.4" rpy="0 0 0"/>
+  </joint>
+  <joint name="torso_to_left_arm" type="revolute">
+    <parent link="torso_link"/>
+    <child link="left_arm"/>
+    <origin xyz="0 0.2 0.3" rpy="0 0 1.57079632679"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2" upper="2" effort="5" velocity="1"/>
+  </joint>
+  <joint name="torso_to_right_arm" type="revolute">
+    <parent link="torso_link"/>
+    <child link="right_arm"/>
+    <origin xyz="0 -0.2 0.3" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2" upper="2" effort="5" velocity="1"/>
+  </joint>
+</robot>`;
+
+  function makeTallBotFetchMock(): typeof fetch {
+    const base = source.raw_base_url;
+    const fixtures: Record<string, string | ArrayBuffer> = {
+      [source.urdf_url]: tallRobotUrdf,
+      // Put base_bin.stl at fallback repo root `meshes/base_bin.stl` to test candidate fallback!
+      [`${base}/meshes/base_bin.stl`]: makeBinaryStlBox([-0.15, -0.15, 0], [0.15, 0.15, 0.5]),
+      [`${base}/tall_bot_description/meshes/torso_zup.dae`]: makeColladaDae({
+        upAxis: 'Z_UP',
+        positions: [-0.1, -0.1, 0, 0.1, -0.1, 0, 0, 0.1, 0.5],
+        withBrokenTexture: true,
+      }),
+      // head_yup.dae: Y from 0..0.2 -> scaled 0.5 => Z from 0..0.1 on top of neck_link Z=1.4 => total height 1.5m!
+      [`${base}/tall_bot_description/meshes/head_yup.dae`]: makeColladaDae({
+        upAxis: 'Y_UP',
+        positions: [-0.1, 0, 0, 0.1, 0, 0, 0, 0.2, 0],
+      }),
+      [`${base}/tall_bot_description/meshes/arm_ascii.stl`]: makeAsciiStlTriangle(
+        [0, 0, 0],
+        [0.2, 0, 0],
+        [0, 0, 0.1],
+      ),
+      [`${base}/tall_bot_description/meshes/arm.obj`]: makeObjTriangle(
+        [0, 0, 0],
+        [0.2, 0, 0],
+        [0, 0, 0.1],
+      ),
+    };
+
+    return vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const payload = fixtures[url];
+      if (payload !== undefined) {
+        return makeMockResponse(payload, url, 200);
+      }
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+  }
+
+  it('assembles a tall ROS Z-up robot upright along +Y (height ~1.5m), populates RigSpec, TF tree, Python codegen, and fallback URLs', async () => {
+    const fetchMock = makeTallBotFetchMock();
+    const progressCalls: Array<[number, number, string]> = [];
+
+    const result = await loadRemoteUrdfRig({
+      source,
+      entry: { id: 'tall_bot', python_attr: 'TALL_BOT', source_hash: 'deadbeef' },
+      fetchImpl: fetchMock,
+      onProgress: (loaded, total, label) => {
+        progressCalls.push([loaded, total, label]);
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.spec.schema_version).toBe('rig.spec.v1');
+    expect(result.spec.root_link).toBe('base_link');
+    expect(result.spec.base).toEqual({ kind: 'catalog', robot: 'TALL_BOT' });
+    expect(result.spec.assets?.glb).toBe(makeInMemoryGlbUri('tall_bot'));
+    expect(result.spec.assets?.coordinate_system).toBe('gltf_y_up');
+    expect(result.spec.assets?.urdf).toBe(source.urdf_url);
+
+    // Verify fallback candidate resolution recorded the winning URL
+    expect(result.spec.assets?.urdf_meshes?.['package://tall_bot_description/meshes/base_bin.stl']).toBe(
+      `${source.raw_base_url}/meshes/base_bin.stl`,
+    );
+
+    // Verify uprightness in Three.js Y-up: Z=[0, 1.5] in ROS => Y=[0, 1.5] in Three.js!
+    const modelBox = new THREE.Box3().setFromObject(result.model);
+    expect(modelBox.min.y).toBeCloseTo(0, 3);
+    expect(modelBox.max.y).toBeCloseTo(1.5, 3);
+    expect(modelBox.max.y - modelBox.min.y).toBeCloseTo(1.5, 3);
+    expect(result.spec.assets?.bounds?.min[1]).toBeCloseTo(0, 3);
+    expect(result.spec.assets?.bounds?.max[1]).toBeCloseTo(1.5, 3);
+
+    // Verify progress callback fired for all 5 unique meshes
+    expect(progressCalls.length).toBe(5);
+    expect(progressCalls[progressCalls.length - 1]![0]).toBe(5);
+    expect(progressCalls[progressCalls.length - 1]![1]).toBe(5);
+
+    // Verify extracted GLB link transforms & parents match exact ROS FK
+    const knownLinks = new Set(result.spec.links ?? []);
+    const linkTransforms = extractGlbLinkTransforms(result.model, 'gltf_y_up');
+    const linkParents = extractGlbLinkParents(result.model, knownLinks);
+
+    expect(linkParents.get('torso_link')).toBe('base_link');
+    expect(linkParents.get('neck_link')).toBe('torso_link');
+    expect(linkParents.get('head_link')).toBe('neck_link');
+    expect(linkParents.get('left_arm')).toBe('torso_link');
+    expect(linkParents.get('right_arm')).toBe('torso_link');
+
+    const headPos = new THREE.Vector3().setFromMatrixPosition(linkTransforms.get('head_link')!);
+    // ROS head_link is at (0, 0, 1.4) => Three.js Y-up (0, 1.4, 0)
+    expect(headPos.x).toBeCloseTo(0, 4);
+    expect(headPos.y).toBeCloseTo(1.4, 4);
+    expect(headPos.z).toBeCloseTo(0, 4);
+
+    // Left arm is at ROS (0, 0.2, 0.8) with yaw 90 deg => Three.js (0, 0.8, -0.2)
+    const expectedLeftArm = rosTransformToThreeMatrix([0, 0.2, 0.8], [0, 0, 90]);
+    const actualLeftArm = linkTransforms.get('left_arm')!;
+    for (let i = 0; i < 16; i++) {
+      expect(actualLeftArm.elements[i]).toBeCloseTo(expectedLeftArm.elements[i]!, 4);
+    }
+
+    // Verify TF tree graph & Python codegen
+    const tfGraph = buildTfTreeGraph(
+      result.spec,
+      new Map([
+        [
+          '',
+          {
+            worldMatrix: new THREE.Matrix4().identity(),
+            linkTransforms,
+            linkParents,
+          },
+        ],
+      ]),
+    );
+    expect(tfGraph.nodes.some((n) => n.frameName === 'head_link' && n.parentFrameName === 'neck_link')).toBe(
+      true,
+    );
+
+    const pyCode = generateRigPythonCode(result.spec);
+    expect(pyCode).toContain('from ribcage import robots');
+    expect(pyCode).toContain('robots.TALL_BOT');
+  });
+
+  it('renders seamlessly across all 5 CAD styles, ghosting, prewarm, and safe clone disposal', async () => {
+    const fetchMock = makeTallBotFetchMock();
+    const { spec } = await loadRemoteUrdfRig({
+      source,
+      entry: { id: 'tall_bot_vis' },
+      fetchImpl: fetchMock,
+    });
+
+    const glbCache = new Map<string, Promise<THREE.Object3D>>();
+    await expect(prewarmGlbAsset(spec.assets!.glb!, glbCache)).resolves.toBeUndefined();
+
+    const palette = getThemePalette('dark');
+    const visual1 = await buildLineArtRigVisual(spec, 'rig:1', false, palette, { glbCache });
+    const visual2 = await buildLineArtRigVisual(spec, 'rig:2', false, palette, { glbCache });
+
+    expect(visual1.pickMeshes.length).toBeGreaterThan(0);
+    expect(visual1.linkTransforms.has('head_link')).toBe(true);
+    expect(visual1.linkParents.get('head_link')).toBe('neck_link');
+
+    // Visual 1 uprightness check in Three.js scene
+    const visBox = new THREE.Box3().setFromObject(visual1.group);
+    expect(visBox.min.y).toBeCloseTo(0, 3);
+    expect(visBox.max.y).toBeCloseTo(1.5, 3);
+
+    // Cycle all 5 CAD styles + hover/ghost states
+    for (const style of RIG_RENDER_STYLES) {
+      visual1.setRenderStyle(style);
+      expect(visual1.getRenderStyle()).toBe(style);
+      visual1.applyStyle(palette, 'ghosted', style);
+      visual1.applyStyle(palette, 'highlighted', style);
+      visual1.applyStyle(palette, 'dimmed', style);
+      visual1.applyStyle(palette, 'normal', style);
+    }
+
+    // Disposing visual1 (e.g. a drag preview) must NOT corrupt master model or visual2
+    const expectedPickCount = visual1.pickMeshes.length;
+    visual1.dispose();
+
+    const master = getInMemoryRigModel(spec.assets!.glb!);
+    expect(master).toBeDefined();
+
+    const visual3 = await buildLineArtRigVisual(spec, 'rig:3', false, palette, { glbCache });
+    expect(visual3.pickMeshes.length).toBe(expectedPickCount);
+    expect(visual2.pickMeshes.length).toBe(expectedPickCount);
+
+    visual2.dispose();
+    visual3.dispose();
+  });
+});
+
+// ==================== 4. BOUNDED CONCURRENCY & PARTIAL-MESH RESILIENCE ====================
+
+describe('browserUrdfLoader concurrency cap & partial-mesh error resilience', () => {
+  it('enforces bounded concurrency when fetching many unique meshes', async () => {
+    const meshCount = 10;
+    const linksXml = Array.from(
+      { length: meshCount },
+      (_, i) => `
+      <link name="link_${i}">
+        <visual>
+          <geometry><mesh filename="meshes/m_${i}.stl"/></geometry>
+        </visual>
+      </link>`,
+    ).join('\n');
+    const jointsXml = Array.from(
+      { length: meshCount - 1 },
+      (_, i) => `
+      <joint name="j_${i}" type="fixed">
+        <parent link="link_${i}"/>
+        <child link="link_${i + 1}"/>
+        <origin xyz="0 0 0.1" rpy="0 0 0"/>
+      </joint>`,
+    ).join('\n');
+    const urdf = `<robot name="many_meshes">${linksXml}${jointsXml}</robot>`;
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'acme/many',
+      commit: '1234',
+      package_dir: '',
+      urdf_path: 'many.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/acme/many/1234',
+      urdf_url: 'https://raw.githubusercontent.com/acme/many/1234/many.urdf',
+    };
+
+    const stlPayload = makeBinaryStlBox([0, 0, 0], [0.05, 0.05, 0.05]);
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === source.urdf_url) {
+        return makeMockResponse(urdf, url, 200);
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight -= 1;
+      return makeMockResponse(stlPayload, url, 200);
+    }) as unknown as typeof fetch;
+
+    const progressSeq: number[] = [];
+    const result = await loadRemoteUrdfRig({
+      source,
+      concurrency: 3,
+      fetchImpl: fetchMock,
+      onProgress: (loaded, total) => {
+        expect(total).toBe(meshCount);
+        progressSeq.push(loaded);
+      },
+    });
+
+    expect(maxInFlight).toBeLessThanOrEqual(3);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(progressSeq).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(Object.keys(result.urdfMeshes)).toHaveLength(meshCount);
+  });
+
+  it('survives a 404 visual mesh by warning and falling back to collision geometry', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const urdf = `<?xml version="1.0"?>
+<robot name="resilient_bot">
+  <link name="base_link">
+    <visual>
+      <geometry><mesh filename="meshes/good_base.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="broken_vis_link">
+    <visual>
+      <geometry><mesh filename="meshes/missing_404.stl"/></geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.25" rpy="0 0 0"/>
+      <geometry><box size="0.2 0.2 0.5"/></geometry>
+    </collision>
+  </link>
+  <joint name="j0" type="fixed">
+    <parent link="base_link"/>
+    <child link="broken_vis_link"/>
+    <origin xyz="0 0 0.5" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'acme/resilient',
+      commit: '9999',
+      package_dir: '',
+      urdf_path: 'resilient.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/acme/resilient/9999',
+      urdf_url: 'https://raw.githubusercontent.com/acme/resilient/9999/resilient.urdf',
+    };
+
+    const goodBase = makeBinaryStlBox([-0.1, -0.1, 0], [0.1, 0.1, 0.5]);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === source.urdf_url) return makeMockResponse(urdf, url, 200);
+      if (url.endsWith('/meshes/good_base.stl')) return makeMockResponse(goodBase, url, 200);
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const result = await loadRemoteUrdfRig({ source, fetchImpl: fetchMock });
+
+    expect(warnSpy).toHaveBeenCalled();
+    expect(result.warnings.length).toBe(1);
+    expect(result.warnings[0]).toContain('missing_404.stl');
+
+    // Fallback collision box on broken_vis_link (Z=0.5..1.0 in ROS => Y=0.5..1.0 in Three.js) should be present!
+    const box = new THREE.Box3().setFromObject(result.model);
+    expect(box.min.y).toBeCloseTo(0, 3);
+    expect(box.max.y).toBeCloseTo(1.0, 3);
+  });
+});
+
+// ==================== 5. IN-MEMORY URDF CACHE + JOINED URDF EXPORT + CATALOG ====================
+
+describe('urdfJoin cache reuse & catalog urdf_source loading', () => {
+  it('composeJoinedUrdfForSpec reuses cached remote URDF XML with zero extra fetch and preserves CDN urdf_meshes', async () => {
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'acme/arm_bot',
+      commit: 'cafebabe',
+      package_dir: 'arm_description',
+      urdf_path: 'arm_description/urdf/arm.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/acme/arm_bot/cafebabe',
+      urdf_url:
+        'https://raw.githubusercontent.com/acme/arm_bot/cafebabe/arm_description/urdf/arm.urdf',
+    };
+    const armUrdf = `<?xml version="1.0"?>
+<robot name="arm_bot">
+  <link name="base_link">
+    <visual>
+      <geometry><mesh filename="package://arm_description/meshes/base.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="ee_link">
+    <visual>
+      <geometry><box size="0.06 0.06 0.06"/></geometry>
+    </visual>
+  </link>
+  <joint name="base_to_ee" type="fixed">
+    <parent link="base_link"/>
+    <child link="ee_link"/>
+    <origin xyz="0 0 0.6" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const baseStl = makeBinaryStlBox([-0.1, -0.1, 0], [0.1, 0.1, 0.6]);
+    const loadFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === source.urdf_url) return makeMockResponse(armUrdf, url, 200);
+      if (url.endsWith('/arm_description/meshes/base.stl')) {
+        return makeMockResponse(baseStl, url, 200);
+      }
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const { spec } = await loadRemoteUrdfRig({
+      source,
+      entry: { id: 'arm_bot', python_attr: 'ARM_BOT' },
+      fetchImpl: loadFetch,
+    });
+
+    expect(getInMemoryUrdfXml(source.urdf_url)).toBe(armUrdf);
+
+    // Mount a primitive camera rig onto ee_link
+    const sensorRig: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'wrist_cam',
+      root_link: 'cam_body',
+      base: {
+        kind: 'primitives',
+        bodies: [
+          {
+            link: 'cam_body',
+            shape: { kind: 'box', size: [0.04, 0.08, 0.03] },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+    const composedSpec: RigSpec = {
+      ...spec,
+      mounts: [
+        {
+          name: 'wrist_cam',
+          parent: 'ee_link',
+          xyz: [0.05, 0, 0.02],
+          rpy_deg: [0, 0, 0],
+          rig: sensorRig,
+        },
+      ],
+    };
+
+    const joinFetchSpy = vi.fn(async () => {
+      throw new Error('composeJoinedUrdfForSpec should hit in-memory URDF XML cache without fetching');
+    }) as unknown as typeof fetch;
+
+    const joined = await composeJoinedUrdfForSpec(composedSpec, {
+      fetchImpl: joinFetchSpy,
+    });
+
+    expect(joinFetchSpy).not.toHaveBeenCalled();
+    const parsedJoined = parseUrdfXml(joined.urdfXml);
+    expect(parsedJoined.tag).toBe('robot');
+    const linkNames = parsedJoined.children
+      .filter((c) => c.tag === 'link')
+      .map((c) => c.attrs.name);
+    expect(linkNames).toContain('base_link');
+    expect(linkNames).toContain('ee_link');
+    expect(linkNames).toContain('wrist_cam__cam_body');
+
+    const baseMeshRef = joined.meshes.find((m) => m.originalFilename.includes('base.stl'));
+    expect(baseMeshRef?.url).toBe(
+      `${source.raw_base_url}/arm_description/meshes/base.stl`,
+    );
+    expect(baseMeshRef?.glbUrl).toBeUndefined();
+  });
+
+  it('loads a remote-only CatalogEntry via loadCatalogEntrySpec when spec is empty and urdf_source is set', async () => {
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'acme/mini',
+      commit: 'abcd1234',
+      package_dir: '',
+      urdf_path: 'mini.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/acme/mini/abcd1234',
+      urdf_url: 'https://raw.githubusercontent.com/acme/mini/abcd1234/mini.urdf',
+    };
+    const urdf = `<robot name="mini">
+      <link name="root"><visual><geometry><box size="0.2 0.2 0.2"/></geometry></visual></link>
+    </robot>`;
+    const entry: CatalogEntry = {
+      id: 'mini_bot',
+      title: 'Mini Bot',
+      category: 'mobile',
+      description: 'Remote-only browser URDF entry',
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: 'abcd1234',
+      link_count: 1,
+      mount_count: 0,
+      python_attr: 'MINI_BOT',
+      urdf_source: source,
+    };
+    const catalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: 'https://studio.example.com/catalog/catalog.json',
+      entries: [entry],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === source.urdf_url) return makeMockResponse(urdf, url, 200);
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl: fetchMock });
+    expect(spec.name).toBe('mini_bot');
+    expect(spec.root_link).toBe('root');
+    expect(spec.base).toEqual({ kind: 'catalog', robot: 'MINI_BOT' });
+    expect(spec.assets?.glb).toBe('urdf-mem://mini_bot');
+  });
+
+  it('handles cyclic or unusual URDF link graphs deterministically without crashing', () => {
+    const cyclicUrdf = `<robot name="cyclic">
+      <link name="a"/>
+      <link name="b"/>
+      <joint name="j1" type="fixed"><parent link="a"/><child link="b"/><origin xyz="0 0 1"/></joint>
+      <joint name="j2" type="fixed"><parent link="b"/><child link="a"/><origin xyz="0 0 1"/></joint>
+    </robot>`;
+    const parsed = parseBrowserUrdfXml(cyclicUrdf);
+    expect(parsed.rootLink).toBe('a');
+    expect(parsed.orderedLinks).toEqual(['a', 'b']);
+    expect(parsed.linkTransformsRos.has('a')).toBe(true);
+    expect(parsed.linkTransformsRos.has('b')).toBe(true);
+  });
+});

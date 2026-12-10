@@ -151,6 +151,16 @@ export interface RigBounds {
 
 export type AssetCoordinateSystem = 'gltf_y_up' | 'ros_z_up';
 
+export interface CatalogUrdfSource {
+  host: string;
+  repo: string;
+  commit: string;
+  package_dir: string;
+  urdf_path: string;
+  raw_base_url: string;
+  urdf_url: string;
+}
+
 export interface UrdfManifest {
   urdf: string;
   meshes: Record<string, string>;

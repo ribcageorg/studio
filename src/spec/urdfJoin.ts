@@ -1,4 +1,5 @@
 import { threePosToRos } from './coords';
+import { getInMemoryUrdfXml, isInMemoryGlbUri } from './inMemoryRigRegistry';
 import { resolveAssetUrl } from './loader';
 import type {
   AssetCoordinateSystem,
@@ -981,7 +982,7 @@ function rewriteMeshElementsInTree(
         format,
         rigPath: [...rigPath],
         coordinateSystem: coordSystem,
-        ...(rigSpec.assets?.glb
+        ...(rigSpec.assets?.glb && !isInMemoryGlbUri(rigSpec.assets.glb)
           ? {
               glbUrl: rigSpec.assets.glb,
               glbCoordinateSystem: rigSpec.assets.coordinate_system ?? 'gltf_y_up',
@@ -1443,6 +1444,19 @@ export async function composeJoinedUrdfForSpec(
   const fetchUrdfXml = (url: string): Promise<string | null> => {
     const existing = urdfTextCache.get(url);
     if (existing) return existing;
+    const cachedXml = getInMemoryUrdfXml(url);
+    if (cachedXml !== undefined) {
+      const cachedPromise = Promise.resolve().then(() => {
+        try {
+          const parsed = parseUrdfXml(cachedXml);
+          return parsed.tag === 'robot' ? cachedXml : null;
+        } catch {
+          return null;
+        }
+      });
+      urdfTextCache.set(url, cachedPromise);
+      return cachedPromise;
+    }
     const p = (async (): Promise<string | null> => {
       if (!fetchFn) return null;
       try {
