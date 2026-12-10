@@ -22,7 +22,10 @@ import {
 import type { RigSpec, Vec3 } from '../src/spec/types';
 import { fetchStudioCatalog } from '../src/studio/catalog';
 import { aggregateComposedContract } from '../src/studio/contract';
+import { StudioHistory } from '../src/studio/history';
 import { generateRigPythonCode } from '../src/studio/pythonCodegen';
+import { RibcageStudioApp } from '../src/studio/StudioApp';
+import { STUDIO_CATALOG_MIME } from '../src/studio/StudioViewport';
 import {
   addCustomFrame,
   attachSubRig,
@@ -658,5 +661,311 @@ describe('StudioViewport recursive depth-2 mounts', () => {
     expect(grandchild.wrapper.position.z).toBeCloseTo(-0.25, 6);
 
     viewport.destroy();
+  });
+});
+
+function makeMockStudioSpecs(): {
+  catalog: {
+    schema_version: string;
+    entries: Array<{
+      id: string;
+      title: string;
+      category: string;
+      description: string;
+      spec: string;
+      glb: string;
+      glb_bytes: number;
+      link_count: number;
+    }>;
+  };
+  specs: Record<string, RigSpec>;
+} {
+  const lidarSpec: RigSpec = {
+    schema_version: 'rig.spec.v1',
+    name: 'mid360',
+    root_link: 'mid360_base',
+    base: {
+      kind: 'primitives',
+      links: ['mid360_base'],
+      bodies: [
+        {
+          name: 'dome',
+          link: 'mid360_base',
+          shape: { kind: 'cylinder', radius: 0.04, height: 0.05 },
+        },
+      ],
+    },
+    frames: [],
+    mounts: [],
+  };
+
+  const robotSpec: RigSpec = {
+    schema_version: 'rig.spec.v1',
+    name: 'go2',
+    root_link: 'base',
+    base: {
+      kind: 'primitives',
+      links: ['base', 'front_camera'],
+      bodies: [
+        {
+          name: 'torso',
+          link: 'base',
+          shape: { kind: 'box', size: [0.4, 0.2, 0.12] },
+        },
+      ],
+      joints: [
+        {
+          name: 'j_cam',
+          joint_type: 'fixed',
+          parent: 'base',
+          child: 'front_camera',
+          xyz: [0.2, 0, 0.04],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+    },
+    frames: [
+      { name: 'lidar_bracket', parent: 'front_camera', xyz: [0, 0, 0.08], rpy_deg: [0, 0, 0] },
+    ],
+    mounts: [
+      {
+        name: 'lidar',
+        parent: 'lidar_bracket',
+        xyz: [0, 0, 0.02],
+        rpy_deg: [0, 0, 0],
+        rig: structuredClone(lidarSpec),
+      },
+    ],
+  };
+
+  return {
+    catalog: {
+      schema_version: 'ribcage.studio.catalog.v1',
+      entries: [
+        {
+          id: 'go2_webrtc_mid360',
+          title: 'Go2 + Mid-360',
+          category: 'quadruped',
+          description: 'Test quadruped rig',
+          spec: 'go2_webrtc_mid360.rig.json',
+          glb: '',
+          glb_bytes: 1024,
+          link_count: 2,
+        },
+        {
+          id: 'mid360',
+          title: 'Livox Mid-360',
+          category: 'sensor',
+          description: 'Test LiDAR sensor',
+          spec: 'mid360.rig.json',
+          glb: '',
+          glb_bytes: 512,
+          link_count: 1,
+        },
+      ],
+    },
+    specs: {
+      'go2_webrtc_mid360.rig.json': robotSpec,
+      'mid360.rig.json': lidarSpec,
+    },
+  };
+}
+
+async function flushStudioAsync(): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Redo (#8042, #8067)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('tracks multi-step undo, redo, and clears redo stack on new mutation', () => {
+    const history = new StudioHistory();
+    const { specs } = makeMockStudioSpecs();
+    const baseSpec = specs['go2_webrtc_mid360.rig.json']!;
+    const s0 = { spec: structuredClone(baseSpec), selection: null };
+    const s1Spec = addCustomFrame(baseSpec, {
+      name: 'aux_frame',
+      parent: 'base',
+      xyz: [0.1, 0, 0.1],
+      rpy_deg: [0, 0, 0],
+    }).spec;
+    const s1 = { spec: s1Spec, selection: { kind: 'frame' as const, name: 'aux_frame' } };
+    const s2 = { spec: null, selection: null };
+
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(false);
+
+    history.push(s0);
+    history.push(s1);
+    expect(history.canUndo).toBe(true);
+    expect(history.undoCount).toBe(2);
+
+    const undone1 = history.undo(s2);
+    expect(undone1?.spec?.frames.some((f) => f.name === 'aux_frame')).toBe(true);
+    expect(history.canRedo).toBe(true);
+
+    const undone2 = history.undo(undone1!);
+    expect(undone2?.spec?.frames.some((f) => f.name === 'aux_frame')).toBe(false);
+    expect(history.canUndo).toBe(false);
+    expect(history.redoCount).toBe(2);
+
+    const redone1 = history.redo(undone2!);
+    expect(redone1?.spec?.frames.some((f) => f.name === 'aux_frame')).toBe(true);
+    expect(history.redoCount).toBe(1);
+
+    // New mutation clears remaining redo entries
+    history.push(redone1!);
+    expect(history.canRedo).toBe(false);
+    expect(history.redoCount).toBe(0);
+  });
+
+  it('supports Delete/Backspace on sub-rig, custom TF frame, root rig -> empty canvas + Catalog drop-to-load, input focus guard, and full Undo/Redo with toolbar buttons', async () => {
+    const mockData = makeMockStudioSpecs();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/catalog') || url.endsWith('catalog.json')) {
+          return new Response(JSON.stringify(mockData.catalog), { status: 200 });
+        }
+        const key = Object.keys(mockData.specs).find((k) => url.endsWith(k));
+        if (key) {
+          return new Response(JSON.stringify(mockData.specs[key]), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = new RibcageStudioApp(root, { initialRigId: 'go2_webrtc_mid360' });
+    await flushStudioAsync();
+
+    const undoBtn = root.querySelector<HTMLButtonElement>('button[data-action="undo"]')!;
+    const redoBtn = root.querySelector<HTMLButtonElement>('button[data-action="redo"]')!;
+    const emptyHint = root.querySelector<HTMLElement>('[data-empty-canvas-hint]')!;
+    const viewportStage = root.querySelector<HTMLElement>('.studio-viewport-stage')!;
+
+    expect(undoBtn).not.toBeNull();
+    expect(redoBtn).not.toBeNull();
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(true);
+    expect(app.getSpec()?.name).toBe('go2');
+    expect(app.getSpec()?.mounts).toHaveLength(1);
+    expect(emptyHint.classList.contains('is-visible')).toBe(false);
+
+    // 1. Editable input-focus guard: Delete and Ctrl+Z inside <input> must NOT mutate scene
+    const appInternal = app as unknown as {
+      select: (s: { kind: 'mount'; name: string; mountPath: string[] } | { kind: 'frame'; name: string } | { kind: 'link'; name: string; rigPath?: string[] } | null) => void;
+      handleLiveViewportTransform: (sel: { kind: 'frame'; name: string }, xyz: [number, number, number], rpy: [number, number, number]) => void;
+      handleCommitViewportTransform: (sel: { kind: 'frame'; name: string }, xyz: [number, number, number], rpy: [number, number, number]) => void;
+      handleAddCustomFrame: (parentName?: string, rigPath?: string[]) => void;
+    };
+
+    appInternal.select({ kind: 'mount', name: 'lidar', mountPath: ['lidar'] });
+    const guardInput = document.createElement('input');
+    document.body.appendChild(guardInput);
+    guardInput.focus();
+    guardInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(1);
+    guardInput.remove();
+
+    // 2. Delete on selected mounted sub-rig removes that sub-rig
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(0);
+    expect(undoBtn.disabled).toBe(false);
+    expect(redoBtn.disabled).toBe(true);
+
+    // 3. Undo restores the deleted sub-rig; Redo deletes it again
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(1);
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(false);
+
+    // Clicking toolbar REDO button deletes it again
+    redoBtn.click();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(0);
+
+    // Undo once more so we also verify deleting a sub-rig via its selected link (`kind === 'link'` with rigPath)
+    undoBtn.click();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(1);
+    appInternal.select({ kind: 'link', name: 'mid360_base', rigPath: ['lidar'] });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts).toHaveLength(0);
+
+    // 4. Add custom TF frame + Gizmo live drag (multiple frames) + single commit = ONE undo step
+    appInternal.handleAddCustomFrame('base', []);
+    const addedFrameName = app.getSelection()!.name;
+    expect(app.getSpec()?.frames.some((f) => f.name === addedFrameName)).toBe(true);
+
+    const frameSel = { kind: 'frame' as const, name: addedFrameName };
+    appInternal.handleLiveViewportTransform(frameSel, [0.1, 0, 0.06], [0, 0, 0]);
+    appInternal.handleLiveViewportTransform(frameSel, [0.2, 0, 0.06], [0, 0, 0]);
+    appInternal.handleCommitViewportTransform(frameSel, [0.3, 0, 0.06], [0, 0, 0]);
+    expect(app.getSpec()?.frames.find((f) => f.name === addedFrameName)?.xyz).toEqual([0.3, 0, 0.06]);
+
+    // Single Ctrl+Z reverts the ENTIRE gizmo drag back to [0, 0, 0.06] in one step!
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.frames.find((f) => f.name === addedFrameName)?.xyz).toEqual([0, 0, 0.06]);
+
+    // Ctrl+Shift+Z redoes the gizmo commit cleanly
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+    await flushStudioAsync();
+    expect(app.getSpec()?.frames.find((f) => f.name === addedFrameName)?.xyz).toEqual([0.3, 0, 0.06]);
+
+    // 5. Backspace on selected custom TF frame deletes that frame
+    appInternal.select(frameSel);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.frames.some((f) => f.name === addedFrameName)).toBe(false);
+
+    // 6. Delete on selected root rig link clears scene to Empty Canvas
+    appInternal.select({ kind: 'link', name: 'base' });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()).toBeNull();
+    expect(app.getSelection()).toBeNull();
+    expect(emptyHint.classList.contains('is-visible')).toBe(true);
+
+    // 7. Dropping any rig from Catalog onto Empty Canvas loads it as new root rig!
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        getData: (mime: string) => (mime === STUDIO_CATALOG_MIME ? 'mid360' : ''),
+        types: [STUDIO_CATALOG_MIME],
+      },
+    });
+    viewportStage.dispatchEvent(dropEvent);
+    await flushStudioAsync();
+    expect(app.getSpec()?.name).toBe('mid360');
+    expect(emptyHint.classList.contains('is-visible')).toBe(false);
+    expect(redoBtn.disabled).toBe(true); // new mutation cleared redo stack
+
+    // 8. Undo returns to empty canvas; Undo again restores `go2`!
+    undoBtn.click();
+    await flushStudioAsync();
+    expect(app.getSpec()).toBeNull();
+    expect(emptyHint.classList.contains('is-visible')).toBe(true);
+
+    undoBtn.click();
+    await flushStudioAsync();
+    expect(app.getSpec()?.name).toBe('go2');
+    expect(emptyHint.classList.contains('is-visible')).toBe(false);
+
+    app.destroy();
   });
 });

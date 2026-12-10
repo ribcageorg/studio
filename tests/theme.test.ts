@@ -2,7 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RibcageFlowGraph } from '../src/flow/FlowGraph';
-import { mapMdColorSchemeToTheme, resolveInitialTheme } from '../src/shared/theme';
+import {
+  AXIS_KEYS,
+  DESIGN_TOKENS,
+  LAYER1_TOKEN_KEYS,
+  SEMANTIC_KEYS,
+  applyThemeTokens,
+  getThemeCssVariables,
+  getThemePalette,
+  mapMdColorSchemeToTheme,
+  resolveInitialTheme,
+} from '../src/shared/theme';
 import { parseRigSpecJson } from '../src/spec/loader';
 import { RibcageRigViewer } from '../src/viewer/RigViewer';
 
@@ -100,5 +110,168 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
     expect(explodeBtn.getAttribute('aria-pressed')).toBe('true');
 
     viewer.destroy();
+  });
+});
+
+function walkFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkFiles(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero stray hexes', () => {
+  it('validates tokens.json schema completeness, Dark/Light key symmetry, and #rrggbb format', () => {
+    expect(DESIGN_TOKENS.schema_version).toBe('ribcage.theme.v1');
+    expect(Object.keys(DESIGN_TOKENS.themes).sort()).toEqual(['dark', 'light']);
+    expect(DESIGN_TOKENS.themes.dark.scheme).toBe('slate');
+    expect(DESIGN_TOKENS.themes.light.scheme).toBe('default');
+
+    const hexRe = /^#[0-9a-f]{6}$/;
+    const darkKeys = Object.keys(DESIGN_TOKENS.themes.dark.tokens).sort();
+    const lightKeys = Object.keys(DESIGN_TOKENS.themes.light.tokens).sort();
+    expect(darkKeys).toEqual([...LAYER1_TOKEN_KEYS].sort());
+    expect(lightKeys).toEqual(darkKeys);
+
+    for (const mode of ['dark', 'light'] as const) {
+      const theme = DESIGN_TOKENS.themes[mode];
+      for (const k of LAYER1_TOKEN_KEYS) {
+        expect(theme.tokens[k]).toMatch(hexRe);
+      }
+      expect(Object.keys(theme.axes).sort()).toEqual([...AXIS_KEYS].sort());
+      for (const axis of AXIS_KEYS) {
+        expect(theme.axes[axis]).toMatch(hexRe);
+      }
+    }
+
+    expect(Object.keys(DESIGN_TOKENS.semantic).sort()).toEqual([...SEMANTIC_KEYS].sort());
+    for (const alias of SEMANTIC_KEYS) {
+      const spec = DESIGN_TOKENS.semantic[alias];
+      expect(LAYER1_TOKEN_KEYS).toContain(spec.token);
+      if (spec.tint !== undefined) {
+        expect(LAYER1_TOKEN_KEYS).toContain(spec.tint);
+      }
+    }
+  });
+
+  it('derives complete Layer-1 and Layer-2 semantic palettes for Dark and Light modes', () => {
+    const dark = getThemePalette('dark');
+    const light = getThemePalette('light');
+
+    // Canonical Dark checks
+    expect(dark.bg0).toBe('#0c0d0f');
+    expect(dark.bg0Hex).toBe(0x0c0d0f);
+    expect(dark.rig).toBe('#ecebe6');
+    expect(dark.rigHex).toBe(0xecebe6);
+    expect(dark.primary).toBe('#ff6b35');
+    expect(dark.primaryTint).toBe('#2b1710');
+    expect(dark.out).toBe('#2dd4bf');
+    expect(dark.outTint).toBe('#0f2624');
+    expect(dark.in).toBe('#fbbf24');
+    expect(dark.inTint).toBe('#29200e');
+    expect(dark.tf).toBe('#a78bfa');
+    expect(dark.tfHex).toBe(0xa78bfa);
+    expect(dark.tfTint).toBe('#1e1830');
+    expect(dark.ok).toBe('#4ade80');
+    expect(dark.okHex).toBe(0x4ade80);
+    expect(dark.danger).toBe('#f87171');
+    expect(dark.dangerHex).toBe(0xf87171);
+    expect(dark.axes).toEqual({ x: '#f87171', y: '#4ade80', z: '#60a5fa' });
+    expect(dark.axesHex).toEqual({ x: 0xf87171, y: 0x4ade80, z: 0x60a5fa });
+
+    // Canonical Light checks
+    expect(light.bg0).toBe('#ffffff');
+    expect(light.bg0Hex).toBe(0xffffff);
+    expect(light.rig).toBe('#111317');
+    expect(light.rigHex).toBe(0x111317);
+    expect(light.primary).toBe('#d9480f');
+    expect(light.primaryTint).toBe('#fff3ed');
+    expect(light.out).toBe('#0f766e');
+    expect(light.outTint).toBe('#eefcfa');
+    expect(light.in).toBe('#b45309');
+    expect(light.inTint).toBe('#fffbeb');
+    expect(light.tf).toBe('#6d28d9');
+    expect(light.tfHex).toBe(0x6d28d9);
+    expect(light.tfTint).toBe('#f5f3ff');
+    expect(light.ok).toBe('#15803d');
+    expect(light.okHex).toBe(0x15803d);
+    expect(light.danger).toBe('#dc2626');
+    expect(light.dangerHex).toBe(0xdc2626);
+    expect(light.axes).toEqual({ x: '#dc2626', y: '#16a34a', z: '#2563eb' });
+    expect(light.axesHex).toEqual({ x: 0xdc2626, y: 0x16a34a, z: 0x2563eb });
+  });
+
+  it('injects all Layer-1, axis, and Layer-2 semantic CSS custom properties onto roots', () => {
+    const el = document.createElement('div');
+    applyThemeTokens(el, 'dark');
+
+    const darkVars = getThemeCssVariables('dark');
+    for (const [prop, value] of Object.entries(darkVars)) {
+      expect(el.style.getPropertyValue(prop)).toBe(value);
+    }
+    expect(el.style.getPropertyValue('--rc-bg0')).toBe('#0c0d0f');
+    expect(el.style.getPropertyValue('--rc-rig')).toBe('#ecebe6');
+    expect(el.style.getPropertyValue('--rc-primary')).toBe('#ff6b35');
+    expect(el.style.getPropertyValue('--rc-tf')).toBe('#a78bfa');
+    expect(el.style.getPropertyValue('--rc-axis-z')).toBe('#60a5fa');
+
+    applyThemeTokens(el, 'light');
+    expect(el.style.getPropertyValue('--rc-bg0')).toBe('#ffffff');
+    expect(el.style.getPropertyValue('--rc-rig')).toBe('#111317');
+    expect(el.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
+    expect(el.style.getPropertyValue('--rc-tf')).toBe('#6d28d9');
+    expect(el.style.getPropertyValue('--rc-axis-x')).toBe('#dc2626');
+
+    // Widgets also inject CSS custom properties onto their root elements
+    const flowEl = document.createElement('div');
+    document.body.appendChild(flowEl);
+    const flow = new RibcageFlowGraph(flowEl, { spec: FIXTURE_SPEC, theme: 'light' });
+    expect(flowEl.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
+    expect(flowEl.style.getPropertyValue('--rc-out')).toBe('#0f766e');
+    expect(flowEl.style.getPropertyValue('--rc-in')).toBe('#b45309');
+    flow.destroy();
+    flowEl.remove();
+  });
+
+  it('contains zero stray hardcoded hex colors in handwritten src/ CSS and TS files', () => {
+    const srcDir = path.resolve(__dirname, '../src');
+    const files = walkFiles(srcDir);
+    const violations: string[] = [];
+
+    // Match CSS hex colors (#abc, #aabbcc, #aabbccdd) and JS 24-bit color literals (0xrrggbb)
+    const cssHexRe = /#[0-9a-fA-F]{3,8}\b/g;
+    const jsColorHexRe = /\b0x[0-9a-fA-F]{6}\b/g;
+
+    for (const file of files) {
+      const rel = path.relative(srcDir, file).replace(/\\/g, '/');
+      if (rel === 'shared/tokens.json' || rel === 'styles/tokens.css') {
+        continue;
+      }
+      if (!rel.endsWith('.css') && !rel.endsWith('.ts')) {
+        continue;
+      }
+      const raw = fs.readFileSync(file, 'utf-8');
+      // Strip block & line comments so issue numbers like `#363` or `#8042` aren't flagged
+      const stripped = raw
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '');
+
+      const cssMatches = stripped.match(cssHexRe) ?? [];
+      for (const m of cssMatches) {
+        violations.push(`${rel}: ${m}`);
+      }
+      const jsMatches = stripped.match(jsColorHexRe) ?? [];
+      for (const m of jsMatches) {
+        violations.push(`${rel}: ${m}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

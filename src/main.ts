@@ -2,6 +2,7 @@ import type { ThemeMode } from './spec/types';
 import { RibcageStudioApp } from './studio/StudioApp';
 import type { GizmoMode } from './studio/StudioViewport';
 import type { TfVisibilityMode } from './studio/tfTree';
+import './styles/tokens.css';
 import './studio/studio.css';
 
 const params = new URLSearchParams(window.location.search);

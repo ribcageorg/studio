@@ -1,6 +1,8 @@
 import { RibcageFlowGraph } from './flow/FlowGraph';
+import { applyThemeTokens } from './shared/theme';
 import type { ThemeMode, WorldKey } from './spec/types';
 import { RibcageRigViewer } from './viewer/RigViewer';
+import './styles/tokens.css';
 import './demo.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -29,6 +31,7 @@ function syncPageTheme(theme: ThemeMode): void {
   if (syncingTheme) return;
   syncingTheme = true;
   document.documentElement.setAttribute('data-theme', theme);
+  applyThemeTokens(document.documentElement, theme);
   if (globalThemeBtn) {
     globalThemeBtn.textContent = theme === 'dark' ? 'SWITCH TO WHITE' : 'SWITCH TO DARK';
   }
@@ -42,6 +45,7 @@ function syncPageTheme(theme: ThemeMode): void {
 }
 
 document.documentElement.setAttribute('data-theme', initialTheme);
+applyThemeTokens(document.documentElement, initialTheme);
 
 if (viewerHost) {
   viewer = new RibcageRigViewer(viewerHost, {

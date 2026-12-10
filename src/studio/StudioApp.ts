@@ -2,6 +2,7 @@ import { threeMatrixToRosTransform } from '../spec/coords';
 import { parseRigSpecJson, serializeRigSpecJson } from '../spec/loader';
 import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
 import { createEl } from '../shared/dom';
+import { applyThemeTokens } from '../shared/theme';
 import {
   fetchStudioCatalog,
   formatBytes,
@@ -11,6 +12,11 @@ import {
   type LoadedCatalog,
 } from './catalog';
 import { aggregateComposedContract } from './contract';
+import {
+  cloneHistorySnapshot,
+  StudioHistory,
+  type StudioHistorySnapshot,
+} from './history';
 import { generateRigPythonCode } from './pythonCodegen';
 import {
   addCustomFrame,
@@ -87,9 +93,15 @@ export class RibcageStudioApp {
   private catalogSpecCache = new Map<string, RigSpec>();
   private inspectorError: string | null = null;
   private toastTimer: number | null = null;
+  private readonly history = new StudioHistory();
+  private gizmoPreDragSnapshot: StudioHistorySnapshot | null = null;
+  private numericPreEditSnapshot: StudioHistorySnapshot | null = null;
+  private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
 
   // DOM refs
   private rigBadgeEl!: HTMLElement;
+  private undoBtnEl!: HTMLButtonElement;
+  private redoBtnEl!: HTMLButtonElement;
   private translateBtnEl!: HTMLButtonElement;
   private rotateBtnEl!: HTMLButtonElement;
   private snapBtnEl!: HTMLButtonElement;
@@ -145,6 +157,26 @@ export class RibcageStudioApp {
     leftGroup.append(brand, this.rigBadgeEl);
 
     const centerGroup = createEl('div', 'studio-toolbar-center');
+    const historyGroup = createEl('div', 'studio-tool-group');
+    this.undoBtnEl = createEl('button', 'st-btn', 'UNDO');
+    this.undoBtnEl.type = 'button';
+    this.undoBtnEl.title = 'Undo (Ctrl+Z)';
+    this.undoBtnEl.setAttribute('data-action', 'undo');
+    this.undoBtnEl.setAttribute('aria-label', 'Undo');
+    this.undoBtnEl.addEventListener('click', () => {
+      void this.handleUndo();
+    });
+
+    this.redoBtnEl = createEl('button', 'st-btn', 'REDO');
+    this.redoBtnEl.type = 'button';
+    this.redoBtnEl.title = 'Redo (Ctrl+Shift+Z)';
+    this.redoBtnEl.setAttribute('data-action', 'redo');
+    this.redoBtnEl.setAttribute('aria-label', 'Redo');
+    this.redoBtnEl.addEventListener('click', () => {
+      void this.handleRedo();
+    });
+    historyGroup.append(this.undoBtnEl, this.redoBtnEl);
+
     const gizmoGroup = createEl('div', 'studio-tool-group');
     this.translateBtnEl = createEl('button', 'st-btn', 'Translate (G)');
     this.translateBtnEl.type = 'button';
@@ -168,6 +200,8 @@ export class RibcageStudioApp {
     resetBtn.addEventListener('click', () => this.viewport.resetView());
 
     centerGroup.append(
+      historyGroup,
+      createEl('span', 'studio-divider'),
       gizmoGroup,
       this.snapBtnEl,
       createEl('span', 'studio-divider'),
@@ -268,6 +302,7 @@ export class RibcageStudioApp {
         getActiveDragCatalogId: () => this.activeDragCatalogId,
         getActiveDragCatalogSpec: () =>
           this.activeDragCatalogId ? (this.catalogSpecCache.get(this.activeDragCatalogId) ?? null) : null,
+        isModalOpen: () => this.modalMode !== null,
       },
     });
 
@@ -292,22 +327,65 @@ export class RibcageStudioApp {
   }
 
   private bindGlobalShortcuts(): void {
-    window.addEventListener('keydown', (e) => {
+    this.keydownHandler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const isTextInput =
+      const isTextInput = Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
 
-      if (e.key === 'Escape' && this.modalMode !== null) {
-        this.closeModal();
+      if (e.key === 'Escape') {
+        if (this.modalMode !== null) {
+          e.preventDefault();
+          this.closeModal();
+          return;
+        }
+        if (isTextInput) return;
+        if (this.viewport.isWireConnectActive()) {
+          e.preventDefault();
+          this.viewport.cancelWireConnect();
+          return;
+        }
+        if (this.selection !== null) {
+          e.preventDefault();
+          this.select(null);
+        }
         return;
       }
-      if (isTextInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (isTextInput || this.modalMode !== null) return;
 
       const lower = e.key.toLowerCase();
+
+      // Undo / Redo shortcuts (#8067)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (lower === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          void this.handleUndo();
+          return;
+        }
+        if ((lower === 'z' && e.shiftKey) || (lower === 'y' && !e.shiftKey)) {
+          e.preventDefault();
+          void this.handleRedo();
+          return;
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      // Delete / Backspace deletes selected mounted sub-rig, custom TF frame, or root rig (#8042)
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (this.spec && this.selection) {
+          e.preventDefault();
+          void this.handleDeleteSelection();
+        }
+        return;
+      }
+
       if (lower === 'g') {
         this.setGizmoMode('translate');
       } else if (lower === 'r') {
@@ -323,7 +401,8 @@ export class RibcageStudioApp {
       } else if (lower === '0') {
         this.viewport.resetView();
       }
-    });
+    };
+    window.addEventListener('keydown', this.keydownHandler);
   }
 
   private async bootstrap(): Promise<void> {
@@ -348,9 +427,11 @@ export class RibcageStudioApp {
       const entry =
         this.catalog.entries.find((e) => e.id === requestedId) ?? this.catalog.entries[0];
       if (entry) {
-        await this.loadCatalogEntryAsBase(entry, { silent: true });
+        await this.loadCatalogEntryAsBase(entry, { silent: true, recordHistory: false });
       }
     }
+    this.history.clear();
+    this.syncToolbarButtons();
 
     if (this.options.initialSelect && this.spec) {
       const [kind, ...rest] = this.options.initialSelect.split(':');
@@ -439,11 +520,14 @@ export class RibcageStudioApp {
 
   private async loadCatalogEntryAsBase(
     entry: CatalogEntry,
-    opts?: { silent?: boolean },
+    opts?: { silent?: boolean; recordHistory?: boolean },
   ): Promise<void> {
     if (!this.catalog) return;
     try {
       const loadedSpec = await loadCatalogEntrySpec(this.catalog, entry);
+      if (opts?.recordHistory !== false) {
+        this.recordHistoryCheckpoint();
+      }
       this.spec = loadedSpec;
       this.inspectorError = null;
       this.selection = null;
@@ -454,6 +538,7 @@ export class RibcageStudioApp {
       });
       this.renderLeftPane();
       this.renderRightPane();
+      this.syncToolbarButtons();
       if (!opts?.silent) {
         this.showToast(`Loaded ${entry.title}`);
       }
@@ -467,9 +552,15 @@ export class RibcageStudioApp {
     parentFrame?: string,
     dropOptions?: { targetRigPath?: string[]; xyz?: Vec3; rpy_deg?: Vec3 },
   ): Promise<void> {
-    if (!this.catalog || !this.spec) return;
+    if (!this.catalog) return;
     const entry = this.catalog.entries.find((e) => e.id === catalogId);
     if (!entry) return;
+
+    // Dropping or attaching any rig onto an empty canvas loads it as the new root rig (#8042)
+    if (!this.spec) {
+      await this.loadCatalogEntryAsBase(entry);
+      return;
+    }
 
     try {
       const childSpec =
@@ -483,7 +574,7 @@ export class RibcageStudioApp {
           : []);
       const targetRig = getRigSpecAtPath(this.spec, targetRigPath) ?? this.spec;
       const targetParent =
-        parentFrame ??
+        parentFrame ||
         (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
           ? this.selection.name
           : targetRig.root_link);
@@ -510,6 +601,7 @@ export class RibcageStudioApp {
         },
       );
 
+      this.recordHistoryCheckpoint();
       this.spec = nextSpec;
       this.selection = { kind: 'mount', name: mount.name, mountPath };
       this.inspectorError = null;
@@ -520,6 +612,7 @@ export class RibcageStudioApp {
       });
       this.renderLeftPane();
       this.renderRightPane();
+      this.syncToolbarButtons();
       const targetQualified =
         targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
       this.showToast(`Attached ${mount.name} → ${targetQualified}`);
@@ -552,6 +645,7 @@ export class RibcageStudioApp {
       xyz: [0, 0, 0.06],
       rpy_deg: [0, 0, 0],
     });
+    this.recordHistoryCheckpoint();
     this.spec = nextSpec;
     this.selection = {
       kind: 'frame',
@@ -563,6 +657,7 @@ export class RibcageStudioApp {
     this.viewport.updateTransformsFromSpec(this.spec, this.selection);
     this.renderLeftPane();
     this.renderRightPane();
+    this.syncToolbarButtons();
     if (opts?.focusInlineName) {
       this.viewport.focusInlineFrameNameInput();
     }
@@ -577,6 +672,7 @@ export class RibcageStudioApp {
     if (!this.spec) return;
     try {
       const res = updateCustomFrameAtPath(this.spec, rigPath, currentName, { name: nextName });
+      this.recordHistoryCheckpoint();
       this.spec = res.spec;
       this.selection = {
         kind: 'frame',
@@ -588,6 +684,7 @@ export class RibcageStudioApp {
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
       this.renderLeftPane();
       this.renderRightPane();
+      this.syncToolbarButtons();
       this.showToast(`Renamed TF frame → ${res.frame.name}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -607,11 +704,13 @@ export class RibcageStudioApp {
       const res = updateCustomFrameAtPath(this.spec, rigPath, frameName, {
         parent: targetParentFrame,
       });
+      this.recordHistoryCheckpoint();
       this.spec = res.spec;
       this.inspectorError = null;
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
       this.renderLeftPane();
       this.renderRightPane();
+      this.syncToolbarButtons();
       this.showToast(`Reparented ${frameName} → ${targetParentFrame}`);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err));
@@ -622,6 +721,7 @@ export class RibcageStudioApp {
     if (!this.spec) return;
     const ownerRig = getRigSpecAtPath(this.spec, rigPath);
     const prev = ownerRig?.frames.find((f) => f.name === frameName);
+    this.recordHistoryCheckpoint();
     this.spec = removeCustomFrameAtPath(this.spec, rigPath, frameName);
     if (
       this.selection?.kind === 'frame' &&
@@ -640,6 +740,7 @@ export class RibcageStudioApp {
     this.viewport.updateTransformsFromSpec(this.spec, this.selection);
     this.renderLeftPane();
     this.renderRightPane();
+    this.syncToolbarButtons();
     this.showToast(`Removed TF frame ${frameName}`);
   }
 
@@ -658,6 +759,7 @@ export class RibcageStudioApp {
         targetParentFrame,
         transform,
       );
+      this.recordHistoryCheckpoint();
       this.spec = nextSpec;
       this.selection = { kind: 'mount', name: mount.name, mountPath };
       this.inspectorError = null;
@@ -668,6 +770,7 @@ export class RibcageStudioApp {
       });
       this.renderLeftPane();
       this.renderRightPane();
+      this.syncToolbarButtons();
       const targetQualified =
         targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
       this.showToast(`Mounted ${mount.name} → ${targetQualified}`);
@@ -679,12 +782,16 @@ export class RibcageStudioApp {
   private async handleDeleteMount(mountName: string, mountPath?: string[]): Promise<void> {
     if (!this.spec) return;
     const resolvedPath = mountPath && mountPath.length > 0 ? mountPath : [mountName];
+    this.recordHistoryCheckpoint();
     this.spec = removeMountAtPath(this.spec, resolvedPath);
     if (
-      this.selection?.kind === 'mount' &&
-      getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')
+      (this.selection?.kind === 'mount' &&
+        getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')) ||
+      (this.selection &&
+        this.selection.kind !== 'mount' &&
+        (this.selection.rigPath ?? []).join('/') === resolvedPath.join('/'))
     ) {
-      this.selection = { kind: 'link', name: this.spec.root_link };
+      this.selection = null;
     }
     this.inspectorError = null;
     this.updateRigBadge();
@@ -694,10 +801,124 @@ export class RibcageStudioApp {
     });
     this.renderLeftPane();
     this.renderRightPane();
+    this.syncToolbarButtons();
     this.showToast(`Removed mount ${mountName}`);
   }
 
+  private handleClearRootRig(): void {
+    if (!this.spec) return;
+    const removedName = this.spec.name;
+    this.recordHistoryCheckpoint();
+    this.spec = null;
+    this.selection = null;
+    this.inspectorError = null;
+    this.viewport.clearSpec();
+    this.updateRigBadge();
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+    this.showToast(`Removed ${removedName} — canvas empty`);
+  }
+
+  private async handleDeleteSelection(): Promise<void> {
+    if (!this.spec || !this.selection) return;
+    const sel = this.selection;
+    if (sel.kind === 'mount') {
+      await this.handleDeleteMount(sel.name, getSelectionMountPath(sel));
+      return;
+    }
+    if (sel.kind === 'frame') {
+      this.handleDeleteCustomFrame(sel.name, sel.rigPath ?? []);
+      return;
+    }
+    // sel.kind === 'link': mounted sub-rig link deletes that sub-rig; root link clears root rig
+    const rigPath = sel.rigPath ?? [];
+    if (rigPath.length > 0) {
+      await this.handleDeleteMount(rigPath[rigPath.length - 1]!, [...rigPath]);
+      return;
+    }
+    this.handleClearRootRig();
+  }
+
+  private currentSnapshot(): StudioHistorySnapshot {
+    return cloneHistorySnapshot({
+      spec: this.spec,
+      selection: this.selection,
+    });
+  }
+
+  private recordHistoryCheckpoint(snapshot?: StudioHistorySnapshot): void {
+    this.commitPendingNumericEdit();
+    this.gizmoPreDragSnapshot = null;
+    this.history.push(snapshot ?? this.currentSnapshot());
+  }
+
+  private commitPendingNumericEdit(): void {
+    if (!this.numericPreEditSnapshot) return;
+    const snap = this.numericPreEditSnapshot;
+    this.numericPreEditSnapshot = null;
+    this.history.push(snap);
+    this.syncToolbarButtons();
+  }
+
+  public async handleUndo(): Promise<boolean> {
+    this.commitPendingNumericEdit();
+    this.gizmoPreDragSnapshot = null;
+    const prev = this.history.undo(this.currentSnapshot());
+    if (!prev) return false;
+    await this.restoreHistorySnapshot(prev);
+    this.showToast('Undo');
+    return true;
+  }
+
+  public async handleRedo(): Promise<boolean> {
+    this.commitPendingNumericEdit();
+    this.gizmoPreDragSnapshot = null;
+    const next = this.history.redo(this.currentSnapshot());
+    if (!next) return false;
+    await this.restoreHistorySnapshot(next);
+    this.showToast('Redo');
+    return true;
+  }
+
+  private async restoreHistorySnapshot(snapshot: StudioHistorySnapshot): Promise<void> {
+    const prevSpec = this.spec;
+    const wasEmpty = prevSpec === null;
+    this.spec = snapshot.spec ? structuredClone(snapshot.spec) : null;
+    this.selection = snapshot.selection ? cloneHistorySnapshot(snapshot).selection : null;
+    this.inspectorError = null;
+    this.updateRigBadge();
+
+    if (!this.spec) {
+      this.viewport.clearSpec();
+    } else if (prevSpec && computeSpecTopologyKey(prevSpec) === computeSpecTopologyKey(this.spec)) {
+      this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+    } else {
+      await this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: wasEmpty,
+      });
+    }
+
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+  }
+
+  public canUndo(): boolean {
+    return this.history.canUndo || this.numericPreEditSnapshot !== null;
+  }
+
+  public canRedo(): boolean {
+    return this.history.canRedo;
+  }
+
+  public getSelection(): StudioSelection | null {
+    return this.selection;
+  }
+
   private select(selection: StudioSelection | null): void {
+    this.commitPendingNumericEdit();
     this.selection = selection;
     this.inspectorError = null;
     this.viewport.setSelection(selection);
@@ -713,6 +934,10 @@ export class RibcageStudioApp {
     rpyDeg: Vec3,
   ): void {
     if (!this.spec) return;
+    if (!this.gizmoPreDragSnapshot) {
+      this.commitPendingNumericEdit();
+      this.gizmoPreDragSnapshot = this.currentSnapshot();
+    }
     try {
       if (sel.kind === 'frame') {
         this.spec = updateCustomFrameAtPath(this.spec, sel.rigPath ?? [], sel.name, {
@@ -744,11 +969,18 @@ export class RibcageStudioApp {
     rpyDeg: Vec3,
   ): void {
     this.handleLiveViewportTransform(sel, xyz, rpyDeg);
+    if (this.gizmoPreDragSnapshot) {
+      this.history.push(this.gizmoPreDragSnapshot);
+      this.gizmoPreDragSnapshot = null;
+      this.syncToolbarButtons();
+    }
   }
 
   private applyTheme(theme: ThemeMode): void {
     this.theme = theme;
     document.documentElement.setAttribute('data-theme', theme);
+    applyThemeTokens(document.documentElement, theme);
+    applyThemeTokens(this.root, theme);
     if (this.themeBtnEl) {
       this.themeBtnEl.textContent = theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
     }
@@ -780,6 +1012,8 @@ export class RibcageStudioApp {
   }
 
   private syncToolbarButtons(): void {
+    this.undoBtnEl.disabled = !this.canUndo();
+    this.redoBtnEl.disabled = !this.canRedo();
     this.translateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'translate'));
     this.rotateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'rotate'));
     this.snapBtnEl.setAttribute('aria-pressed', String(this.snapEnabled));
@@ -792,7 +1026,7 @@ export class RibcageStudioApp {
 
   private updateRigBadge(): void {
     if (!this.spec) {
-      this.rigBadgeEl.textContent = 'NO RIG';
+      this.rigBadgeEl.textContent = 'EMPTY CANVAS';
       return;
     }
     const mountSummary =
@@ -1159,7 +1393,24 @@ export class RibcageStudioApp {
   private renderRightPane(): void {
     this.rightBodyEl.innerHTML = '';
     this.numericInputs = {};
-    if (!this.spec) return;
+    if (!this.spec) {
+      const card = createEl('section', 'studio-card');
+      const head = createEl('div', 'studio-card-head');
+      head.append(
+        createEl('span', 'studio-card-title', 'Transform Inspector'),
+        createEl('span', 'studio-kind-pill', 'EMPTY'),
+      );
+      card.append(
+        head,
+        createEl(
+          'div',
+          'studio-idle-note',
+          'Empty canvas — drag or load a rig from Catalog, or press Ctrl+Z to restore.',
+        ),
+      );
+      this.rightBodyEl.appendChild(card);
+      return;
+    }
 
     const stack = createEl('div', 'studio-inspector-stack');
     stack.append(this.buildSelectionInspectorCard(), this.buildContractAndDriversCard());
@@ -1342,6 +1593,7 @@ export class RibcageStudioApp {
           const res = updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
             name: nextName,
           });
+          this.recordHistoryCheckpoint();
           this.spec = res.spec;
           this.selection = {
             kind: 'frame',
@@ -1351,6 +1603,7 @@ export class RibcageStudioApp {
           this.viewport.updateTransformsFromSpec(this.spec, this.selection);
         } else {
           const res = updateMountAtPath(this.spec, mountPath, { name: nextName });
+          this.recordHistoryCheckpoint();
           this.spec = res.spec;
           this.selection = { kind: 'mount', name: res.mount.name, mountPath: res.mountPath };
           void this.viewport.setSpec(this.spec, {
@@ -1362,6 +1615,7 @@ export class RibcageStudioApp {
         this.updateRigBadge();
         this.renderLeftPane();
         this.renderRightPane();
+        this.syncToolbarButtons();
       } catch (err) {
         this.inspectorError = err instanceof Error ? err.message : String(err);
         this.renderRightPane();
@@ -1387,19 +1641,20 @@ export class RibcageStudioApp {
     parentSelect.addEventListener('change', () => {
       if (!this.spec) return;
       try {
-        if (isFrame) {
-          this.spec = updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
-            parent: parentSelect.value,
-          }).spec;
-        } else {
-          this.spec = updateMountAtPath(this.spec, mountPath, {
-            parent: parentSelect.value,
-          }).spec;
-        }
+        const nextSpec = isFrame
+          ? updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
+              parent: parentSelect.value,
+            }).spec
+          : updateMountAtPath(this.spec, mountPath, {
+              parent: parentSelect.value,
+            }).spec;
+        this.recordHistoryCheckpoint();
+        this.spec = nextSpec;
         this.inspectorError = null;
         this.viewport.updateTransformsFromSpec(this.spec, this.selection);
         this.renderLeftPane();
         this.renderRightPane();
+        this.syncToolbarButtons();
       } catch (err) {
         this.inspectorError = err instanceof Error ? err.message : String(err);
         this.renderRightPane();
@@ -1411,6 +1666,9 @@ export class RibcageStudioApp {
     // Numeric X/Y/Z (m) and Roll/Pitch/Yaw (deg)
     const applyNumericPatch = () => {
       if (!this.spec) return;
+      if (!this.numericPreEditSnapshot) {
+        this.numericPreEditSnapshot = this.currentSnapshot();
+      }
       const xyz: Vec3 = [
         parseFloat(this.numericInputs.x?.value ?? '0') || 0,
         parseFloat(this.numericInputs.y?.value ?? '0') || 0,
@@ -1430,6 +1688,7 @@ export class RibcageStudioApp {
         this.spec = updateMountAtPath(this.spec, mountPath, { xyz, rpy_deg }).spec;
       }
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+      this.syncToolbarButtons();
     };
 
     card.appendChild(
@@ -1543,6 +1802,13 @@ export class RibcageStudioApp {
       input.value = formatCoord(ax.value, decimals);
       input.setAttribute('data-axis-input', ax.key);
       input.addEventListener('input', onChange);
+      input.addEventListener('change', () => {
+        onChange();
+        this.commitPendingNumericEdit();
+      });
+      input.addEventListener('blur', () => {
+        this.commitPendingNumericEdit();
+      });
       this.numericInputs[ax.key] = input;
       col.appendChild(input);
       grid.appendChild(col);
@@ -1664,7 +1930,8 @@ export class RibcageStudioApp {
 
   private renderModal(): void {
     this.modalRootEl.innerHTML = '';
-    if (!this.modalMode || !this.spec) return;
+    if (!this.modalMode) return;
+    if (this.modalMode !== 'import' && !this.spec) return;
 
     const backdrop = createEl('div', 'studio-modal-backdrop');
     backdrop.addEventListener('click', (e) => {
@@ -1691,7 +1958,7 @@ export class RibcageStudioApp {
     const foot = createEl('div', 'studio-modal-foot');
     const footRight = createEl('div', 'studio-modal-foot-right');
 
-    if (this.modalMode === 'python') {
+    if (this.modalMode === 'python' && this.spec) {
       const code = generateRigPythonCode(this.spec);
       body.appendChild(
         createEl(
@@ -1720,7 +1987,7 @@ export class RibcageStudioApp {
         });
       });
       footRight.appendChild(copyBtn);
-    } else if (this.modalMode === 'export') {
+    } else if (this.modalMode === 'export' && this.spec) {
       const jsonText = serializeRigSpecJson(this.spec);
       body.appendChild(
         createEl(
@@ -1804,6 +2071,7 @@ export class RibcageStudioApp {
       loadBtn.addEventListener('click', () => {
         try {
           const parsed = parseRigSpecJson(area.value, this.catalog?.baseUrl);
+          this.recordHistoryCheckpoint();
           this.spec = parsed;
           this.selection = null;
           this.inspectorError = null;
@@ -1814,6 +2082,7 @@ export class RibcageStudioApp {
           });
           this.renderLeftPane();
           this.renderRightPane();
+          this.syncToolbarButtons();
           this.closeModal();
           this.showToast(`Imported rig "${parsed.name}"`);
         } catch (err) {
@@ -1852,9 +2121,21 @@ export class RibcageStudioApp {
   }
 
   public destroy(): void {
+    if (this.keydownHandler) {
+      window.removeEventListener('keydown', this.keydownHandler);
+      this.keydownHandler = null;
+    }
     this.viewport.destroy();
     this.root.innerHTML = '';
   }
+}
+
+function computeSpecTopologyKey(spec: RigSpec): string {
+  const serializeMounts = (s: RigSpec): string =>
+    `${s.name}:${s.root_link}:${s.assets?.glb ?? s.base.kind}[${s.mounts
+      .map((m) => `${m.name}@${m.parent}(${serializeMounts(m.rig)})`)
+      .join(',')}]`;
+  return serializeMounts(spec);
 }
 
 function formatCoord(val: number, decimals: number): string {

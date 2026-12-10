@@ -22,6 +22,7 @@ import {
   buildTfTreeGraph,
   classifyTfFrameProminence,
   computeAncestorChain,
+  computeHoverMountConnections,
   computeMountedTransformFromWorld,
   computeVisibleTfRigKeys,
   findMagneticTetherCandidate,
@@ -562,6 +563,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     } as DOMRect;
     vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(mockRect);
     const canvas = host.querySelector('canvas')!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.releasePointerCapture = vi.fn();
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
 
     const spec = makeDepth2RigSpec();
@@ -745,6 +748,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     } as DOMRect;
     vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(mockRect);
     const canvas = host.querySelector('canvas')!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.releasePointerCapture = vi.fn();
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
 
     const spec = makeDepth2RigSpec();
@@ -755,6 +760,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
       subRigs: Array<{ mountPath: string[]; wrapper: THREE.Group; visual: { group: THREE.Group; pickMeshes: THREE.Mesh[] } }>;
       tfTreeGroup: THREE.Group;
       renderedTfNodes: Array<{ id: string; rigKey: string; frameName: string; kind: string; worldPosition: THREE.Vector3 }>;
+      renderedMountEdges: Array<{ mountPath: string[]; mountName: string; startWorld: THREE.Vector3; endWorld: THREE.Vector3 }>;
       projectToStage: (w: THREE.Vector3, r: DOMRect) => { x: number; y: number } | null;
       updateHoverState: (clientX: number, clientY: number) => void;
       handleCanvasClick: (clientX: number, clientY: number) => void;
@@ -783,24 +789,28 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Uniform neutral ink color across root AND all sub-rigs at every depth (dark & light)
+    // 1. Uniform neutral ink (`text1` / `rigHex`) color across root AND all sub-rigs at every depth
     const rootMats = getRigMats(internal.rootVisual.group);
-    expect(rootMats.edgeMat.color.getHex()).toBe(dark.inkHex);
+    expect(rootMats.edgeMat.color.getHex()).toBe(dark.rigHex);
     expect(internal.subRigs.length).toBe(3); // arm, arm/wrist_lidar, rear_cam
     for (const sub of internal.subRigs) {
       const m = getRigMats(sub.visual.group);
-      expect(m.edgeMat.color.getHex()).toBe(dark.inkHex);
-      expect((m.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.inkHex);
+      expect(m.edgeMat.color.getHex()).toBe(dark.rigHex);
+      expect((m.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
     }
 
-    // 2. Idle state (selection === null, TF: AUTO): uncluttered (0 TF nodes), all rigs opaque
+    // 2. Idle state (selection === null, TF: AUTO): uncluttered (0 TF nodes, 0 mount edges), all rigs opaque
     expect(viewport.getHoveredRigKey()).toBeNull();
     expect(internal.renderedTfNodes).toHaveLength(0);
+    expect(internal.renderedMountEdges).toHaveLength(0);
     expect(rootMats.fillMat.transparent).toBe(false);
     expect(rootMats.fillMat.depthWrite).toBe(true);
     expect(rootMats.edgeMat.opacity).toBe(1);
 
-    // 3. Hovering root rig mesh via pointer projection -> ghosts ONLY root & reveals root TF tree
+    // 3. Hovering root rig mesh via pointer projection -> ghosts ONLY root, reveals root TF tree,
+    //    cross-rig mount dashed edges to direct child mounts (`arm`, `rear_cam`), and ONLY their
+    //    single counterpart endpoint TF plates (`arm::arm_base`, `rear_cam::cam_base`) — NOT `arm`'s
+    //    internal links (`arm::arm_wrist`) or grandchild `arm/wrist_lidar` (#8040)!
     const rootWorldCenter = new THREE.Vector3(0, 0, 0);
     const rootStage = internal.projectToStage(rootWorldCenter, mockRect)!;
     internal.updateHoverState(rootStage.x, rootStage.y);
@@ -819,9 +829,18 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(rearCamMats.fillMat.depthWrite).toBe(true);
     expect(rearCamMats.edgeMat.opacity).toBe(1);
 
-    // Root TF tree is revealed with amber custom frame (`top_rail`) & cyan-teal link frames (`base`)
-    expect(internal.renderedTfNodes.length).toBeGreaterThan(0);
-    expect(internal.renderedTfNodes.every((n) => n.rigKey === '')).toBe(true);
+    const renderedIds = new Set(internal.renderedTfNodes.map((n) => n.id));
+    expect(renderedIds.has(makeTfFrameId([], 'base'))).toBe(true);
+    expect(renderedIds.has(makeTfFrameId([], 'top_rail'))).toBe(true);
+    // Single counterpart endpoint TF plates on direct child rigs
+    expect(renderedIds.has(makeTfFrameId(['arm'], 'arm_base'))).toBe(true);
+    expect(renderedIds.has(makeTfFrameId(['rear_cam'], 'cam_base'))).toBe(true);
+    // Rest of other rigs' TF trees MUST NOT be shown
+    expect(renderedIds.has(makeTfFrameId(['arm'], 'arm_wrist'))).toBe(false);
+    expect(renderedIds.has(makeTfFrameId(['arm', 'wrist_lidar'], 'lidar_base'))).toBe(false);
+    // Cross-rig mount edges touching root are revealed & selectable
+    const rootMountEdgeNames = internal.renderedMountEdges.map((e) => e.mountPath.join('/')).sort();
+    expect(rootMountEdgeNames).toEqual(['arm', 'rear_cam']);
 
     const topRailId = makeTfFrameId([], 'top_rail');
     const baseId = makeTfFrameId([], 'base');
@@ -833,9 +852,10 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
       .material as THREE.MeshBasicMaterial;
     const baseFill = (baseGroup.getObjectByName('tf_square_fill') as THREE.Mesh)
       .material as THREE.MeshBasicMaterial;
-    expect(topRailFill.color.getHex()).toBe(dark.amberHex);
-    expect(topRailFill.opacity).toBeCloseTo(0.28, 5);
-    expect(baseFill.color.getHex()).toBe(dark.tealHex);
+    // Canonical accent4 violet (`tfHex`) for 3D TF plates
+    expect(topRailFill.color.getHex()).toBe(dark.tfHex);
+    expect(topRailFill.opacity).toBeCloseTo(0.34, 5);
+    expect(baseFill.color.getHex()).toBe(dark.tfHex);
     expect(baseFill.opacity).toBeCloseTo(0.28, 5);
 
     // 4. Frame-hover stickiness: hovering `top_rail` TF square keeps hoveredRigKey sticky on ''
@@ -851,7 +871,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     ).material as THREE.MeshBasicMaterial;
     expect(hoveredTopRailFill.opacity).toBeCloseTo(0.55, 5);
 
-    // 5. Hovering mounted sub-rig (`rear_cam`) ghosts ONLY `rear_cam` and restores opaque root
+    // 5. Hovering mounted sub-rig (`rear_cam`) ghosts ONLY `rear_cam`, restores opaque root,
+    //    reveals `rear_cam`'s TF tree + dashed mount edge + ONLY host endpoint (`::base`) — NOT `::top_rail` (#8040)!
     const rearCamWorld = rearCamSub.wrapper.position.clone();
     const rearCamStage = internal.projectToStage(rearCamWorld, mockRect)!;
     internal.updateHoverState(rearCamStage.x, rearCamStage.y);
@@ -862,20 +883,38 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(rootMats.fillMat.transparent).toBe(false);
     expect(rootMats.fillMat.depthWrite).toBe(true);
     expect(rootMats.edgeMat.opacity).toBe(1);
-    expect(internal.renderedTfNodes.some((n) => n.rigKey === 'rear_cam')).toBe(true);
-    expect(internal.renderedTfNodes.every((n) => n.rigKey === 'rear_cam')).toBe(true);
 
-    // 6. Theme toggle to light preserves uniform ink-black color on all rigs & teal TF squares
+    const rearHoverIds = new Set(internal.renderedTfNodes.map((n) => n.id));
+    expect(rearHoverIds.has(makeTfFrameId(['rear_cam'], 'cam_base'))).toBe(true);
+    expect(rearHoverIds.has(makeTfFrameId([], 'base'))).toBe(true); // host counterpart endpoint
+    expect(rearHoverIds.has(makeTfFrameId([], 'top_rail'))).toBe(false); // rest of root tree hidden!
+    expect(rearHoverIds.has(makeTfFrameId(['arm'], 'arm_base'))).toBe(false);
+    expect(internal.renderedMountEdges.map((e) => e.mountPath.join('/'))).toEqual(['rear_cam']);
+
+    // Clicking the revealed dashed cross-rig mount edge selects `rear_cam` mount!
+    const rearMountEdge = internal.renderedMountEdges[0]!;
+    const midWorld = rearMountEdge.startWorld.clone().lerp(rearMountEdge.endWorld, 0.5);
+    const midStage = internal.projectToStage(midWorld, mockRect)!;
+    onSelect.mockClear();
+    internal.handleCanvasClick(midStage.x, midStage.y);
+    expect(onSelect).toHaveBeenCalledWith({
+      kind: 'mount',
+      name: 'rear_cam',
+      mountPath: ['rear_cam'],
+    });
+    viewport.setSelection(null);
+
+    // 6. Theme toggle to light preserves uniform neutral `text1` (`rigHex`) on all rigs & violet `tfHex` TF squares
     viewport.setTheme('light');
-    expect(rootMats.edgeMat.color.getHex()).toBe(light.inkHex);
-    expect(rearCamMats.edgeMat.color.getHex()).toBe(light.inkHex);
+    expect(rootMats.edgeMat.color.getHex()).toBe(light.rigHex);
+    expect(rearCamMats.edgeMat.color.getHex()).toBe(light.rigHex);
     const rearCamBaseId = makeTfFrameId(['rear_cam'], 'cam_base');
     const rearCamTfFill = (
       internal.tfTreeGroup
         .getObjectByName(`tf_square:${rearCamBaseId}`)!
         .getObjectByName('tf_square_fill') as THREE.Mesh
     ).material as THREE.MeshBasicMaterial;
-    expect(rearCamTfFill.color.getHex()).toBe(light.tealHex);
+    expect(rearCamTfFill.color.getHex()).toBe(light.tfHex);
 
     // 7. Pointer leaving canvas onto floating pill keeps hover sticky; leaving elsewhere clears it
     canvas.dispatchEvent(
@@ -892,6 +931,111 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     viewport.setSelection({ kind: 'frame', name: 'top_rail' });
     onSelect.mockClear();
     internal.handleCanvasClick(5, 5);
+    expect(onSelect).toHaveBeenCalledWith(null);
+
+    viewport.destroy();
+  });
+
+  it('computes hover cross-rig mount connections for root, mid-level sub-rig, and leaf sub-rig (#8040)', () => {
+    const spec = makeDepth2RigSpec();
+    const graph = buildTfTreeGraph(spec);
+
+    // Root hover: reveals child mounts to `arm` and `rear_cam`, plus ONLY their root frames
+    const rootConn = computeHoverMountConnections(graph, '');
+    expect(rootConn.mountEdges.map((e) => e.mountPath?.join('/')).sort()).toEqual(['arm', 'rear_cam']);
+    expect([...rootConn.counterpartNodeIds].sort()).toEqual([
+      makeTfFrameId(['arm'], 'arm_base'),
+      makeTfFrameId(['rear_cam'], 'cam_base'),
+    ]);
+
+    // Mid-level `arm` hover: reveals BOTH parent mount (::top_rail -> arm::arm_base) AND child mount (arm::arm_wrist -> arm/wrist_lidar::lidar_base)
+    const armConn = computeHoverMountConnections(graph, 'arm');
+    expect(armConn.mountEdges.map((e) => e.mountPath?.join('/')).sort()).toEqual([
+      'arm',
+      'arm/wrist_lidar',
+    ]);
+    expect([...armConn.counterpartNodeIds].sort()).toEqual([
+      makeTfFrameId([], 'top_rail'),
+      makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_base'),
+    ]);
+
+    // Leaf `arm/wrist_lidar` hover: reveals ONLY its parent mount and `arm::wrist_mount`
+    const lidarConn = computeHoverMountConnections(graph, 'arm/wrist_lidar');
+    expect(lidarConn.mountEdges.map((e) => e.mountPath?.join('/'))).toEqual(['arm/wrist_lidar']);
+    expect([...lidarConn.counterpartNodeIds]).toEqual([makeTfFrameId(['arm'], 'wrist_mount')]);
+  });
+
+  it('deselects on clean empty-space click & Escape, but preserves selection on orbit/pan drags (#8041)', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSelect = vi.fn();
+
+    const viewport = new StudioViewport(host, {
+      tfMode: 'auto',
+      callbacks: { onSelect },
+    });
+    const canvas = host.querySelector('canvas')!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.releasePointerCapture = vi.fn();
+    const mockRect = {
+      left: 0,
+      top: 0,
+      width: 640,
+      height: 480,
+      right: 640,
+      bottom: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    await viewport.setSpec(makeDepth2RigSpec(), {
+      selection: { kind: 'frame', name: 'top_rail' },
+    });
+
+    // 1. Orbit drag (> 4px) over empty space MUST NOT deselect
+    onSelect.mockClear();
+    canvas.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 8, clientY: 8, bubbles: true }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointermove', { clientX: 64, clientY: 42, bubbles: true }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointerup', { button: 0, clientX: 64, clientY: 42, bubbles: true }),
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // 2. Pan drag (right button) over empty space MUST NOT deselect
+    canvas.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 2, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointerup', { button: 2, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // 3. Clean click (pointerdown -> pointerup without drag) on empty space deselects everything
+    canvas.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 6, clientY: 6, bubbles: true }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointerup', { button: 0, clientX: 6, clientY: 6, bubbles: true }),
+    );
+    expect(onSelect).toHaveBeenCalledWith(null);
+
+    // 4. Escape cancels active wire-connect first without deselecting; second Escape deselects when idle
+    viewport.setSelection({ kind: 'frame', name: 'top_rail' });
+    viewport.startWireConnect(makeTfFrameId([], 'top_rail'), 'click');
+    expect(viewport.isWireConnectActive()).toBe(true);
+    onSelect.mockClear();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(viewport.isWireConnectActive()).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(onSelect).toHaveBeenCalledWith(null);
 
     viewport.destroy();

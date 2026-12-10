@@ -77,6 +77,18 @@ export interface AncestorChainResult {
   labels: string[];
 }
 
+export interface HoverMountConnectionReveal {
+  /** Cross-rig mount edges touching the hovered rig (its parent mount + any child mounts). */
+  mountEdges: TfTreeEdge[];
+  /** Edge IDs of those cross-rig mount edges. */
+  mountEdgeIds: Set<string>;
+  /**
+   * Single connected endpoint TF frame IDs on the *other* rig(s) to reveal alongside
+   * the hovered rig's own TF tree — without revealing the rest of the other rig's tree.
+   */
+  counterpartNodeIds: Set<TfFrameId>;
+}
+
 export interface MagneticTetherCandidate {
   hostNode: TfFrameNode;
   distanceMeters: number;
@@ -451,6 +463,43 @@ export function computeVisibleTfRigKeys(
     }
   }
   return visible;
+}
+
+/**
+ * Computes every cross-rig mount edge touching `hoveredRigKey` (both its parent mount
+ * `host_parent_frame -> hovered_rig.root` if it is a mounted sub-rig, AND any direct
+ * child mounts `hovered_rig.attach_frame -> child_rig.root` attached to it), together
+ * with the single counterpart endpoint TF frame ID on the *other* rig for each edge.
+ */
+export function computeHoverMountConnections(
+  graph: TfTreeGraph,
+  hoveredRigKey: string | null,
+): HoverMountConnectionReveal {
+  const mountEdges: TfTreeEdge[] = [];
+  const mountEdgeIds = new Set<string>();
+  const counterpartNodeIds = new Set<TfFrameId>();
+
+  if (hoveredRigKey === null) {
+    return { mountEdges, mountEdgeIds, counterpartNodeIds };
+  }
+
+  for (const mEdge of graph.mountEdges) {
+    const pNode = graph.nodeById.get(mEdge.parentId);
+    const cNode = graph.nodeById.get(mEdge.childId);
+    if (!pNode || !cNode) continue;
+
+    if (pNode.rigKey === hoveredRigKey) {
+      mountEdges.push(mEdge);
+      mountEdgeIds.add(mEdge.id);
+      counterpartNodeIds.add(cNode.id);
+    } else if (cNode.rigKey === hoveredRigKey) {
+      mountEdges.push(mEdge);
+      mountEdgeIds.add(mEdge.id);
+      counterpartNodeIds.add(pNode.id);
+    }
+  }
+
+  return { mountEdges, mountEdgeIds, counterpartNodeIds };
 }
 
 /**

@@ -13,8 +13,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--rc-border);
-  background: var(--rc-surface);
+  border-bottom: 1px solid var(--rc-border1);
+  background: var(--rc-bg1);
   min-height: 34px;
 }
 
@@ -29,7 +29,7 @@
   font-family: var(--rc-font-mono);
   font-size: 12px;
   font-weight: 600;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
   letter-spacing: 0.04em;
   white-space: nowrap;
 }
@@ -37,7 +37,7 @@
 .rc-flow-subtitle {
   font-family: var(--rc-font-mono);
   font-size: 10px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -61,19 +61,19 @@
     minmax(185px, 1fr);
   align-items: stretch;
   padding: 18px 16px;
-  background: var(--rc-bg);
+  background: var(--rc-bg0);
 }
 
 .rc-flow-col {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--rc-border);
-  background: var(--rc-surface);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg1);
   min-width: 0;
 }
 
 .rc-flow-col[data-column='world'] {
-  border-color: var(--rc-teal-border);
+  border-color: var(--rc-primary);
 }
 
 .rc-flow-col-head {
@@ -82,8 +82,8 @@
   justify-content: space-between;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--rc-border);
-  background: var(--rc-surface-elevated);
+  border-bottom: 1px solid var(--rc-border1);
+  background: var(--rc-bg2);
 }
 
 .rc-flow-col-title {
@@ -92,7 +92,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
 }
 
 .rc-flow-col-tag {
@@ -101,15 +101,15 @@
   letter-spacing: 0.07em;
   text-transform: uppercase;
   padding: 1px 5px;
-  border: 1px solid var(--rc-border);
-  color: var(--rc-ink-muted);
+  border: 1px solid var(--rc-border2);
+  color: var(--rc-text2);
   white-space: nowrap;
 }
 
 .rc-flow-col-tag.is-swaps {
-  color: var(--rc-teal);
-  border-color: var(--rc-teal-border);
-  background: var(--rc-teal-bg);
+  color: var(--rc-primary);
+  border-color: var(--rc-primary);
+  background: var(--rc-primary-tint);
 }
 
 .rc-flow-col-body {
@@ -124,15 +124,15 @@
 .rc-world-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  border: 1px solid var(--rc-border);
+  border: 1px solid var(--rc-border2);
 }
 
 .rc-world-tab {
   appearance: none;
   border: none;
-  border-right: 1px solid var(--rc-border);
-  background: var(--rc-bg);
-  color: var(--rc-ink-muted);
+  border-right: 1px solid var(--rc-border2);
+  background: var(--rc-bg0);
+  color: var(--rc-text2);
   font-family: var(--rc-font-mono);
   font-size: 10px;
   font-weight: 500;
@@ -148,22 +148,22 @@
 }
 
 .rc-world-tab:hover {
-  color: var(--rc-ink);
-  background: var(--rc-surface-elevated);
+  color: var(--rc-text1);
+  background: var(--rc-bg2);
 }
 
 .rc-world-tab[aria-selected='true'] {
-  color: var(--rc-teal);
-  background: var(--rc-teal-bg);
+  color: var(--rc-primary);
+  background: var(--rc-primary-tint);
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--rc-teal);
+  box-shadow: inset 0 -2px 0 var(--rc-primary);
 }
 
 .rc-world-caption {
   font-family: var(--rc-font-sans);
   font-size: 11px;
   line-height: 1.4;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
   min-height: 30px;
 }
 
@@ -174,8 +174,8 @@
 }
 
 .rc-driver-item {
-  border: 1px solid var(--rc-border);
-  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
   padding: 7px 8px;
   display: flex;
   flex-direction: column;
@@ -183,7 +183,8 @@
 }
 
 .rc-driver-item.is-subrig {
-  border-color: var(--rc-teal-border);
+  border-color: var(--rc-border2);
+  border-left: 2px solid var(--rc-tf);
 }
 
 .rc-driver-rig {
@@ -193,32 +194,32 @@
   gap: 6px;
   font-family: var(--rc-font-mono);
   font-size: 10px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
 }
 
 .rc-driver-item.is-subrig .rc-driver-rig-name {
-  color: var(--rc-teal);
+  color: var(--rc-tf);
 }
 
 .rc-driver-class {
   font-family: var(--rc-font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
   word-break: break-word;
 }
 
 .rc-driver-module {
   font-family: var(--rc-font-mono);
   font-size: 9px;
-  color: var(--rc-ink-faint);
+  color: var(--rc-text3);
   word-break: break-all;
 }
 
 /* Column 2: Rig */
 .rc-rig-box {
-  border: 1px solid var(--rc-border);
-  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
   padding: 9px 10px;
   display: flex;
   flex-direction: column;
@@ -229,7 +230,7 @@
   font-family: var(--rc-font-mono);
   font-size: 14px;
   font-weight: 600;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
 }
 
 .rc-rig-kv {
@@ -239,13 +240,13 @@
   gap: 6px;
   font-family: var(--rc-font-mono);
   font-size: 10px;
-  color: var(--rc-ink-muted);
-  border-top: 1px solid var(--rc-border);
+  color: var(--rc-text2);
+  border-top: 1px solid var(--rc-border1);
   padding-top: 5px;
 }
 
 .rc-rig-kv strong {
-  color: var(--rc-ink);
+  color: var(--rc-text1);
   font-weight: 500;
 }
 
@@ -261,22 +262,22 @@
   justify-content: space-between;
   gap: 6px;
   padding: 5px 8px;
-  border: 1px solid var(--rc-teal-border);
-  background: var(--rc-teal-bg);
+  border: 1px solid var(--rc-tf);
+  background: var(--rc-tf-tint);
   font-family: var(--rc-font-mono);
   font-size: 10px;
-  color: var(--rc-teal);
+  color: var(--rc-tf);
 }
 
 .rc-mount-badge-parent {
   font-size: 9px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
 }
 
 /* Column 3: Contract */
 .rc-contract-group {
-  border: 1px solid var(--rc-border);
-  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
   padding: 8px 9px;
   display: flex;
   flex-direction: column;
@@ -284,7 +285,8 @@
 }
 
 .rc-contract-group.is-subrig {
-  border-color: var(--rc-teal-border);
+  border-color: var(--rc-border2);
+  border-left: 2px solid var(--rc-tf);
 }
 
 .rc-contract-head {
@@ -293,24 +295,24 @@
   justify-content: space-between;
   gap: 6px;
   padding-bottom: 4px;
-  border-bottom: 1px solid var(--rc-border);
+  border-bottom: 1px solid var(--rc-border1);
 }
 
 .rc-contract-name {
   font-family: var(--rc-font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
 }
 
 .rc-contract-group.is-subrig .rc-contract-name {
-  color: var(--rc-teal);
+  color: var(--rc-tf);
 }
 
 .rc-contract-owner {
   font-family: var(--rc-font-mono);
   font-size: 9px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
   text-transform: uppercase;
 }
 
@@ -326,34 +328,34 @@
 }
 
 .rc-flow-port.is-in {
-  border-left-color: var(--rc-amber);
-  background: var(--rc-amber-bg);
+  border-left-color: var(--rc-in);
+  background: var(--rc-in-tint);
 }
 
 .rc-flow-port.is-out {
-  border-left-color: var(--rc-teal);
-  background: var(--rc-teal-bg);
+  border-left-color: var(--rc-out);
+  background: var(--rc-out-tint);
 }
 
 .rc-flow-port-label {
-  color: var(--rc-ink);
+  color: var(--rc-text1);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .rc-flow-port.is-in .rc-flow-port-dir {
-  color: var(--rc-amber);
+  color: var(--rc-in);
   margin-right: 4px;
 }
 
 .rc-flow-port.is-out .rc-flow-port-dir {
-  color: var(--rc-teal);
+  color: var(--rc-out);
   margin-right: 4px;
 }
 
 .rc-flow-port-type {
   font-size: 9.5px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -367,8 +369,8 @@
 }
 
 .rc-graph-card {
-  border: 1px solid var(--rc-border);
-  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
   padding: 7px 9px;
   display: flex;
   flex-direction: column;
@@ -386,19 +388,19 @@
   font-family: var(--rc-font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--rc-ink);
+  color: var(--rc-text1);
 }
 
 .rc-graph-kind {
   font-family: var(--rc-font-mono);
   font-size: 9px;
-  color: var(--rc-ink-faint);
+  color: var(--rc-text3);
 }
 
 .rc-graph-wiring {
   font-family: var(--rc-font-mono);
   font-size: 9.5px;
-  color: var(--rc-ink-muted);
+  color: var(--rc-text2);
   line-height: 1.4;
 }
 
@@ -417,20 +419,20 @@
 }
 
 .rc-flow-connector line {
-  stroke: var(--rc-border-strong);
+  stroke: var(--rc-border3);
   stroke-width: 1;
 }
 
 .rc-flow-connector polygon {
-  fill: var(--rc-border-strong);
+  fill: var(--rc-border3);
 }
 
 .rc-flow-connector.is-active line {
-  stroke: var(--rc-teal);
+  stroke: var(--rc-primary);
 }
 
 .rc-flow-connector.is-active polygon {
-  fill: var(--rc-teal);
+  fill: var(--rc-primary);
 }
 
 @media (max-width: 980px) {

@@ -1,116 +1,90 @@
-/* Ribcage Studio Design Tokens — strict 0px technical CAD aesthetic */
+/* AUTO-GENERATED from src/shared/tokens.json by tools/sync_tokens.sh — DO NOT EDIT.
+ * Schema: ribcage.theme.v1
+ */
 
-.ribcage-rig-viewer,
-.ribcage-flow-graph {
-  --rc-font-sans: var(--md-text-font, 'Inter', system-ui, -apple-system, sans-serif);
-  --rc-font-mono: var(--md-code-font, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
-
-  --rc-bg: #0d0d0d;
-  --rc-surface: #121212;
-  --rc-surface-elevated: #181818;
-  --rc-ink: #e8e2d4;
-  --rc-ink-muted: #9c9689;
-  --rc-ink-faint: #635f56;
-  --rc-border: rgba(232, 226, 212, 0.24);
-  --rc-border-strong: rgba(232, 226, 212, 0.58);
-
-  --rc-teal: #5eead4;
-  --rc-teal-bg: rgba(94, 234, 212, 0.08);
-  --rc-teal-border: rgba(94, 234, 212, 0.5);
-
-  --rc-amber: #fbbf24;
-  --rc-amber-bg: rgba(251, 191, 36, 0.08);
-  --rc-amber-border: rgba(251, 191, 36, 0.5);
-
-  --rc-leader: rgba(232, 226, 212, 0.55);
-  --rc-leader-teal: rgba(94, 234, 212, 0.78);
-
-  box-sizing: border-box;
-  font-family: var(--rc-font-sans);
-  color: var(--rc-ink);
-  background: var(--rc-bg);
-  border: 1px solid var(--rc-border);
-  border-radius: 0;
-  position: relative;
-  -webkit-font-smoothing: antialiased;
+:root,
+[data-theme='dark'],
+[data-md-color-scheme='slate'],
+.ribcage-rig-viewer[data-theme='dark'],
+.ribcage-flow-graph[data-theme='dark'] {
+  --rc-bg0: #0c0d0f;
+  --rc-bg1: #131519;
+  --rc-bg2: #1a1d22;
+  --rc-bg3: #23272e;
+  --rc-border1: #22252b;
+  --rc-border2: #30343d;
+  --rc-border3: #454b57;
+  --rc-text1: #ecebe6;
+  --rc-text2: #a1a4ad;
+  --rc-text3: #6b707a;
+  --rc-accent1: #ff6b35;
+  --rc-tint1: #2b1710;
+  --rc-accent2: #2dd4bf;
+  --rc-tint2: #0f2624;
+  --rc-accent3: #fbbf24;
+  --rc-tint3: #29200e;
+  --rc-accent4: #a78bfa;
+  --rc-tint4: #1e1830;
+  --rc-accent5: #4ade80;
+  --rc-tint5: #102619;
+  --rc-accent6: #f87171;
+  --rc-tint6: #2b1315;
+  --rc-axis-x: #f87171;
+  --rc-axis-y: #4ade80;
+  --rc-axis-z: #60a5fa;
 }
 
-.ribcage-rig-viewer *,
-.ribcage-rig-viewer *::before,
-.ribcage-rig-viewer *::after,
-.ribcage-flow-graph *,
-.ribcage-flow-graph *::before,
-.ribcage-flow-graph *::after {
-  box-sizing: border-box;
-  border-radius: 0;
-}
-
+[data-theme='light'],
+[data-md-color-scheme='default'],
 .ribcage-rig-viewer[data-theme='light'],
 .ribcage-flow-graph[data-theme='light'] {
-  --rc-bg: #ffffff;
-  --rc-surface: #fafafa;
-  --rc-surface-elevated: #f2f2ef;
-  --rc-ink: #141414;
-  --rc-ink-muted: #57544e;
-  --rc-ink-faint: #8e8b84;
-  --rc-border: rgba(20, 20, 20, 0.2);
-  --rc-border-strong: rgba(20, 20, 20, 0.55);
-
-  --rc-teal: #0f766e;
-  --rc-teal-bg: rgba(15, 118, 110, 0.07);
-  --rc-teal-border: rgba(15, 118, 110, 0.45);
-
-  --rc-amber: #b45309;
-  --rc-amber-bg: rgba(180, 83, 9, 0.07);
-  --rc-amber-border: rgba(180, 83, 9, 0.45);
-
-  --rc-leader: rgba(20, 20, 20, 0.5);
-  --rc-leader-teal: rgba(15, 118, 110, 0.75);
+  --rc-bg0: #ffffff;
+  --rc-bg1: #f7f7f5;
+  --rc-bg2: #eeeeec;
+  --rc-bg3: #e4e5e2;
+  --rc-border1: #e2e4e8;
+  --rc-border2: #c8cbd1;
+  --rc-border3: #9ba0aa;
+  --rc-text1: #111317;
+  --rc-text2: #4f545e;
+  --rc-text3: #7c828d;
+  --rc-accent1: #d9480f;
+  --rc-tint1: #fff3ed;
+  --rc-accent2: #0f766e;
+  --rc-tint2: #eefcfa;
+  --rc-accent3: #b45309;
+  --rc-tint3: #fffbeb;
+  --rc-accent4: #6d28d9;
+  --rc-tint4: #f5f3ff;
+  --rc-accent5: #15803d;
+  --rc-tint5: #f0fdf4;
+  --rc-accent6: #dc2626;
+  --rc-tint6: #fef2f2;
+  --rc-axis-x: #dc2626;
+  --rc-axis-y: #16a34a;
+  --rc-axis-z: #2563eb;
 }
 
-/* Shared micro-button style */
-.rc-btn {
-  appearance: none;
-  border: 1px solid var(--rc-border);
-  background: var(--rc-bg);
-  color: var(--rc-ink-muted);
-  font-family: var(--rc-font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 4px 8px;
-  line-height: 1.2;
-  cursor: pointer;
-  border-radius: 0;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
-}
-
-.rc-btn:hover {
-  color: var(--rc-ink);
-  border-color: var(--rc-border-strong);
-  background: var(--rc-surface-elevated);
-}
-
-.rc-btn[aria-pressed='true'],
-.rc-btn.is-active {
-  color: var(--rc-teal);
-  border-color: var(--rc-teal-border);
-  background: var(--rc-teal-bg);
-}
-
-.rc-btn:focus-visible {
-  outline: 1px solid var(--rc-teal);
-  outline-offset: 1px;
-}
-
-.rc-status-msg {
-  font-family: var(--rc-font-mono);
-  font-size: 12px;
-  color: var(--rc-ink-muted);
-  padding: 20px;
-}
-
-.rc-status-msg.is-error {
-  color: var(--rc-amber);
+:root,
+[data-theme='dark'],
+[data-theme='light'],
+[data-md-color-scheme='slate'],
+[data-md-color-scheme='default'],
+.ribcage-rig-viewer,
+.ribcage-flow-graph {
+  --rc-rig: var(--rc-text1);
+  --rc-primary: var(--rc-accent1);
+  --rc-primary-tint: var(--rc-tint1);
+  --rc-out: var(--rc-accent2);
+  --rc-out-tint: var(--rc-tint2);
+  --rc-in: var(--rc-accent3);
+  --rc-in-tint: var(--rc-tint3);
+  --rc-tf: var(--rc-accent4);
+  --rc-tf-tint: var(--rc-tint4);
+  --rc-ok: var(--rc-accent5);
+  --rc-ok-tint: var(--rc-tint5);
+  --rc-danger: var(--rc-accent6);
+  --rc-danger-tint: var(--rc-tint6);
+  --rc-font-sans: var(--md-text-font, 'Inter', system-ui, -apple-system, sans-serif);
+  --rc-font-mono: var(--md-code-font, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
 }

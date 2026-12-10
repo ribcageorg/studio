@@ -17,6 +17,7 @@ import {
 } from '../spec/coords';
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
 import '../styles/tokens.css';
+import '../styles/widgets.css';
 
 export type MountedWidgetInstance = RibcageRigViewer | RibcageFlowGraph;
 

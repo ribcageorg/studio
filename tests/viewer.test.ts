@@ -927,15 +927,17 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Default RigViewer embed sub-rig keeps teal accenting
+    // 1. Default RigViewer sub-rig ALSO uses canonical neutral `text1` (`rigHex`) in dark & light themes
     const embedSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark);
     const embedMats = extractMaterials(embedSub.group);
-    expect(embedMats.edgeMat.color.getHex()).toBe(dark.tealHex);
-    expect((embedMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.tealHex);
+    expect(embedMats.edgeMat.color.getHex()).toBe(dark.rigHex);
+    expect((embedMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
+    expect(embedMats.edgeMat.color.getHex()).toBe(dark.text1Hex);
     embedSub.applyStyle(light, 'normal');
-    expect(embedMats.edgeMat.color.getHex()).toBe(light.tealHex);
+    expect(embedMats.edgeMat.color.getHex()).toBe(light.rigHex);
+    expect(embedMats.edgeMat.color.getHex()).toBe(light.text1Hex);
     embedSub.applyStyle(dark, 'dimmed');
-    expect(embedMats.edgeMat.color.getHex()).toBe(dark.dimTealHex);
+    expect(embedMats.edgeMat.color.getHex()).toBe(dark.dimInkHex);
     embedSub.dispose();
 
     // 2. Studio uniformColor sub-rig uses neutral inkHex in dark & light themes

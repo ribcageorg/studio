@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getThemePalette } from '../shared/theme';
 
 export type FrameSquareEmphasis =
   | 'auxiliary'
@@ -214,17 +215,23 @@ export function buildTwoPassDashedEdges(
  */
 export function buildRosTriadGroup(
   axisLength = 0.13,
-  options?: { opacity?: number; tipSize?: number; name?: string },
+  options?: {
+    opacity?: number;
+    tipSize?: number;
+    name?: string;
+    axesHex?: { x: number; y: number; z: number };
+  },
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = options?.name ?? 'studio:ros_axes';
   const opacity = options?.opacity ?? 0.95;
   const tipSize = options?.tipSize ?? Math.max(0.006, axisLength * 0.068);
+  const axesHex = options?.axesHex ?? getThemePalette('dark').axesHex;
 
   const axes: Array<{ dir: THREE.Vector3; color: number; name: string }> = [
-    { dir: new THREE.Vector3(1, 0, 0), color: 0xef4444, name: 'ros_x' }, // +X forward (Red)
-    { dir: new THREE.Vector3(0, 0, -1), color: 0x22c55e, name: 'ros_y' }, // +Y left (Green)
-    { dir: new THREE.Vector3(0, 1, 0), color: 0x3b82f6, name: 'ros_z' }, // +Z up (Blue)
+    { dir: new THREE.Vector3(1, 0, 0), color: axesHex.x, name: 'ros_x' }, // +X forward (Red)
+    { dir: new THREE.Vector3(0, 0, -1), color: axesHex.y, name: 'ros_y' }, // +Y left (Green)
+    { dir: new THREE.Vector3(0, 1, 0), color: axesHex.z, name: 'ros_z' }, // +Z up (Blue)
   ];
 
   for (const ax of axes) {

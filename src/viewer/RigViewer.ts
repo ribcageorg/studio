@@ -13,6 +13,7 @@ import {
   unmarkWidgetMounted,
 } from '../shared/dom';
 import {
+  applyThemeTokens,
   getThemePalette,
   observeHostColorScheme,
   resolveInitialTheme,
@@ -24,6 +25,7 @@ import {
   type RigHighlightState,
 } from './lineArt';
 import '../styles/tokens.css';
+import '../styles/widgets.css';
 import './viewer.css';
 
 export type WheelZoomMode = 'modifier' | 'always' | 'none';
@@ -998,6 +1000,7 @@ export class RibcageRigViewer {
 
   private applyThemeAttribute(): void {
     this.container.setAttribute('data-theme', this.theme);
+    applyThemeTokens(this.container, this.theme);
   }
 
   private updateThemeButtonLabel(): void {

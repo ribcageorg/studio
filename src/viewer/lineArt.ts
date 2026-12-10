@@ -289,14 +289,11 @@ interface LineArtMaterialSet {
   edgeMat: THREE.LineBasicMaterial;
 }
 
-function createLineArtMaterials(
-  palette: ThemePalette,
-  isSubRig: boolean,
-): LineArtMaterialSet {
-  const strokeHex = isSubRig ? palette.tealHex : palette.inkHex;
+function createLineArtMaterials(palette: ThemePalette): LineArtMaterialSet {
+  const strokeHex = palette.rigHex;
 
   const fillMat = new THREE.MeshBasicMaterial({
-    color: palette.bgHex,
+    color: palette.bg0Hex,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
@@ -440,8 +437,10 @@ export async function buildLineArtRigVisual(
   const linkTransforms = new Map<string, THREE.Matrix4>();
   const linkParents = new Map<string, string>();
   const disposables: Array<{ dispose(): void }> = [];
-  const useSubRigAccent = isSubRig && !options?.uniformColor;
-  const mats = createLineArtMaterials(palette, useSubRigAccent);
+  // Per #362 §5 & #363: all 3D rigs (root + mounted sub-rigs, across Studio and RigViewer)
+  // render in canonical neutral `text1` (`palette.rigHex`).
+  void isSubRig;
+  const mats = createLineArtMaterials(palette);
   disposables.push(mats.fillMat, mats.hullMat, mats.edgeMat);
 
   const knownLinkList = [
@@ -571,14 +570,9 @@ export async function buildLineArtRigVisual(
 
   const applyStyle = (nextPalette: ThemePalette, state: RigHighlightState) => {
     currentState = state;
-    mats.fillMat.color.setHex(nextPalette.bgHex);
+    mats.fillMat.color.setHex(nextPalette.bg0Hex);
 
-    let strokeHex: number;
-    if (state === 'dimmed') {
-      strokeHex = useSubRigAccent ? nextPalette.dimTealHex : nextPalette.dimInkHex;
-    } else {
-      strokeHex = useSubRigAccent ? nextPalette.tealHex : nextPalette.inkHex;
-    }
+    const strokeHex = state === 'dimmed' ? nextPalette.dimInkHex : nextPalette.rigHex;
 
     (mats.hullMat.uniforms.uColor!.value as THREE.Color).setHex(strokeHex);
     mats.edgeMat.color.setHex(strokeHex);

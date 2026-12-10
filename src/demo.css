@@ -1,31 +1,12 @@
-/* Standalone Demo Page — strict 0px CAD frame */
-
-:root,
-html[data-theme='dark'] {
-  --demo-bg: #080808;
-  --demo-surface: #0f0f0f;
-  --demo-ink: #e8e2d4;
-  --demo-muted: #9a9488;
-  --demo-border: rgba(232, 226, 212, 0.2);
-  --demo-teal: #5eead4;
-}
-
-html[data-theme='light'] {
-  --demo-bg: #f6f6f4;
-  --demo-surface: #ffffff;
-  --demo-ink: #141414;
-  --demo-muted: #57544e;
-  --demo-border: rgba(20, 20, 20, 0.18);
-  --demo-teal: #0f766e;
-}
+/* Standalone Demo Page — strict 0px CAD frame using canonical design tokens */
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--demo-bg);
-  color: var(--demo-ink);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: var(--rc-bg0);
+  color: var(--rc-text1);
+  font-family: var(--rc-font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -44,8 +25,8 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border: 1px solid var(--demo-border);
-  background: var(--demo-surface);
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg1);
 }
 
 .studio-brand {
@@ -58,21 +39,21 @@ body {
   display: inline-block;
   width: 8px;
   height: 8px;
-  background: var(--demo-teal);
+  background: var(--rc-primary);
 }
 
 .studio-brand-name {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--rc-font-mono);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.08em;
 }
 
 .studio-brand-tag {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--rc-font-mono);
   font-size: 10px;
   letter-spacing: 0.08em;
-  color: var(--demo-muted);
+  color: var(--rc-text2);
 }
 
 .studio-topbar-actions {
@@ -82,18 +63,18 @@ body {
 }
 
 .studio-fixture-path {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--rc-font-mono);
   font-size: 10px;
-  color: var(--demo-muted);
+  color: var(--rc-text2);
 }
 
 .studio-top-btn {
   appearance: none;
-  border: 1px solid var(--demo-border);
+  border: 1px solid var(--rc-border2);
   border-radius: 0;
-  background: transparent;
-  color: var(--demo-ink);
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  background: var(--rc-bg0);
+  color: var(--rc-text1);
+  font-family: var(--rc-font-mono);
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -102,8 +83,9 @@ body {
 }
 
 .studio-top-btn:hover {
-  border-color: var(--demo-teal);
-  color: var(--demo-teal);
+  border-color: var(--rc-primary);
+  color: var(--rc-primary);
+  background: var(--rc-primary-tint);
 }
 
 .studio-main {

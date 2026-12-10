@@ -23,6 +23,9 @@ fi
 
 mkdir -p "$ROOT_DIR/public/catalog" "$ROOT_DIR/schemas"
 
+echo "Syncing canonical design tokens..."
+"$ROOT_DIR/tools/sync_tokens.sh"
+
 echo "Copying rig.spec.v1 schema..."
 cp "$SCHEMA_SRC" "$ROOT_DIR/schemas/rig.spec.v1.schema.json"
 
