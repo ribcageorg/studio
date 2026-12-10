@@ -4,7 +4,7 @@
   "root_link": "base",
   "base": {
     "kind": "preset",
-    "ref": "rigs.go2:go2_webrtc",
+    "ref": "rigs.go2:Go2WebRtc",
     "catalog_id": "go2"
   },
   "frames": [],
@@ -99,7 +99,7 @@
   "assets": {
     "glb": "go2_webrtc.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "699fd7d0465c854f975eb0b2fb823b85be3a951b96300d5b3ac00ce319643a67",
+    "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
     "link_nodes": [
       "base",
       "Head_upper",
@@ -146,20 +146,20 @@
       "go2.front_camera.optical"
     ],
     "center": [
-      -0.034934,
-      -0.105486,
-      -2.6e-05
+      -0.034797,
+      -0.105412,
+      0.0
     ],
     "bounds": {
       "min": [
-        -0.401289,
-        -0.299413,
-        -0.161794
+        -0.401564,
+        -0.299432,
+        -0.162014
       ],
       "max": [
-        0.331421,
-        0.08844,
-        0.161741
+        0.33197,
+        0.088608,
+        0.162014
       ]
     }
   }

@@ -3,56 +3,8 @@
   "name": "rover",
   "root_link": "base_link",
   "base": {
-    "kind": "primitives",
-    "bodies": [
-      {
-        "link": "base_link",
-        "shape": {
-          "kind": "box",
-          "size": [
-            0.44,
-            0.36,
-            0.28
-          ],
-          "rgba": [
-            0.18,
-            0.48,
-            0.85,
-            1.0
-          ],
-          "name": "chassis"
-        },
-        "friction": [
-          0.05,
-          0.005,
-          0.001
-        ]
-      },
-      {
-        "link": "base_link",
-        "shape": {
-          "kind": "box",
-          "size": [
-            0.1,
-            0.14,
-            0.1
-          ],
-          "xyz": [
-            0.19,
-            0.0,
-            0.06
-          ],
-          "rgba": [
-            0.98,
-            0.62,
-            0.14,
-            1.0
-          ],
-          "name": "heading_nose"
-        },
-        "collision": false
-      }
-    ]
+    "kind": "preset",
+    "ref": "rigs.rover:Rover"
   },
   "frames": [],
   "mounts": [
@@ -74,38 +26,39 @@
         "name": "lidar",
         "root_link": "lidar",
         "base": {
-          "kind": "primitives",
-          "bodies": [
-            {
-              "link": "lidar",
-              "shape": {
-                "kind": "cylinder",
-                "radius": 0.045,
-                "height": 0.07,
-                "rgba": [
-                  0.14,
-                  0.16,
-                  0.2,
-                  1.0
-                ],
-                "name": "lidar_turret"
-              },
-              "collision": false
-            }
-          ]
+          "kind": "preset",
+          "ref": "rigs.rover:Lidar2D"
         },
         "frames": [],
         "mounts": [],
         "drivers": {
-          "mujoco": "hardware.rover.mujoco:MujocoLidar2D"
+          "mujoco": {
+            "target": "hardware.rover.mujoco:MujocoLidar2D",
+            "kwargs": {
+              "hz": 10.0,
+              "max_range": 12.0,
+              "rays": 72
+            }
+          }
         },
         "links": [
           "lidar"
         ],
+        "contract": {
+          "name": "Lidar2DContract",
+          "ref": "hardware.rover.contract:Lidar2DContract",
+          "inputs": [],
+          "outputs": [
+            {
+              "port": "scan",
+              "type": "PointCloud"
+            }
+          ]
+        },
         "assets": {
           "glb": "rover_lidar.glb",
           "coordinate_system": "gltf_y_up",
-          "source_hash": "22d8b832045d454ac399d8ca7bfa9efe0cfd3adac96c7d5aaa2a3d6eba4f1749",
+          "source_hash": "d0bc1743775cef6e58be5feb6dd41b03d37a266b0f9197cabf4a6923480a949f",
           "link_nodes": [
             "lidar"
           ],
@@ -166,7 +119,7 @@
   "assets": {
     "glb": "rover.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "511bd9a9f1d4c96504cdd045cc7a9224549c59cd791cbaa568193e2e59c336f4",
+    "source_hash": "83890e12a25e73384e0f3e6312c8e5e019155bd2765bc6fb423fe6ea060b640d",
     "link_nodes": [
       "base_link"
     ],

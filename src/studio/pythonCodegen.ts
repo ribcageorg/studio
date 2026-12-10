@@ -1,15 +1,156 @@
-import type { DriverSpec, RigSpec, Vec3 } from '../spec/types';
+import type { DriverSpec, RigMount, RigSpec, Vec3 } from '../spec/types';
 
 const ZERO_EPS = 1e-6;
+const RPY_EPS = 1e-4;
+const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const ENUM_DRIVER_BACKENDS = new Set(['real', 'mujoco']);
 
-/** Known default rig names for ribcage starter presets so redundant `name=...` is omitted. */
-const KNOWN_PRESET_DEFAULT_NAMES: Record<string, string> = {
-  'rigs.go2:go2_webrtc': 'go2',
-  'rigs.go2:go2_dds': 'go2',
-  'rigs.go2_mid360:go2_webrtc_mid360_rig': 'go2',
-  'hardware.mid360.rig:mid360_rig': 'mid360',
-  'rigs.rover:make_rover': 'rover',
+interface PresetBuiltinMount {
+  name: string;
+  parent: string;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+  childRef: string;
+  childName: string;
+  childKwargs?: Record<string, unknown>;
+}
+
+interface KnownPresetMeta {
+  defaultName: string;
+  acceptsName: boolean;
+  builtinMounts?: readonly PresetBuiltinMount[];
+}
+
+const GO2_MID360_BUILTIN_MOUNT: PresetBuiltinMount = {
+  name: 'lidar',
+  parent: 'front_camera',
+  xyz: [-0.072703, 0, 0.0965],
+  rpy_deg: [0, 60, 0],
+  childRef: 'hardware.mid360.rig:Mid360',
+  childName: 'mid360',
+  childKwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
 };
+
+const ROVER_LIDAR_BUILTIN_MOUNT: PresetBuiltinMount = {
+  name: 'lidar',
+  parent: 'base_link',
+  xyz: [0.08, 0, 0.175],
+  rpy_deg: [0, 0, 0],
+  childRef: 'rigs.rover:Lidar2D',
+  childName: 'lidar',
+};
+
+/**
+ * Known starter preset classes (plus legacy factory aliases) so generated Python:
+ * - omits redundant `name=...` when it matches the preset's default,
+ * - skips re-attaching built-in composite mounts unless edited in Studio,
+ * - emits `_detach_mount(...)` when a built-in composite mount is edited or removed.
+ */
+const KNOWN_PRESETS: Record<string, KnownPresetMeta> = {
+  // Class-based presets (#350)
+  'hardware.go2.rig:Go2Base': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2:Go2Base': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2:Go2WebRtc': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2:Go2Dds': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2_mid360:Go2Mid360': {
+    defaultName: 'go2',
+    acceptsName: true,
+    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
+  },
+  'rigs.go2_mid360:Go2DdsMid360': {
+    defaultName: 'go2',
+    acceptsName: true,
+    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
+  },
+  'rigs.go2_mid360:Go2WebRtcMid360': {
+    defaultName: 'go2',
+    acceptsName: true,
+    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
+  },
+  'hardware.mid360.rig:Mid360': { defaultName: 'mid360', acceptsName: true },
+  'rigs.rover:Rover': {
+    defaultName: 'rover',
+    acceptsName: false,
+    builtinMounts: [ROVER_LIDAR_BUILTIN_MOUNT],
+  },
+  'rigs.rover:RoverBase': { defaultName: 'rover', acceptsName: false },
+  'rigs.rover:RoverBody': { defaultName: 'rover', acceptsName: false },
+  'rigs.rover:Lidar2D': { defaultName: 'lidar', acceptsName: false },
+  'rigs.rover:Camera': { defaultName: 'camera', acceptsName: false },
+  // Legacy function-factory aliases
+  'rigs.go2:go2_webrtc': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2:go2_dds': { defaultName: 'go2', acceptsName: true },
+  'rigs.go2_mid360:go2_webrtc_mid360_rig': {
+    defaultName: 'go2',
+    acceptsName: true,
+    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
+  },
+  'hardware.mid360.rig:mid360_rig': { defaultName: 'mid360', acceptsName: true },
+  'rigs.rover:make_rover': {
+    defaultName: 'rover',
+    acceptsName: false,
+    builtinMounts: [ROVER_LIDAR_BUILTIN_MOUNT],
+  },
+};
+
+function isPathKey(key: string | undefined): boolean {
+  if (!key) return false;
+  return key === 'path' || key.endsWith('_path');
+}
+
+function isUri(val: string): boolean {
+  return URI_SCHEME_RE.test(val);
+}
+
+function vec3ApproxEqual(a: Readonly<Vec3>, b: Readonly<Vec3>, eps: number): boolean {
+  return (
+    Math.abs(a[0] - b[0]) <= eps &&
+    Math.abs(a[1] - b[1]) <= eps &&
+    Math.abs(a[2] - b[2]) <= eps
+  );
+}
+
+function shallowEqualRecords(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): boolean {
+  const recA = a ?? {};
+  const recB = b ?? {};
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(recB, k)) return false;
+    if (JSON.stringify(recA[k]) !== JSON.stringify(recB[k])) return false;
+  }
+  return true;
+}
+
+function matchesBuiltinMount(mount: RigMount, builtin: PresetBuiltinMount): boolean {
+  if (mount.name !== builtin.name || mount.parent !== builtin.parent) {
+    return false;
+  }
+  if (!vec3ApproxEqual(mount.xyz, builtin.xyz, ZERO_EPS)) {
+    return false;
+  }
+  if (!vec3ApproxEqual(mount.rpy_deg, builtin.rpy_deg, RPY_EPS)) {
+    return false;
+  }
+  const child = mount.rig;
+  if (child.name !== builtin.childName) {
+    return false;
+  }
+  if (child.base.kind !== 'preset' || child.base.ref !== builtin.childRef) {
+    return false;
+  }
+  if (!shallowEqualRecords(child.base.kwargs, builtin.childKwargs)) {
+    return false;
+  }
+  if (child.frames.length > 0 || child.mounts.length > 0 || child.bounds != null) {
+    return false;
+  }
+  return true;
+}
 
 function cleanFloat(v: number): number {
   const rounded = Math.round(v * 1e6) / 1e6;
@@ -95,6 +236,23 @@ function sanitizeIdent(raw: string): string {
   return ident;
 }
 
+function formatKwargExpr(val: unknown, imports: Set<string>, key?: string): string {
+  if (typeof val === 'string' && isPathKey(key) && val.length > 0 && !isUri(val)) {
+    imports.add('from pathlib import Path');
+    return `Path(${pyStr(val)})`;
+  }
+  if (Array.isArray(val)) {
+    return `[${val.map((v) => formatKwargExpr(v, imports, key)).join(', ')}]`;
+  }
+  if (val !== null && typeof val === 'object') {
+    const entries = Object.entries(val as Record<string, unknown>)
+      .map(([k, v]) => `${pyStr(k)}: ${formatKwargExpr(v, imports, k)}`)
+      .join(', ');
+    return `{${entries}}`;
+  }
+  return pyLiteral(val);
+}
+
 function formatDriverArg(driver: DriverSpec, imports: Set<string>): string {
   if (typeof driver === 'string') {
     return pyStr(driver);
@@ -102,12 +260,7 @@ function formatDriverArg(driver: DriverSpec, imports: Set<string>): string {
   imports.add('import ribcage as rc');
   const parts: string[] = [pyStr(driver.target)];
   for (const [k, v] of Object.entries(driver.kwargs ?? {})) {
-    if (typeof v === 'string' && (k.endsWith('_path') || k === 'path')) {
-      imports.add('from pathlib import Path');
-      parts.push(`${k}=Path(${pyStr(v)})`);
-    } else {
-      parts.push(`${k}=${pyLiteral(v)}`);
-    }
+    parts.push(`${k}=${formatKwargExpr(v, imports, k)}`);
   }
   return `rc.DriverSpec(${parts.join(', ')})`;
 }
@@ -122,6 +275,7 @@ function emitRigCode(
   const base = spec.base;
   const rigName = spec.name;
   let isPreset = false;
+  const builtinMountMap = new Map<string, PresetBuiltinMount>();
 
   if (base.kind === 'preset') {
     isPreset = true;
@@ -129,23 +283,23 @@ function emitRigCode(
     const colonIdx = ref.indexOf(':');
     if (colonIdx > 0) {
       const modPath = ref.slice(0, colonIdx);
-      const fnName = ref.slice(colonIdx + 1);
-      imports.add(`from ${modPath} import ${fnName}`);
+      const clsOrFnName = ref.slice(colonIdx + 1);
+      imports.add(`from ${modPath} import ${clsOrFnName}`);
 
       const callArgs: string[] = [];
-      const defaultName = KNOWN_PRESET_DEFAULT_NAMES[ref];
-      if (defaultName !== undefined && defaultName !== rigName) {
+      const presetMeta = KNOWN_PRESETS[ref];
+      if (presetMeta?.acceptsName && presetMeta.defaultName !== rigName) {
         callArgs.push(`name=${pyStr(rigName)}`);
       }
-      for (const [k, v] of Object.entries(base.kwargs ?? {})) {
-        if (typeof v === 'string' && (k.endsWith('_path') || k === 'path')) {
-          imports.add('from pathlib import Path');
-          callArgs.push(`${k}=Path(${pyStr(v)})`);
-        } else {
-          callArgs.push(`${k}=${pyLiteral(v)}`);
+      if (presetMeta?.builtinMounts) {
+        for (const bm of presetMeta.builtinMounts) {
+          builtinMountMap.set(bm.name, bm);
         }
       }
-      lines.push(`${varName} = ${fnName}(${callArgs.join(', ')})`);
+      for (const [k, v] of Object.entries(base.kwargs ?? {})) {
+        callArgs.push(`${k}=${formatKwargExpr(v, imports, k)}`);
+      }
+      lines.push(`${varName} = ${clsOrFnName}(${callArgs.join(', ')})`);
     } else {
       imports.add('import ribcage as rc');
       lines.push(`${varName} = rc.Rig(${pyStr(rigName)}, root_link=${pyStr(spec.root_link)})`);
@@ -169,6 +323,10 @@ function emitRigCode(
       args.push(`mjcf_path=${pyStr(base.mjcf_path)}`);
     }
     lines.push(`${varName} = rc.Rig.from_urdf(${args.join(', ')})`);
+  } else if (base.kind === 'mjcf') {
+    imports.add('import ribcage as rc');
+    const args: string[] = [pyStr(base.path), `name=${pyStr(rigName)}`];
+    lines.push(`${varName} = rc.Rig.from_mjcf(${args.join(', ')})`);
   } else if (base.kind === 'primitives') {
     imports.add('import ribcage as rc');
     const bodyExprs: string[] = [];
@@ -256,6 +414,9 @@ function emitRigCode(
     if (bodyExprs.length > 0) {
       rigArgs.push(`bodies=(${bodyExprs.join(', ')},)`);
     }
+    if (base.mjcf_path) {
+      rigArgs.push(`mjcf_path=${pyStr(base.mjcf_path)}`);
+    }
     lines.push(`${varName} = rc.Rig(${rigArgs.join(', ')})`);
   }
 
@@ -273,10 +434,24 @@ function emitRigCode(
 
     const driverEntries = Object.entries(spec.drivers ?? {});
     if (driverEntries.length > 0) {
-      const formatted = driverEntries.map(
-        ([worldKey, driverVal]) => `${worldKey}=${formatDriverArg(driverVal, imports)}`,
-      );
-      lines.push(`${varName}.set_drivers(${formatted.join(', ')})`);
+      const enumDrivers: string[] = [];
+      const extraDriverLines: string[] = [];
+      for (const [worldKey, driverVal] of driverEntries) {
+        if (ENUM_DRIVER_BACKENDS.has(worldKey)) {
+          enumDrivers.push(`${worldKey}=${formatDriverArg(driverVal, imports)}`);
+        } else {
+          imports.add('import ribcage as rc');
+          const extraExpr =
+            typeof driverVal === 'string'
+              ? `rc.DriverSpec(${pyStr(driverVal)})`
+              : formatDriverArg(driverVal, imports);
+          extraDriverLines.push(`${varName}._spec_extra_drivers[${pyStr(worldKey)}] = ${extraExpr}`);
+        }
+      }
+      if (enumDrivers.length > 0) {
+        lines.push(`${varName}.set_drivers(${enumDrivers.join(', ')})`);
+      }
+      lines.push(...extraDriverLines);
     }
   }
 
@@ -291,8 +466,26 @@ function emitRigCode(
     lines.push(`${varName}.add_frame(${fArgs.join(', ')})`);
   }
 
-  // Emit child mounts recursively
+  // Emit detaches for any built-in preset mounts that were explicitly removed
+  if (builtinMountMap.size > 0) {
+    const presentMountNames = new Set(spec.mounts.map((m) => m.name));
+    for (const builtinName of builtinMountMap.keys()) {
+      if (!presentMountNames.has(builtinName)) {
+        lines.push(`${varName}._detach_mount(${pyStr(builtinName)})`);
+      }
+    }
+  }
+
+  // Emit child mounts recursively (skipping unmodified built-in preset mounts)
   for (const mount of spec.mounts) {
+    const builtin = builtinMountMap.get(mount.name);
+    if (builtin) {
+      if (matchesBuiltinMount(mount, builtin)) {
+        continue;
+      }
+      lines.push(`${varName}._detach_mount(${pyStr(mount.name)})`);
+    }
+
     counter.value += 1;
     const childVar = `${sanitizeIdent(mount.name)}_${counter.value}`;
     emitRigCode(mount.rig, childVar, imports, lines, counter);

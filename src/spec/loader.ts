@@ -333,6 +333,10 @@ function parseBase(raw: unknown, path: string, rootLink: string): RigBase {
         ...(mjcf_path !== undefined ? { mjcf_path } : {}),
       };
     }
+    case 'mjcf': {
+      const mjcfPath = parseNonEmptyString(raw.path, `${path}.path`);
+      return { kind: 'mjcf', path: mjcfPath };
+    }
     case 'primitives': {
       if (!Array.isArray(raw.bodies)) {
         throw new RigSpecError(`${path}.bodies must be an array`);
@@ -349,11 +353,16 @@ function parseBase(raw: unknown, path: string, rootLink: string): RigBase {
         }
         joints = raw.joints.map((j, i) => parseJointSpec(j, `${path}.joints[${i}]`));
       }
+      const mjcf_path =
+        raw.mjcf_path !== undefined
+          ? parseNonEmptyString(raw.mjcf_path, `${path}.mjcf_path`)
+          : undefined;
       return {
         kind: 'primitives',
         bodies,
         ...(links !== undefined ? { links } : {}),
         ...(joints !== undefined ? { joints } : {}),
+        ...(mjcf_path !== undefined ? { mjcf_path } : {}),
       };
     }
     default:

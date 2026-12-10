@@ -90,10 +90,15 @@ export type RigBase =
       mjcf_path?: string;
     }
   | {
+      kind: 'mjcf';
+      path: string;
+    }
+  | {
       kind: 'primitives';
       bodies: PrimitiveBodySpec[];
       links?: string[];
       joints?: JointSpec[];
+      mjcf_path?: string;
     };
 
 export interface RigFrame {

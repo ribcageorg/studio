@@ -81,8 +81,13 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
     }
   });
 
-  it('preserves structured { target, kwargs } drivers, optional contract ports, and canonical primitiveBodySpec', () => {
+  it('preserves structured { target, kwargs } drivers, optional contract ports, and class-based preset refs', () => {
     const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+    expect(mid360.base).toEqual({
+      kind: 'preset',
+      ref: 'hardware.mid360.rig:Mid360',
+      urdf_ref: 'hardware/mid360/data/urdf/mid360.urdf',
+    });
     expect(mid360.drivers?.mujoco).toEqual({
       target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
       kwargs: { hz: 10.0 },
@@ -91,19 +96,44 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
     expect(formatDriverKwargs(mid360.drivers?.mujoco)).toBe('hz=10');
 
     const go2 = loadCatalogSpecFromDisk('go2_webrtc.rig.json');
+    expect(go2.base).toEqual({
+      kind: 'preset',
+      ref: 'rigs.go2:Go2WebRtc',
+      catalog_id: 'go2',
+    });
     expect(go2.contract?.ref).toBe('hardware.go2.contracts:Go2WebRtcContract');
     const frontCamPort = go2.contract?.outputs.find((o) => o.port === 'front_camera');
     expect(frontCamPort?.optional).toBe(true);
 
+    const go2Mid = loadCatalogSpecFromDisk('go2_webrtc_mid360.rig.json');
+    expect(go2Mid.base).toEqual({
+      kind: 'preset',
+      ref: 'rigs.go2_mid360:Go2WebRtcMid360',
+      catalog_id: 'go2',
+    });
+    expect(go2Mid.mounts[0]?.rig.base).toEqual({
+      kind: 'preset',
+      ref: 'hardware.mid360.rig:Mid360',
+      kwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
+      urdf_ref: 'hardware/mid360/data/urdf/mid360.urdf',
+    });
+
     const rover = loadCatalogSpecFromDisk('rover.rig.json');
-    expect(rover.base.kind).toBe('primitives');
-    if (rover.base.kind === 'primitives') {
-      expect(rover.base.bodies.length).toBe(2);
-      const firstBody = rover.base.bodies[0]!;
-      expect('shape' in firstBody).toBe(true);
-    }
+    expect(rover.base).toEqual({
+      kind: 'preset',
+      ref: 'rigs.rover:Rover',
+    });
+    expect(rover.mounts[0]?.rig.base).toEqual({
+      kind: 'preset',
+      ref: 'rigs.rover:Lidar2D',
+    });
+    expect(rover.mounts[0]?.rig.contract?.ref).toBe('hardware.rover.contract:Lidar2DContract');
+    expect(rover.mounts[0]?.rig.drivers?.mujoco).toEqual({
+      target: 'hardware.rover.mujoco:MujocoLidar2D',
+      kwargs: { hz: 10.0, max_range: 12.0, rays: 72 },
+    });
     const exportedRover = JSON.parse(serializeRigSpecJson(rover)) as RigSpec;
-    expect(exportedRover.base.kind).toBe('primitives');
+    expect(exportedRover.base).toEqual({ kind: 'preset', ref: 'rigs.rover:Rover' });
     expect(exportedRover.mounts[0]?.rig.name).toBe('lidar');
   });
 });
@@ -306,7 +336,46 @@ describe('Composed Contract & Drivers aggregation', () => {
 });
 
 describe('Deterministic Python codegen (Copy as Python)', () => {
-  it('emits clean idiomatic Ribcage Python for composed Go2 + custom TF frame + Mid-360', () => {
+  it('emits exact class-based Python matching ribcage #350 across all starter presets', () => {
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('go2_webrtc.rig.json'))).toBe(
+      'from rigs.go2 import Go2WebRtc\n\nrig = Go2WebRtc()\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('go2_dds.rig.json'))).toBe(
+      'from rigs.go2 import Go2Dds\n\nrig = Go2Dds()\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('mid360.rig.json'))).toBe(
+      'from hardware.mid360.rig import Mid360\n\nrig = Mid360()\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('go2_webrtc_mid360.rig.json'))).toBe(
+      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('rover.rig.json'))).toBe(
+      'from rigs.rover import Rover\n\nrig = Rover()\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('piper.rig.json'))).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.piper)\n',
+    );
+    expect(generateRigPythonCode(loadCatalogSpecFromDisk('panda.rig.json'))).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.panda)\n',
+    );
+
+    const go2BaseSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: { kind: 'preset', ref: 'hardware.go2.rig:Go2Base', catalog_id: 'go2' },
+      frames: [],
+      mounts: [],
+    };
+    expect(generateRigPythonCode(go2BaseSpec)).toBe(
+      'from hardware.go2.rig import Go2Base\n\nrig = Go2Base()\n',
+    );
+    expect(generateRigPythonCode({ ...go2BaseSpec, name: 'dog_alpha' })).toBe(
+      'from hardware.go2.rig import Go2Base\n\nrig = Go2Base(name="dog_alpha")\n',
+    );
+  });
+
+  it('emits clean idiomatic Ribcage Python for composed Go2WebRtc + custom TF frame + Mid360', () => {
     const go2 = loadCatalogSpecFromDisk('go2_webrtc.rig.json');
     const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
     const withFrame = addCustomFrame(go2, {
@@ -324,13 +393,13 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
 
     const code = generateRigPythonCode(composed);
     expect(code).toContain('from ribcage.msgs import Transform');
-    expect(code).toContain('from rigs.go2 import go2_webrtc');
-    expect(code).toContain('from hardware.mid360.rig import mid360_rig');
-    expect(code).toContain('rig = go2_webrtc()');
+    expect(code).toContain('from rigs.go2 import Go2WebRtc');
+    expect(code).toContain('from hardware.mid360.rig import Mid360');
+    expect(code).toContain('rig = Go2WebRtc()');
     expect(code).toContain(
       'rig.add_frame("lidar_bracket", parent="front_camera", transform=Transform.from_xyz(x=-0.072, z=0.095))',
     );
-    expect(code).toContain('lidar_1 = mid360_rig()');
+    expect(code).toContain('lidar_1 = Mid360()');
     expect(code).toContain(
       'rig.attach(lidar_1, parent="lidar_bracket", name="lidar", transform=Transform.from_xyz(z=0.015) * Transform.from_rpy(pitch=60.0, degrees=True))',
     );
@@ -338,12 +407,102 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(generateRigPythonCode(composed)).toBe(code);
   });
 
-  it('emits rc.Rig.from_urdf(robots.piper) for catalog base rigs', () => {
-    const piper = loadCatalogSpecFromDisk('piper.rig.json');
-    const code = generateRigPythonCode(piper);
-    expect(code).toContain('import ribcage as rc');
-    expect(code).toContain('from ribcage import robots');
-    expect(code).toContain('rig = rc.Rig.from_urdf(robots.piper)');
+  it('detaches and re-attaches built-in composite mounts when edited or removed on Go2WebRtcMid360 and Rover', () => {
+    const go2Mid = loadCatalogSpecFromDisk('go2_webrtc_mid360.rig.json');
+    const movedGo2Mid: RigSpec = structuredClone(go2Mid);
+    movedGo2Mid.mounts[0]!.xyz = [-0.05, 0, 0.12];
+
+    const movedCode = generateRigPythonCode(movedGo2Mid);
+    expect(movedCode).toContain('from pathlib import Path');
+    expect(movedCode).toContain('from ribcage.msgs import Transform');
+    expect(movedCode).toContain('from hardware.mid360.rig import Mid360');
+    expect(movedCode).toContain('from rigs.go2_mid360 import Go2WebRtcMid360');
+    expect(movedCode).toContain('rig = Go2WebRtcMid360()');
+    expect(movedCode).toContain('rig._detach_mount("lidar")');
+    expect(movedCode).toContain(
+      'lidar_1 = Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz"))',
+    );
+    expect(movedCode).toContain(
+      'rig.attach(lidar_1, parent="front_camera", name="lidar", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
+    );
+
+    const detachedGo2Mid = removeMount(go2Mid, 'lidar');
+    expect(generateRigPythonCode(detachedGo2Mid)).toBe(
+      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\nrig._detach_mount("lidar")\n',
+    );
+
+    const rover = loadCatalogSpecFromDisk('rover.rig.json');
+    const movedRover: RigSpec = structuredClone(rover);
+    movedRover.mounts[0]!.xyz = [0.1, 0, 0.2];
+    const movedRoverCode = generateRigPythonCode(movedRover);
+    expect(movedRoverCode).toContain('from rigs.rover import Lidar2D');
+    expect(movedRoverCode).toContain('from rigs.rover import Rover');
+    expect(movedRoverCode).toContain('rig = Rover()');
+    expect(movedRoverCode).toContain('rig._detach_mount("lidar")');
+    expect(movedRoverCode).toContain('lidar_1 = Lidar2D()');
+    expect(movedRoverCode).toContain(
+      'rig.attach(lidar_1, parent="base_link", name="lidar", transform=Transform.from_xyz(x=0.1, z=0.2))',
+    );
+  });
+
+  it('supports mjcf bases, primitive mjcf_path, and nested depth-2 sub-rig mounts', () => {
+    const mjcfSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'mjcf_bot',
+      root_link: 'trunk',
+      base: { kind: 'mjcf', path: 'robots/bot.xml' },
+      frames: [],
+      mounts: [],
+    };
+    expect(generateRigPythonCode(mjcfSpec)).toBe(
+      'import ribcage as rc\n\nrig = rc.Rig.from_mjcf("robots/bot.xml", name="mjcf_bot")\n',
+    );
+
+    const primWithMjcf: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'custom_rover',
+      root_link: 'base_link',
+      base: {
+        kind: 'primitives',
+        links: ['base_link'],
+        bodies: [{ link: 'base_link', shape: { kind: 'box', size: [0.4, 0.3, 0.2] } }],
+        mjcf_path: 'robots/custom_rover.xml',
+      },
+      frames: [],
+      mounts: [],
+    };
+    const primCode = generateRigPythonCode(primWithMjcf);
+    expect(primCode).toContain('mjcf_path="robots/custom_rover.xml"');
+
+    const go2Dds = loadCatalogSpecFromDisk('go2_dds.rig.json');
+    const rover = loadCatalogSpecFromDisk('rover.rig.json');
+    const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+    const roverWithTopMid = attachSubRig(rover, mid360, {
+      name: 'top_mid360',
+      parent: 'base_link',
+      xyz: [0, 0, 0.25] as Vec3,
+      rpy_deg: [0, 0, 0] as Vec3,
+    }).spec;
+    const nested = attachSubRig(go2Dds, roverWithTopMid, {
+      name: 'payload',
+      parent: 'base',
+      xyz: [0, 0, 0.15] as Vec3,
+      rpy_deg: [0, 0, 0] as Vec3,
+    }).spec;
+
+    const nestedCode = generateRigPythonCode(nested);
+    expect(nestedCode).toContain('from rigs.go2 import Go2Dds');
+    expect(nestedCode).toContain('from rigs.rover import Rover');
+    expect(nestedCode).toContain('from hardware.mid360.rig import Mid360');
+    expect(nestedCode).toContain('rig = Go2Dds()');
+    expect(nestedCode).toContain('payload_1 = Rover()');
+    expect(nestedCode).toContain('top_mid360_2 = Mid360()');
+    expect(nestedCode).toContain(
+      'payload_1.attach(top_mid360_2, parent="base_link", name="top_mid360", transform=Transform.from_xyz(z=0.25))',
+    );
+    expect(nestedCode).toContain(
+      'rig.attach(payload_1, parent="base", name="payload", transform=Transform.from_xyz(z=0.15))',
+    );
   });
 });
 

@@ -110,7 +110,7 @@ describe('RibcageFlowGraph world tab switching & declarative embedding', () => {
       schema_version: 'rig.spec.v1' as const,
       name: 'go2',
       root_link: 'base',
-      base: { kind: 'preset' as const, ref: 'rigs.go2:go2_webrtc', catalog_id: 'go2' },
+      base: { kind: 'preset' as const, ref: 'rigs.go2_mid360:Go2WebRtcMid360', catalog_id: 'go2' },
       frames: [],
       mounts: [
         {
@@ -124,7 +124,7 @@ describe('RibcageFlowGraph world tab switching & declarative embedding', () => {
             root_link: 'mid360_base',
             base: {
               kind: 'preset' as const,
-              ref: 'hardware.mid360.rig:mid360_rig',
+              ref: 'hardware.mid360.rig:Mid360',
               kwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
             },
             frames: [],

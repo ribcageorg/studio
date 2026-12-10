@@ -113,6 +113,15 @@
       "minItems": 3,
       "maxItems": 3
     },
+    "positiveVec3": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0.0
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
     "rgba": {
       "type": "array",
       "items": {
@@ -134,7 +143,7 @@
             "ref": {
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "Importable factory reference `module.path:factory_fn` (e.g. `rigs.go2:go2_webrtc`)."
+              "description": "Importable rig class or factory reference `module.path:ClassName` (e.g. `rigs.go2:Go2WebRtc`)."
             },
             "kwargs": {
               "type": "object",
@@ -190,6 +199,19 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "mjcf" },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Local filesystem path (absolute or repo-relative) to a MuJoCo MJCF XML file."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["kind", "bodies"],
           "properties": {
             "kind": { "const": "primitives" },
@@ -207,6 +229,11 @@
               "type": "array",
               "items": { "$ref": "#/$defs/primitiveBodySpec" },
               "description": "Primitive `RigBody` (`Box`, `Cylinder`, `Sphere`) definitions."
+            },
+            "mjcf_path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional associated MuJoCo MJCF XML path."
             }
           }
         }
@@ -241,7 +268,7 @@
           "required": ["kind", "size"],
           "properties": {
             "kind": { "const": "box" },
-            "size": { "$ref": "#/$defs/vec3" },
+            "size": { "$ref": "#/$defs/positiveVec3" },
             "xyz": { "$ref": "#/$defs/vec3" },
             "rpy_deg": { "$ref": "#/$defs/vec3" },
             "rgba": { "$ref": "#/$defs/rgba" },
@@ -418,7 +445,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["glb", "center", "bounds"],
-      "description": "Exported viewer bundle asset metadata. Named-link-node guarantee: the referenced `.glb` preserves a hierarchical glTF 2.0 scene graph of named nodes matching every link in the rig (`base`, `front_camera`, `Head_upper`, `FL_calf`, `mid360_base`, `mid360_link`, etc.) with exact FK link transforms at the exported `pose`, parented under the coordinate-frame root node (`ros_z_up_to_gltf_y_up` when `coordinate_system == \"gltf_y_up\"`). Visual meshes are attached on or beneath their owning link node so visual builders can highlight individual links and attach custom TF frames or child rigs directly to any link node.",
+      "description": "Exported viewer bundle asset metadata. Named-link-node guarantee: the referenced `.glb` preserves a pure glTF 2.0 Y-up hierarchical scene graph of named nodes matching every link in the rig (`base`, `front_camera`, `Head_upper`, `FL_calf`, `mid360_base`, `mid360_link`, etc.) with no wrapper root node. When `coordinate_system == \"gltf_y_up\"`, mesh vertices/normals are rotated directly via `C = Rx(-90 deg)` (`(x, y, z)_ros -> (x, z, -y)_gltf`) and every link/visual node's local TRS transform is conjugated (`C * T_ros * C^-1`: translation `(tx, tz, -ty)`, quaternion `(qx, qz, -qy, qw)`, scale `(sx, sz, sy)`). Thus every link node `L` has exact world matrix `C * T_ros(L) * C^-1`, so attaching a child rig via `M_link * (C * T_mount * C^-1)` yields exact `C * (T_link * T_mount) * C^-1` with zero double-rotation. Visual meshes are attached on or beneath their owning link node so visual builders can highlight individual links and attach custom TF frames or child rigs directly to any link node.",
       "properties": {
         "glb": {
           "type": "string",

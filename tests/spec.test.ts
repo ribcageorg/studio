@@ -161,14 +161,14 @@ describe('rig.spec.v1 loader & validator', () => {
     expect(formatDriverModule(undefined)).toBe('no driver bound for world');
   });
 
-  it('validates canonical preset, catalog, urdf, and primitives bases plus legacy fallbacks', () => {
+  it('validates canonical preset, catalog, urdf, mjcf, and primitives bases plus legacy fallbacks', () => {
     const presetSpec = validateRigSpec({
       schema_version: 'rig.spec.v1',
       name: 'go2',
       root_link: 'base',
       base: {
         kind: 'preset',
-        ref: 'rigs.go2:go2_webrtc',
+        ref: 'rigs.go2:Go2WebRtc',
         kwargs: { standing: true },
         catalog_id: 'go2',
         urdf_ref: 'hardware/go2/go2.urdf',
@@ -180,7 +180,7 @@ describe('rig.spec.v1 loader & validator', () => {
     });
     expect(presetSpec.base).toEqual({
       kind: 'preset',
-      ref: 'rigs.go2:go2_webrtc',
+      ref: 'rigs.go2:Go2WebRtc',
       kwargs: { standing: true },
       catalog_id: 'go2',
       urdf_ref: 'hardware/go2/go2.urdf',
@@ -190,9 +190,9 @@ describe('rig.spec.v1 loader & validator', () => {
       schema_version: 'rig.spec.v1',
       name: 'go2_legacy',
       root_link: 'base',
-      base: { kind: 'preset', preset: 'rigs.go2:go2_webrtc' },
+      base: { kind: 'preset', preset: 'rigs.go2:Go2WebRtc' },
     });
-    expect(legacyPreset.base).toEqual({ kind: 'preset', ref: 'rigs.go2:go2_webrtc' });
+    expect(legacyPreset.base).toEqual({ kind: 'preset', ref: 'rigs.go2:Go2WebRtc' });
 
     const catalogSpec = validateRigSpec({
       schema_version: 'rig.spec.v1',
@@ -228,6 +228,20 @@ describe('rig.spec.v1 loader & validator', () => {
       mjcf_path: 'robots/arm.xml',
     });
 
+    const mjcfSpec = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'mjcf_bot',
+      root_link: 'trunk',
+      base: {
+        kind: 'mjcf',
+        path: 'robots/bot.xml',
+      },
+    });
+    expect(mjcfSpec.base).toEqual({
+      kind: 'mjcf',
+      path: 'robots/bot.xml',
+    });
+
     const primSpec = validateRigSpec({
       schema_version: 'rig.spec.v1',
       name: 'rover',
@@ -235,6 +249,7 @@ describe('rig.spec.v1 loader & validator', () => {
       base: {
         kind: 'primitives',
         links: ['base', 'wheel_fl'],
+        mjcf_path: 'robots/rover.xml',
         joints: [
           {
             name: 'wheel_fl_joint',
@@ -294,6 +309,7 @@ describe('rig.spec.v1 loader & validator', () => {
     expect(primSpec.base.kind).toBe('primitives');
     if (primSpec.base.kind === 'primitives') {
       expect(primSpec.base.links).toEqual(['base', 'wheel_fl']);
+      expect(primSpec.base.mjcf_path).toBe('robots/rover.xml');
       expect(primSpec.base.joints).toHaveLength(1);
       expect(primSpec.base.bodies).toHaveLength(3);
       expect(primSpec.base.bodies[0]!.shape).toMatchObject({ kind: 'box', size: [0.5, 0.3, 0.1] });
@@ -337,7 +353,7 @@ describe('rig.spec.v1 loader & validator', () => {
         root_link: 'base',
         base: {
           kind: 'preset',
-          ref: 'rigs.go2:go2_webrtc',
+          ref: 'rigs.go2_mid360:Go2WebRtcMid360',
           catalog_id: 'go2',
         },
         frames: [],
@@ -353,7 +369,7 @@ describe('rig.spec.v1 loader & validator', () => {
               root_link: 'mid360_base',
               base: {
                 kind: 'preset',
-                ref: 'hardware.mid360.rig:mid360_rig',
+                ref: 'hardware.mid360.rig:Mid360',
                 kwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
                 urdf_ref: 'hardware/mid360/data/urdf/mid360.urdf',
               },
@@ -444,6 +460,69 @@ describe('rig.spec.v1 loader & validator', () => {
       kwargs: { hz: 10.0, occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
     });
     expect(lidarRig.assets?.glb).toBe('https://docs.ribcage.dev/assets/go2/go2_lidar.glb');
+  });
+
+  it('parses every starter catalog entry from public/catalog/catalog.json and matches schema & metadata', () => {
+    const catalogDir = path.resolve(__dirname, '../public/catalog');
+    const catalogDoc = JSON.parse(
+      fs.readFileSync(path.join(catalogDir, 'catalog.json'), 'utf-8'),
+    ) as {
+      schema_version: string;
+      entries: Array<{
+        id: string;
+        spec: string;
+        glb: string;
+        glb_bytes: number;
+        source_hash: string;
+        link_count: number;
+        mount_count: number;
+      }>;
+    };
+
+    const schemaDoc = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../schemas/rig.spec.v1.schema.json'), 'utf-8'),
+    ) as {
+      $defs?: {
+        baseDescriptor?: { oneOf?: Array<{ properties?: { kind?: { const?: string } } }> };
+      };
+    };
+    const schemaBaseKinds = new Set(
+      (schemaDoc.$defs?.baseDescriptor?.oneOf ?? [])
+        .map((opt) => opt.properties?.kind?.const)
+        .filter((k): k is string => typeof k === 'string'),
+    );
+    expect(schemaBaseKinds).toEqual(new Set(['preset', 'catalog', 'urdf', 'mjcf', 'primitives']));
+
+    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(7);
+    const presetRefPattern = /^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$/;
+
+    for (const entry of catalogDoc.entries) {
+      const specPath = path.join(catalogDir, entry.spec);
+      const glbPath = path.join(catalogDir, entry.glb);
+      expect(fs.existsSync(specPath)).toBe(true);
+      expect(fs.existsSync(glbPath)).toBe(true);
+      expect(fs.statSync(glbPath).size).toBe(entry.glb_bytes);
+
+      const spec = parseRigSpecJson(fs.readFileSync(specPath, 'utf-8'));
+      expect(spec.schema_version).toBe('rig.spec.v1');
+      expect(schemaBaseKinds.has(spec.base.kind)).toBe(true);
+      if (spec.base.kind === 'preset') {
+        expect(spec.base.ref).toMatch(presetRefPattern);
+      }
+      expect(spec.assets?.glb).toBe(entry.glb);
+      expect(spec.assets?.source_hash).toBe(entry.source_hash);
+      expect(spec.assets?.link_nodes?.length).toBe(entry.link_count);
+      expect(spec.mounts.length).toBe(entry.mount_count);
+
+      for (const mount of spec.mounts) {
+        if (mount.rig.assets?.glb) {
+          expect(fs.existsSync(path.join(catalogDir, mount.rig.assets.glb))).toBe(true);
+        }
+        if (mount.rig.base.kind === 'preset') {
+          expect(mount.rig.base.ref).toMatch(presetRefPattern);
+        }
+      }
+    }
   });
 });
 
