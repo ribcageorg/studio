@@ -92,17 +92,39 @@ export interface StudioAppOptions {
   fetchImpl?: typeof fetch;
 }
 
-let cachedBlankDragImage: HTMLCanvasElement | null = null;
+const BLANK_DRAG_GIF_DATA_URI =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-function getBlankDragImage(): HTMLCanvasElement | null {
+let cachedBlankDragImage: HTMLImageElement | null = null;
+
+export function getBlankDragImage(): HTMLImageElement | null {
   if (typeof document === 'undefined') return null;
   if (!cachedBlankDragImage) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1;
-    canvas.height = 1;
-    cachedBlankDragImage = canvas;
+    const img = document.createElement('img');
+    img.width = 1;
+    img.height = 1;
+    img.alt = '';
+    img.src = BLANK_DRAG_GIF_DATA_URI;
+    if (typeof img.decode === 'function') {
+      void img.decode().catch(() => {});
+    }
+    cachedBlankDragImage = img;
   }
   return cachedBlankDragImage;
+}
+
+const CATALOG_DRAG_THRESHOLD_PX = 4;
+
+interface ActivePointerCatalogDrag {
+  entry: CatalogEntry;
+  cardEl: HTMLElement;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  lastClientX: number;
+  lastClientY: number;
+  lastAltKey: boolean;
+  activated: boolean;
 }
 
 const RENDER_STYLE_STORAGE_KEY = 'ribcage.studio.renderStyle';
@@ -153,6 +175,8 @@ export class RibcageStudioApp {
   private catalogSearchQuery = '';
   private catalogCategory = 'all';
   private activeDragCatalogId: string | null = null;
+  private pointerCatalogDrag: ActivePointerCatalogDrag | null = null;
+  private destroyed = false;
   private readonly catalogLoader: CatalogSpecLoader;
   private readonly loadingCatalogIds = new Map<string, string>();
   private baseLoadSeq = 0;
@@ -406,6 +430,9 @@ export class RibcageStudioApp {
         getActiveDragCatalogId: () => this.activeDragCatalogId,
         getActiveDragCatalogSpec: () =>
           this.activeDragCatalogId ? this.catalogLoader.getCached(this.activeDragCatalogId) : null,
+        onCancelCatalogDrag: () => {
+          this.endPointerCatalogDrag();
+        },
         isModalOpen: () => this.modalMode !== null,
       },
     });
@@ -428,6 +455,7 @@ export class RibcageStudioApp {
 
     this.root.append(toolbar, workspace, this.modalRootEl, this.toastEl);
     this.syncToolbarButtons();
+    getBlankDragImage();
   }
 
   private bindGlobalShortcuts(): void {
@@ -447,6 +475,15 @@ export class RibcageStudioApp {
           this.closeModal();
           return;
         }
+        if (this.pointerCatalogDrag) {
+          const wasActivated = this.pointerCatalogDrag.activated;
+          this.cancelPointerCatalogDrag();
+          if (wasActivated) {
+            e.preventDefault();
+            return;
+          }
+        }
+        if (e.defaultPrevented) return;
         if (isTextInput) return;
         if (this.viewport.isWireConnectActive()) {
           e.preventDefault();
@@ -1496,19 +1533,182 @@ export class RibcageStudioApp {
     this.catalogResultsEl.scrollTop = prevScrollTop;
   }
 
+  private prewarmCatalogEntry(entry: CatalogEntry): void {
+    if (!this.catalog || isLazyCatalogEntry(entry)) return;
+    const cached = this.catalogLoader.getCached(entry.id);
+    if (cached) {
+      this.viewport.prewarmCatalogSpec(cached);
+      if (this.activeDragCatalogId === entry.id) {
+        this.viewport.notifyCatalogDragSpecReady(entry.id, cached);
+      }
+      return;
+    }
+    void this.catalogLoader
+      .load(this.catalog, entry)
+      .then((spec) => {
+        if (this.destroyed) return;
+        this.viewport.prewarmCatalogSpec(spec);
+        if (this.activeDragCatalogId === entry.id) {
+          this.viewport.notifyCatalogDragSpecReady(
+            entry.id,
+            this.catalogLoader.getCached(entry.id) ?? spec,
+          );
+        }
+      })
+      .catch(() => {
+        // Speculative pre-warm never surfaces error toasts
+      });
+  }
+
+  private setCatalogDragBodyState(active: boolean): void {
+    this.root.classList.toggle('is-catalog-dragging', active);
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('is-catalog-dragging', active);
+    }
+    if (active && typeof window !== 'undefined') {
+      try {
+        window.getSelection?.()?.removeAllRanges();
+      } catch {
+        // Ignore selection errors in headless/jsdom
+      }
+    }
+  }
+
+  private beginPointerCatalogDrag(
+    entry: CatalogEntry,
+    cardEl: HTMLElement,
+    e: PointerEvent,
+  ): void {
+    this.endPointerCatalogDrag();
+    this.pointerCatalogDrag = {
+      entry,
+      cardEl,
+      pointerId: typeof e.pointerId === 'number' ? e.pointerId : 0,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
+      lastAltKey: e.altKey,
+      activated: false,
+    };
+    window.addEventListener('pointermove', this.handleWindowCatalogPointerMove);
+    window.addEventListener('pointerup', this.handleWindowCatalogPointerUp);
+    window.addEventListener('pointercancel', this.handleWindowCatalogPointerCancel);
+    window.addEventListener('blur', this.handleWindowCatalogBlur);
+  }
+
+  private readonly handleWindowCatalogPointerMove = (e: PointerEvent): void => {
+    const drag = this.pointerCatalogDrag;
+    const pointerId = typeof e.pointerId === 'number' ? e.pointerId : 0;
+    if (!drag || pointerId !== drag.pointerId) return;
+
+    drag.lastClientX = e.clientX;
+    drag.lastClientY = e.clientY;
+    drag.lastAltKey = e.altKey;
+
+    if (!drag.activated) {
+      const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+      if (dist <= CATALOG_DRAG_THRESHOLD_PX) return;
+      drag.activated = true;
+      this.activeDragCatalogId = drag.entry.id;
+      drag.cardEl.classList.add('is-dragging');
+      this.setCatalogDragBodyState(true);
+      this.prewarmCatalogEntry(drag.entry);
+    }
+
+    if (this.viewport.isClientPointInside(e.clientX, e.clientY)) {
+      this.viewport.updatePointerCatalogDrag({
+        catalogId: drag.entry.id,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        altKey: e.altKey,
+        spec: this.catalogLoader.getCached(drag.entry.id),
+      });
+    } else {
+      this.viewport.suspendPointerCatalogDrag();
+    }
+  };
+
+  private readonly handleWindowCatalogPointerUp = (e: PointerEvent): void => {
+    const drag = this.pointerCatalogDrag;
+    const pointerId = typeof e.pointerId === 'number' ? e.pointerId : 0;
+    if (!drag || pointerId !== drag.pointerId) return;
+
+    const wasActivated = drag.activated;
+    const entry = drag.entry;
+    const isInside = wasActivated && this.viewport.isClientPointInside(e.clientX, e.clientY);
+
+    if (wasActivated && isInside) {
+      this.viewport.commitPointerCatalogDrag({
+        catalogId: entry.id,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        altKey: e.altKey,
+        spec: this.catalogLoader.getCached(entry.id),
+      });
+    } else if (wasActivated) {
+      this.viewport.cancelCatalogDrag();
+    }
+
+    this.endPointerCatalogDrag();
+  };
+
+  private readonly handleWindowCatalogPointerCancel = (e: PointerEvent): void => {
+    const drag = this.pointerCatalogDrag;
+    const pointerId = typeof e.pointerId === 'number' ? e.pointerId : 0;
+    if (!drag || pointerId !== drag.pointerId) return;
+    this.cancelPointerCatalogDrag();
+  };
+
+  private readonly handleWindowCatalogBlur = (): void => {
+    if (!this.pointerCatalogDrag) return;
+    this.cancelPointerCatalogDrag();
+  };
+
+  private cancelPointerCatalogDrag(): void {
+    const wasActivated = Boolean(this.pointerCatalogDrag?.activated);
+    this.endPointerCatalogDrag();
+    if (wasActivated) {
+      this.viewport.cancelCatalogDrag();
+    }
+  }
+
+  private endPointerCatalogDrag(): void {
+    const drag = this.pointerCatalogDrag;
+    this.pointerCatalogDrag = null;
+    if (drag) {
+      drag.cardEl.classList.remove('is-dragging');
+    }
+    for (const el of Array.from(this.root.querySelectorAll('.studio-catalog-card.is-dragging'))) {
+      el.classList.remove('is-dragging');
+    }
+    this.activeDragCatalogId = null;
+    this.setCatalogDragBodyState(false);
+    window.removeEventListener('pointermove', this.handleWindowCatalogPointerMove);
+    window.removeEventListener('pointerup', this.handleWindowCatalogPointerUp);
+    window.removeEventListener('pointercancel', this.handleWindowCatalogPointerCancel);
+    window.removeEventListener('blur', this.handleWindowCatalogBlur);
+  }
+
   private buildCatalogCard(entry: CatalogEntry, isAttachable: boolean): HTMLElement {
     const isLazy = isLazyCatalogEntry(entry);
     const isLoading = this.loadingCatalogIds.has(entry.id);
+    const isDragging =
+      Boolean(this.pointerCatalogDrag?.activated) &&
+      this.pointerCatalogDrag?.entry.id === entry.id;
     const cardClasses = [
       'studio-catalog-card',
       isAttachable ? 'is-sensor' : '',
       isLazy ? 'is-lazy' : '',
       isLoading ? 'is-loading' : '',
+      isDragging ? 'is-dragging' : '',
     ]
       .filter(Boolean)
       .join(' ');
     const card = createEl('article', cardClasses);
-    card.draggable = !isLoading;
+    // Pointer-event dragging renders the live 3D model directly in the viewport without
+    // letting browsers screenshot or drag a ghost copy of the HTML card element.
+    card.draggable = false;
     card.setAttribute('data-catalog-id', entry.id);
     if (isLazy) {
       card.setAttribute('data-catalog-lazy', 'true');
@@ -1517,18 +1717,31 @@ export class RibcageStudioApp {
       card.setAttribute('data-catalog-loading', 'true');
     }
 
+    card.addEventListener('pointerenter', () => {
+      this.prewarmCatalogEntry(entry);
+    });
+
+    card.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (this.modalMode !== null) return;
+      if (this.loadingCatalogIds.has(entry.id)) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, a, input, select, textarea')) {
+        return;
+      }
+      e.preventDefault();
+      this.prewarmCatalogEntry(entry);
+      this.beginPointerCatalogDrag(entry, card, e);
+    });
+
+    // Backward-compatible synthetic HTML5 drag handler (never triggered natively since draggable=false)
     card.addEventListener('dragstart', (e) => {
       if (this.loadingCatalogIds.has(entry.id)) {
         e.preventDefault();
         return;
       }
       this.activeDragCatalogId = entry.id;
-      // Only speculatively prefetch already-materialized entries on dragstart;
-      // defer lazy on-demand robots until drop so errors surface cleanly and
-      // cancelled drags never trigger remote decimation.
-      if (this.catalog && !isLazyCatalogEntry(entry) && !this.catalogLoader.hasCached(entry.id)) {
-        void this.catalogLoader.load(this.catalog, entry).catch(() => {});
-      }
+      this.prewarmCatalogEntry(entry);
       if (e.dataTransfer) {
         e.dataTransfer.setData(STUDIO_CATALOG_MIME, entry.id);
         e.dataTransfer.setData('text/plain', entry.id);
@@ -1543,7 +1756,7 @@ export class RibcageStudioApp {
     });
     card.addEventListener('dragend', () => {
       this.activeDragCatalogId = null;
-      this.viewport.setSnapPreviewActive(false);
+      this.viewport.cancelCatalogDrag();
     });
 
     const head = createEl('div', 'studio-catalog-head');
@@ -2970,6 +3183,8 @@ export class RibcageStudioApp {
   }
 
   public destroy(): void {
+    this.destroyed = true;
+    this.endPointerCatalogDrag();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;

@@ -473,6 +473,27 @@ body {
   cursor: progress;
 }
 
+.studio-catalog-card.is-dragging {
+  border-color: var(--rc-primary);
+  border-left-color: var(--rc-primary);
+  background: var(--rc-primary-tint);
+  box-shadow: inset 2px 0 0 var(--rc-primary);
+  opacity: 0.72;
+  cursor: grabbing;
+}
+
+body.is-catalog-dragging,
+.studio-shell.is-catalog-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+
+body.is-catalog-dragging *,
+.studio-shell.is-catalog-dragging * {
+  cursor: grabbing !important;
+}
+
 .studio-catalog-head {
   display: flex;
   align-items: baseline;

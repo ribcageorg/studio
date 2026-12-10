@@ -16,6 +16,7 @@ import {
   buildLineArtRigVisual,
   createStudioLightingRig,
   DEFAULT_RIG_RENDER_STYLE,
+  prewarmGlbAsset,
   RIG_RENDER_STYLES,
   type LineArtRigVisual,
   type RigHighlightState,
@@ -107,6 +108,7 @@ export interface StudioViewportCallbacks {
   onConnectError?: (message: string) => void;
   getActiveDragCatalogId?: () => string | null;
   getActiveDragCatalogSpec?: () => RigSpec | null;
+  onCancelCatalogDrag?: () => void;
   isModalOpen?: () => boolean;
 }
 
@@ -171,6 +173,7 @@ interface ActiveCatalogDrag {
   catalogId: string;
   childRigLabel: string;
   childRootFrameName: string;
+  cursorWorldPos: THREE.Vector3;
   childWorldPos: THREE.Vector3;
   childQuaternion: THREE.Quaternion;
   altKey: boolean;
@@ -464,6 +467,7 @@ export class StudioViewport {
   private guidesGroup = new THREE.Group();
   private tfTreeGroup = new THREE.Group();
   private tetherGroup = new THREE.Group();
+  private catalogDragPreviewGroup = new THREE.Group();
   private snapGuidesGroup = new THREE.Group();
   private gizmoAnchor = new THREE.Group();
   private rosAxesGroup = buildRosTriadGroup(0.13, { name: 'studio:ros_axes' });
@@ -518,6 +522,9 @@ export class StudioViewport {
   private activeSnapTarget: string | null = null;
   private dragDepth = 0;
   private catalogDrag: ActiveCatalogDrag | null = null;
+  private catalogDragPreviewVisuals: LineArtRigVisual[] = [];
+  private catalogDragPreviewCatalogId: string | null = null;
+  private catalogDragPreviewBuildGen = 0;
   private mountDrag: ActiveMountDrag | null = null;
   private wireConnect: ActiveWireConnect | null = null;
   private tetherPreview: ActiveCatalogDrag | null = null;
@@ -724,6 +731,9 @@ export class StudioViewport {
     this.scene.add(this.guidesGroup);
     this.scene.add(this.tfTreeGroup);
     this.scene.add(this.tetherGroup);
+    this.catalogDragPreviewGroup.name = 'studio:catalog_drag_preview';
+    this.catalogDragPreviewGroup.visible = false;
+    this.scene.add(this.catalogDragPreviewGroup);
     this.snapGuidesGroup.name = 'studio:snap_guides';
     this.snapGuidesGroup.visible = false;
     this.scene.add(this.snapGuidesGroup);
@@ -881,6 +891,40 @@ export class StudioViewport {
       this.updateOverlayPositions();
       this.renderOnce();
     }
+
+    if (altChanged && this.catalogDrag) {
+      this.catalogDrag.altKey = this.isAltKeyDown;
+      if (this.spec && this.tfGraph) {
+        const tether = findMagneticTetherCandidate({
+          draggedRootWorldPos: this.catalogDrag.cursorWorldPos,
+          draggedRigLabel: this.catalogDrag.childRigLabel,
+          draggedRootFrameName: this.catalogDrag.childRootFrameName,
+          sourceMountPath: null,
+          candidateNodes: this.tfGraph.nodes,
+          tetherRadiusMeters: Math.max(0.42, this.fitRadius * 1.05),
+          flushSnapRadiusMeters: 0.012,
+          altKey: this.isAltKeyDown,
+        });
+        this.catalogDrag.tether = tether;
+        if (tether && tether.snapMode === 'flush') {
+          this.catalogDrag.childWorldPos.copy(tether.hostNode.worldPosition);
+          this.catalogDrag.childQuaternion.copy(tether.hostNode.worldQuaternion);
+        } else {
+          this.catalogDrag.childWorldPos.copy(this.catalogDrag.cursorWorldPos);
+          if (tether) {
+            this.catalogDrag.childQuaternion.copy(tether.hostNode.worldQuaternion);
+          } else {
+            this.catalogDrag.childQuaternion.identity();
+          }
+        }
+        this.activeSnapTarget = tether?.hostNode.frameName ?? null;
+      }
+      this.syncCatalogDragPreviewTransform();
+      this.rebuildTfTreeVisuals();
+      this.rebuildTetherVisuals();
+      this.updateOverlayPositions();
+      this.renderOnce();
+    }
   }
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
@@ -910,6 +954,12 @@ export class StudioViewport {
       if (this.mountDrag) {
         e.preventDefault();
         this.cancelMountDrag();
+        return;
+      }
+      if (this.catalogDrag || this.catalogDragPreviewCatalogId || this.callbacks.getActiveDragCatalogId?.()) {
+        e.preventDefault();
+        this.cancelCatalogDrag();
+        this.callbacks.onCancelCatalogDrag?.();
         return;
       }
       if (this.tetherPreview) {
@@ -1530,7 +1580,94 @@ export class StudioViewport {
     this.refreshTransformsOnly({ syncGizmo: true });
   }
 
-  // ==================== CATALOG DRAG-AND-DROP + MAGNETIC TETHER ====================
+  // ==================== CATALOG DRAG-AND-DROP + LIVE 3D PREVIEW + MAGNETIC TETHER ====================
+
+  public prewarmCatalogSpec(spec: RigSpec): void {
+    const warmRecursive = (s: RigSpec) => {
+      if (s.assets?.glb) {
+        void prewarmGlbAsset(s.assets.glb, this.glbCache);
+      }
+      for (const mount of s.mounts) {
+        warmRecursive(mount.rig);
+      }
+    };
+    warmRecursive(spec);
+  }
+
+  public isClientPointInside(clientX: number, clientY: number): boolean {
+    const rect = this.container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    return (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }
+
+  public isCatalogDragActive(): boolean {
+    return this.catalogDrag !== null || this.catalogDragPreviewCatalogId !== null;
+  }
+
+  public getCatalogDragPreviewGroup(): THREE.Group {
+    return this.catalogDragPreviewGroup;
+  }
+
+  public updatePointerCatalogDrag(params: {
+    catalogId: string;
+    clientX: number;
+    clientY: number;
+    altKey: boolean;
+    spec?: RigSpec | null;
+  }): void {
+    this.isDragOverActive = true;
+    this.container.classList.add('is-drag-target');
+    this.updateCatalogDragAtClientPoint(
+      params.catalogId,
+      params.clientX,
+      params.clientY,
+      params.altKey,
+      params.spec ?? null,
+    );
+  }
+
+  public notifyCatalogDragSpecReady(catalogId: string, spec: RigSpec): void {
+    if (this.destroyed) return;
+    const activeId = this.catalogDrag?.catalogId ?? this.callbacks.getActiveDragCatalogId?.() ?? null;
+    if (activeId !== catalogId) return;
+    if (this.catalogDrag && this.catalogDrag.catalogId === catalogId) {
+      this.catalogDrag.childRigLabel = spec.name;
+      this.catalogDrag.childRootFrameName = spec.root_link;
+    }
+    this.ensureCatalogDragPreviewMesh(catalogId, spec);
+  }
+
+  public suspendPointerCatalogDrag(): void {
+    if (!this.catalogDrag && !this.isDragOverActive) return;
+    this.clearCatalogDragState({ disposePreview: false });
+    this.renderOnce();
+  }
+
+  public commitPointerCatalogDrag(params: {
+    catalogId: string;
+    clientX: number;
+    clientY: number;
+    altKey: boolean;
+    spec?: RigSpec | null;
+  }): void {
+    this.commitCatalogDrop(
+      params.catalogId,
+      params.clientX,
+      params.clientY,
+      params.altKey,
+      params.spec ?? null,
+    );
+  }
+
+  public cancelCatalogDrag(): void {
+    this.clearCatalogDragState({ disposePreview: true });
+    this.renderOnce();
+  }
 
   private readonly handleDragEnter = (e: DragEvent): void => {
     const hasCatalog =
@@ -1563,7 +1700,7 @@ export class StudioViewport {
   private readonly handleDragLeave = (): void => {
     this.dragDepth = Math.max(0, this.dragDepth - 1);
     if (this.dragDepth === 0) {
-      this.clearCatalogDragState();
+      this.clearCatalogDragState({ disposePreview: true });
     }
   };
 
@@ -1575,7 +1712,25 @@ export class StudioViewport {
       this.catalogDrag?.catalogId ||
       null;
 
-    this.updateCatalogDrag(e);
+    this.commitCatalogDrop(
+      catalogId,
+      e.clientX,
+      e.clientY,
+      e.altKey,
+      this.callbacks.getActiveDragCatalogSpec?.() ?? null,
+    );
+  };
+
+  private commitCatalogDrop(
+    catalogId: string | null,
+    clientX: number,
+    clientY: number,
+    altKey: boolean,
+    explicitSpec: RigSpec | null,
+  ): void {
+    if (catalogId && this.spec) {
+      this.updateCatalogDragAtClientPoint(catalogId, clientX, clientY, altKey, explicitSpec);
+    }
     const activeDrag = this.catalogDrag;
     const tether = activeDrag?.tether ?? null;
 
@@ -1595,16 +1750,16 @@ export class StudioViewport {
         tether.hostNode.worldMatrix,
         childWorldMat,
         tether.snapMode,
-        { bypassSnap: e.altKey },
+        { bypassSnap: altKey },
       );
-    } else {
+    } else if (this.spec) {
       targetParent =
         targetParent ??
-        this.pickDropTargetAtClientPoint(e.clientX, e.clientY) ??
+        this.pickDropTargetAtClientPoint(clientX, clientY) ??
         this.getDefaultAttachParent();
     }
 
-    this.clearCatalogDragState();
+    this.clearCatalogDragState({ disposePreview: true });
 
     if (catalogId && !this.spec) {
       this.callbacks.onDropCatalogItem?.(catalogId, '', {});
@@ -1617,53 +1772,245 @@ export class StudioViewport {
         ...(dropTransform ? { xyz: dropTransform.xyz, rpy_deg: dropTransform.rpy_deg } : {}),
       });
     }
-  };
+  }
 
   private updateCatalogDrag(e: DragEvent): void {
-    if (!this.spec || !this.tfGraph) return;
     const catalogId =
       this.callbacks.getActiveDragCatalogId?.() ||
       e.dataTransfer?.getData(STUDIO_CATALOG_MIME) ||
       'sub_rig';
     const previewSpec = this.callbacks.getActiveDragCatalogSpec?.() ?? null;
+    this.updateCatalogDragAtClientPoint(catalogId, e.clientX, e.clientY, e.altKey, previewSpec);
+  }
+
+  private updateCatalogDragAtClientPoint(
+    catalogId: string,
+    clientX: number,
+    clientY: number,
+    altKey: boolean,
+    explicitSpec: RigSpec | null,
+  ): void {
+    const previewSpec = explicitSpec ?? this.callbacks.getActiveDragCatalogSpec?.() ?? null;
     const childRigLabel = previewSpec?.name ?? catalogId;
     const childRootFrameName = previewSpec?.root_link ?? 'root';
 
-    const worldPos = this.computeCursorWorldPointForDrag(e.clientX, e.clientY);
-    if (!worldPos) return;
+    this.ensureCatalogDragPreviewMesh(catalogId, previewSpec);
 
-    const tether = findMagneticTetherCandidate({
-      draggedRootWorldPos: worldPos,
-      draggedRigLabel: childRigLabel,
-      draggedRootFrameName: childRootFrameName,
-      sourceMountPath: null,
-      candidateNodes: this.tfGraph.nodes,
-      tetherRadiusMeters: Math.max(0.42, this.fitRadius * 1.05),
-      flushSnapRadiusMeters: 0.012,
-      altKey: e.altKey,
-    });
+    const cursorWorldPos = this.computeCursorWorldPointForDrag(clientX, clientY);
+    if (!cursorWorldPos) return;
+
+    const tether =
+      this.spec && this.tfGraph
+        ? findMagneticTetherCandidate({
+            draggedRootWorldPos: cursorWorldPos,
+            draggedRigLabel: childRigLabel,
+            draggedRootFrameName: childRootFrameName,
+            sourceMountPath: null,
+            candidateNodes: this.tfGraph.nodes,
+            tetherRadiusMeters: Math.max(0.42, this.fitRadius * 1.05),
+            flushSnapRadiusMeters: 0.012,
+            altKey,
+          })
+        : null;
+
+    const childWorldPos =
+      tether && tether.snapMode === 'flush'
+        ? tether.hostNode.worldPosition.clone()
+        : cursorWorldPos.clone();
+    const childQuaternion = tether
+      ? tether.hostNode.worldQuaternion.clone()
+      : new THREE.Quaternion();
 
     this.catalogDrag = {
       catalogId,
       childRigLabel,
       childRootFrameName,
-      childWorldPos: worldPos,
-      childQuaternion: tether
-        ? tether.hostNode.worldQuaternion.clone()
-        : new THREE.Quaternion(),
-      altKey: e.altKey,
+      cursorWorldPos,
+      childWorldPos,
+      childQuaternion,
+      altKey,
       tether,
     };
     this.activeSnapTarget = tether?.hostNode.frameName ?? null;
 
-    this.renderSnapTargets(e.clientX, e.clientY, this.activeSnapTarget ?? undefined);
+    this.syncCatalogDragPreviewTransform();
+    if (this.spec) {
+      this.renderSnapTargets(clientX, clientY, this.activeSnapTarget ?? undefined);
+    }
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
+    this.renderOnce();
   }
 
-  private clearCatalogDragState(): void {
+  private ensureCatalogDragPreviewMesh(catalogId: string, spec: RigSpec | null): void {
+    if (!spec) {
+      if (this.catalogDragPreviewCatalogId && this.catalogDragPreviewCatalogId !== catalogId) {
+        this.disposeCatalogDragPreviewMesh();
+      }
+      return;
+    }
+
+    if (this.catalogDragPreviewCatalogId === catalogId) {
+      return;
+    }
+
+    this.disposeCatalogDragPreviewMesh();
+    this.catalogDragPreviewCatalogId = catalogId;
+    const buildGen = ++this.catalogDragPreviewBuildGen;
+    const palette = getThemePalette(this.theme);
+
+    const buildRecursive = async (): Promise<{
+      visuals: LineArtRigVisual[];
+      rootObjects: THREE.Object3D[];
+    }> => {
+      const visuals: LineArtRigVisual[] = [];
+      const rootObjects: THREE.Object3D[] = [];
+
+      const rootVisual = await buildLineArtRigVisual(spec, `preview:${catalogId}`, true, palette, {
+        glbCache: this.glbCache,
+        uniformColor: true,
+        renderStyle: this.renderStyle,
+      });
+      visuals.push(rootVisual);
+      rootObjects.push(rootVisual.group);
+
+      const addMountsRecursive = async (
+        parentSpec: RigSpec,
+        parentLinkTransforms: Map<string, THREE.Matrix4>,
+        parentWorldMat: THREE.Matrix4,
+        mountPath: string[],
+      ): Promise<boolean> => {
+        if (this.destroyed || buildGen !== this.catalogDragPreviewBuildGen) {
+          return false;
+        }
+        const parentFrames = computeFrameTransformsThree(parentSpec, parentLinkTransforms);
+        for (const mount of parentSpec.mounts) {
+          const nextPath = [...mountPath, mount.name];
+          const subVisual = await buildLineArtRigVisual(
+            mount.rig,
+            `preview:${catalogId}:${nextPath.join('/')}`,
+            true,
+            palette,
+            {
+              glbCache: this.glbCache,
+              uniformColor: true,
+              renderStyle: this.renderStyle,
+            },
+          );
+          visuals.push(subVisual);
+          if (this.destroyed || buildGen !== this.catalogDragPreviewBuildGen) {
+            return false;
+          }
+          const parentFrameMat =
+            parentFrames.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+          const mountLocalMat = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
+          const composedMat = parentWorldMat
+            .clone()
+            .multiply(parentFrameMat)
+            .multiply(mountLocalMat);
+          const pos = new THREE.Vector3();
+          const quat = new THREE.Quaternion();
+          const scale = new THREE.Vector3();
+          composedMat.decompose(pos, quat, scale);
+
+          const wrapper = new THREE.Group();
+          wrapper.name = `preview_mount:${nextPath.join('/')}`;
+          wrapper.position.copy(pos);
+          wrapper.quaternion.copy(quat);
+          wrapper.scale.copy(scale);
+          wrapper.add(subVisual.group);
+          rootObjects.push(wrapper);
+
+          const ok = await addMountsRecursive(
+            mount.rig,
+            subVisual.linkTransforms,
+            composedMat,
+            nextPath,
+          );
+          if (!ok) return false;
+        }
+        return true;
+      };
+
+      if (spec.mounts.length > 0) {
+        await addMountsRecursive(
+          spec,
+          rootVisual.linkTransforms,
+          new THREE.Matrix4().identity(),
+          [],
+        );
+      }
+
+      return { visuals, rootObjects };
+    };
+
+    void buildRecursive()
+      .then(({ visuals, rootObjects }) => {
+        if (
+          this.destroyed ||
+          buildGen !== this.catalogDragPreviewBuildGen ||
+          this.catalogDragPreviewCatalogId !== catalogId
+        ) {
+          for (const v of visuals) v.dispose();
+          return;
+        }
+        const curPalette = getThemePalette(this.theme);
+        const heightPx = Math.max(120, this.container.clientHeight || 540);
+        const frustumHeight =
+          (this.camera.top - this.camera.bottom) / Math.max(0.1, this.camera.zoom);
+        const worldWidth = (frustumHeight / heightPx) * 1.65;
+
+        for (const v of visuals) {
+          v.applyStyle(curPalette, 'highlighted', this.renderStyle);
+          v.setOutlineWorldWidth(worldWidth);
+        }
+        for (const obj of rootObjects) {
+          obj.traverse((child) => {
+            child.raycast = () => {};
+          });
+          this.catalogDragPreviewGroup.add(obj);
+        }
+        this.catalogDragPreviewVisuals = visuals;
+        this.syncCatalogDragPreviewTransform();
+        this.renderOnce();
+      })
+      .catch(() => {
+        // Ignore transient preview build failures; TF wireframe square stays visible
+      });
+  }
+
+  private syncCatalogDragPreviewTransform(): void {
+    const active = this.catalogDrag;
+    if (!active || this.catalogDragPreviewVisuals.length === 0) {
+      this.catalogDragPreviewGroup.visible = false;
+      return;
+    }
+    this.catalogDragPreviewGroup.position.copy(active.childWorldPos);
+    this.catalogDragPreviewGroup.quaternion.copy(active.childQuaternion);
+    this.catalogDragPreviewGroup.visible = true;
+    this.catalogDragPreviewGroup.updateMatrixWorld(true);
+  }
+
+  private disposeCatalogDragPreviewMesh(): void {
+    this.catalogDragPreviewBuildGen += 1;
+    this.catalogDragPreviewCatalogId = null;
+    this.catalogDragPreviewGroup.visible = false;
+    while (this.catalogDragPreviewGroup.children.length > 0) {
+      this.catalogDragPreviewGroup.remove(this.catalogDragPreviewGroup.children[0]!);
+    }
+    for (const v of this.catalogDragPreviewVisuals) {
+      v.dispose();
+    }
+    this.catalogDragPreviewVisuals = [];
+  }
+
+  private clearCatalogDragState(options?: { disposePreview?: boolean }): void {
     this.catalogDrag = null;
+    this.catalogDragPreviewGroup.visible = false;
+    if (options?.disposePreview !== false) {
+      this.disposeCatalogDragPreviewMesh();
+    }
     this.clearSnapOverlay();
     this.clearTetherVisuals();
     this.rebuildTfTreeVisuals();
@@ -1929,6 +2276,7 @@ export class StudioViewport {
       catalogId: options.childRigLabel,
       childRigLabel: options.childRigLabel,
       childRootFrameName: options.childRootFrameName,
+      cursorWorldPos: childWorldPos.clone(),
       childWorldPos,
       childQuaternion: hostNode.worldQuaternion.clone(),
       altKey: Boolean(options.altKey),
@@ -2289,6 +2637,7 @@ export class StudioViewport {
     this.hoveredMountEdgeKey = null;
     this.clearTfTreeVisuals();
     this.clearTetherVisuals();
+    this.disposeCatalogDragPreviewMesh();
     this.frameTransforms.clear();
     this.tfGraph = null;
     this.rosAxesGroup.visible = false;
@@ -3549,6 +3898,9 @@ export class StudioViewport {
       }
       sub.visual.applyStyle(palette, subState, this.renderStyle);
     }
+    for (const previewVisual of this.catalogDragPreviewVisuals) {
+      previewVisual.applyStyle(palette, 'highlighted', this.renderStyle);
+    }
 
     const editableTarget = this.getEditableSelectionTarget();
     const gizmoMatSource = editableTarget
@@ -3780,6 +4132,9 @@ export class StudioViewport {
     for (const sub of this.subRigs) {
       sub.visual.setOutlineWorldWidth(worldWidth);
     }
+    for (const previewVisual of this.catalogDragPreviewVisuals) {
+      previewVisual.setOutlineWorldWidth(worldWidth);
+    }
   }
 
   private updateCameraTransform(): void {
@@ -3834,6 +4189,7 @@ export class StudioViewport {
       this.rafId = null;
     }
     this.unbindEvents();
+    this.disposeCatalogDragPreviewMesh();
     this.clearSceneContents();
     this.lightingRig?.dispose();
     this.lightingRig = null;

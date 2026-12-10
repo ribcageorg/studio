@@ -605,6 +605,23 @@ function loadGlbGeometries(
   return promise;
 }
 
+export function prewarmGlbAsset(
+  url: string,
+  glbCache: Map<string, Promise<THREE.Object3D>>,
+): Promise<void> {
+  const cached = glbCache.get(url);
+  if (cached) {
+    return cached.then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+  return loadGlbGeometries(url, glbCache).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 export async function buildLineArtRigVisual(
   spec: RigSpec,
   rigId: string,

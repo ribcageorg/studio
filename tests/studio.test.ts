@@ -1135,9 +1135,10 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(parseFloat(refreshedInputs[1]!.value)).toBeCloseTo(0.08, 3);
     expect(rootEl.querySelector('[data-host-link-actions="true"]')).not.toBeNull();
 
-    // 4. Dragging a catalog card calls setDragImage with a 1x1 blank canvas so no DOM ghost obscures the 3D preview
-    const catalogCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card[draggable="true"]');
+    // 4. Catalog cards have draggable=false (pointer-event dragging) and synthetic dragstart uses a 1x1 transparent GIF HTMLImageElement
+    const catalogCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card');
     expect(catalogCard).not.toBeNull();
+    expect(catalogCard!.draggable).toBe(false);
     const setDragImageSpy = vi.fn();
     const dragStartEv = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent;
     Object.defineProperty(dragStartEv, 'dataTransfer', {
@@ -1150,9 +1151,10 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     catalogCard!.dispatchEvent(dragStartEv);
     expect(setDragImageSpy).toHaveBeenCalledTimes(1);
     const [dragImgEl, offsetX, offsetY] = setDragImageSpy.mock.calls[0]!;
-    expect(dragImgEl).toBeInstanceOf(HTMLCanvasElement);
-    expect((dragImgEl as HTMLCanvasElement).width).toBe(1);
-    expect((dragImgEl as HTMLCanvasElement).height).toBe(1);
+    expect(dragImgEl).toBeInstanceOf(HTMLImageElement);
+    expect((dragImgEl as HTMLImageElement).width).toBe(1);
+    expect((dragImgEl as HTMLImageElement).height).toBe(1);
+    expect((dragImgEl as HTMLImageElement).src).toContain('data:image/gif;base64,');
     expect(offsetX).toBe(0);
     expect(offsetY).toBe(0);
 
@@ -1714,5 +1716,355 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
       anchorClickSpy.mockRestore();
       rootEl.remove();
     }
+  });
+
+  it('pointer-drags catalog cards without HTML card ghost and renders live 3D preview mesh with flush snap, Escape cancel, async hot-swap, empty canvas, and HTML5 fallback (#380)', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const mockRect: DOMRect = {
+      x: 300,
+      y: 40,
+      left: 300,
+      top: 40,
+      right: 1100,
+      bottom: 640,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    };
+
+    const go2BaseSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        bodies: [{ name: 'torso', link: 'base', shape: { kind: 'box', size: [0.36, 0.18, 0.12] } }],
+      },
+      frames: [{ name: 'lidar_mount', parent: 'base', xyz: [0.16, 0, 0.08], rpy_deg: [0, 45, 0] }],
+      mounts: [],
+      drivers: {},
+      links: ['base'],
+    };
+
+    const mid360Spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'mid360',
+      root_link: 'mid360_base',
+      base: {
+        kind: 'primitives',
+        bodies: [
+          {
+            name: 'housing',
+            link: 'mid360_base',
+            shape: { kind: 'cylinder', radius: 0.035, height: 0.06 },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+      drivers: {},
+      links: ['mid360_base'],
+    };
+
+    const slowPodSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'slow_pod',
+      root_link: 'pod_base',
+      base: {
+        kind: 'primitives',
+        bodies: [{ name: 'pod_body', link: 'pod_base', shape: { kind: 'box', size: [0.12, 0.08, 0.04] } }],
+      },
+      frames: [],
+      mounts: [],
+      drivers: {},
+      links: ['pod_base'],
+    };
+
+    let resolveSlowSpec: ((res: Response) => void) | null = null;
+    const mockCatalog = {
+      schema_version: 'ribcage.studio.catalog.v1',
+      entries: [
+        {
+          id: 'go2',
+          title: 'Unitree Go2',
+          category: 'quadruped',
+          description: 'Quadruped base',
+          spec: 'go2.rig.json',
+          link_count: 1,
+          mount_count: 0,
+        },
+        {
+          id: 'mid360',
+          title: 'Livox Mid-360',
+          category: 'sensor',
+          description: '3D LiDAR',
+          spec: 'mid360.rig.json',
+          link_count: 1,
+          mount_count: 0,
+          attachable: true,
+        },
+        {
+          id: 'slow_pod',
+          title: 'Slow Compute Pod',
+          category: 'other',
+          description: 'Delayed spec fetch',
+          spec: 'slow_pod.rig.json',
+          link_count: 1,
+          mount_count: 0,
+          attachable: true,
+        },
+      ],
+    };
+
+    const fetchMock: typeof fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/catalog') || url.endsWith('catalog.json')) {
+        return new Response(JSON.stringify(mockCatalog), { status: 200 });
+      }
+      if (url.includes('go2.rig.json')) {
+        return new Response(JSON.stringify(go2BaseSpec), { status: 200 });
+      }
+      if (url.includes('mid360.rig.json')) {
+        return new Response(JSON.stringify(mid360Spec), { status: 200 });
+      }
+      if (url.includes('slow_pod.rig.json')) {
+        return new Promise<Response>((resolve) => {
+          resolveSlowSpec = resolve;
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const app = new RibcageStudioApp(rootEl, {
+      initialTab: 'catalog',
+      initialRigId: 'go2',
+      fetchImpl: fetchMock,
+    });
+    await flushStudioAsync();
+    await flushStudioAsync();
+
+    const viewport = app.getViewport();
+    const viewportStage = rootEl.querySelector<HTMLElement>('.studio-viewport-stage')!;
+    const canvasEl = rootEl.querySelector<HTMLCanvasElement>('.studio-viewport-canvas')!;
+    vi.spyOn(viewportStage, 'getBoundingClientRect').mockReturnValue(mockRect);
+    vi.spyOn(canvasEl, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    const previewGroup = viewport.getCatalogDragPreviewGroup();
+    expect(previewGroup.visible).toBe(false);
+    expect(previewGroup.children.length).toBe(0);
+
+    // 1. Every catalog card has draggable === false (no native browser card box ghost)
+    const cards = Array.from(rootEl.querySelectorAll<HTMLElement>('.studio-catalog-card'));
+    expect(cards.length).toBe(3);
+    for (const card of cards) {
+      expect(card.draggable).toBe(false);
+    }
+
+    const midCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card[data-catalog-id="mid360"]')!;
+    expect(midCard).not.toBeNull();
+
+    // 2. Clicking `+ Attach` button inside the card does NOT start a pointer drag and still attaches
+    const attachBtn = Array.from(midCard.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Attach'),
+    )!;
+    attachBtn.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 80, clientY: 160, bubbles: true }));
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 500, clientY: 300, bubbles: true }));
+    expect(midCard.classList.contains('is-dragging')).toBe(false);
+    expect(document.body.classList.contains('is-catalog-dragging')).toBe(false);
+    expect(previewGroup.visible).toBe(false);
+    attachBtn.click();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts.length).toBe(1);
+
+    // Undo that button attach so we start cleanly with 0 mounts
+    rootEl.querySelector<HTMLButtonElement>('[data-action="undo"]')!.click();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts.length).toBe(0);
+
+    // 3. Pre-warm on pointerenter, movement <=4px does not activate drag, >4px activates live 3D preview!
+    midCard.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }));
+    await flushStudioAsync();
+
+    midCard.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 60, clientY: 160, bubbles: true }));
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 63, clientY: 160, bubbles: true }));
+    expect(midCard.classList.contains('is-dragging')).toBe(false);
+    expect(document.body.classList.contains('is-catalog-dragging')).toBe(false);
+
+    // Move >4px into the viewport
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 680, clientY: 320, bubbles: true }));
+    await flushStudioAsync();
+    expect(midCard.classList.contains('is-dragging')).toBe(true);
+    expect(document.body.classList.contains('is-catalog-dragging')).toBe(true);
+    expect(previewGroup.visible).toBe(true);
+    expect(previewGroup.children.length).toBeGreaterThan(0);
+
+    // Verify real 3D mesh/line-art children exist inside catalogDragPreviewGroup (not just TF square)
+    let meshCount = 0;
+    previewGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) meshCount += 1;
+    });
+    expect(meshCount).toBeGreaterThan(0);
+
+    const firstBuiltChild = previewGroup.children[0]!;
+    const posBeforeMove = previewGroup.position.clone();
+
+    // 4. Subsequent pointermove updates pose in-place without rebuilding the 3D mesh
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 740, clientY: 280, bubbles: true }));
+    expect(previewGroup.children[0]).toBe(firstBuiltChild);
+    expect(previewGroup.position.distanceTo(posBeforeMove)).toBeGreaterThan(1e-4);
+
+    // 5. Flush magnetic snap pose: project tilted `lidar_mount` frame to screen coords and move onto it
+    const vpInternal = viewport as unknown as {
+      tfGraph: {
+        nodes: Array<{
+          frameName: string;
+          worldPosition: THREE.Vector3;
+          worldQuaternion: THREE.Quaternion;
+        }>;
+      };
+      projectToStage: (p: THREE.Vector3, r: DOMRect) => { x: number; y: number } | null;
+    };
+    const lidarMountNode = vpInternal.tfGraph.nodes.find((n) => n.frameName === 'lidar_mount')!;
+    expect(lidarMountNode).toBeDefined();
+    const projFlush = vpInternal.projectToStage(lidarMountNode.worldPosition, mockRect)!;
+    expect(projFlush).not.toBeNull();
+
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: mockRect.left + projFlush.x,
+        clientY: mockRect.top + projFlush.y,
+        altKey: false,
+        bubbles: true,
+      }),
+    );
+    expect(previewGroup.position.distanceTo(lidarMountNode.worldPosition)).toBeLessThan(1e-4);
+    expect(previewGroup.quaternion.angleTo(lidarMountNode.worldQuaternion)).toBeLessThan(1e-4);
+
+    // 5b. Holding Alt toggles off flush snap while keeping live 3D preview aligned to host orientation
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: mockRect.left + projFlush.x + 8,
+        clientY: mockRect.top + projFlush.y - 6,
+        altKey: true,
+        bubbles: true,
+      }),
+    );
+    expect(previewGroup.position.distanceTo(lidarMountNode.worldPosition)).toBeGreaterThan(1e-4);
+    expect(previewGroup.quaternion.angleTo(lidarMountNode.worldQuaternion)).toBeLessThan(1e-4);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false, bubbles: true }));
+
+    // 6. Pressing Escape cancels drag cleanly, restores body user-select, disposes preview mesh, does NOT attach
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(midCard.classList.contains('is-dragging')).toBe(false);
+    expect(document.body.classList.contains('is-catalog-dragging')).toBe(false);
+    expect(previewGroup.visible).toBe(false);
+    expect(previewGroup.children.length).toBe(0);
+    expect(app.getSpec()?.mounts.length).toBe(0);
+
+    // 7. Pointer-drag onto `lidar_mount` and release (`pointerup`) attaches flush and clears preview
+    midCard.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 60, clientY: 160, bubbles: true }));
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: mockRect.left + projFlush.x,
+        clientY: mockRect.top + projFlush.y,
+        bubbles: true,
+      }),
+    );
+    await flushStudioAsync();
+    expect(previewGroup.visible).toBe(true);
+
+    window.dispatchEvent(
+      new MouseEvent('pointerup', {
+        clientX: mockRect.left + projFlush.x,
+        clientY: mockRect.top + projFlush.y,
+        bubbles: true,
+      }),
+    );
+    await flushStudioAsync();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts.length).toBe(1);
+    expect(app.getSpec()?.mounts[0]?.parent).toBe('lidar_mount');
+    expect(app.getSpec()?.mounts[0]?.xyz).toEqual([0, 0, 0]);
+    expect(app.getSpec()?.mounts[0]?.rpy_deg).toEqual([0, 0, 0]);
+    expect(previewGroup.visible).toBe(false);
+    expect(previewGroup.children.length).toBe(0);
+    expect(document.body.classList.contains('is-catalog-dragging')).toBe(false);
+
+    // 8. Async / slow spec hot-swap: dragging before spec resolves shows TF wireframe first, then hot-swaps 3D mesh
+    const slowCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card[data-catalog-id="slow_pod"]')!;
+    slowCard.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 60, clientY: 220, bubbles: true }));
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 660, clientY: 310, bubbles: true }));
+    expect(slowCard.classList.contains('is-dragging')).toBe(true);
+    expect(previewGroup.children.length).toBe(0); // spec still pending; TF square visible
+
+    expect(resolveSlowSpec).not.toBeNull();
+    resolveSlowSpec!(new Response(JSON.stringify(slowPodSpec), { status: 200 }));
+    await flushStudioAsync();
+    await flushStudioAsync();
+    expect(previewGroup.visible).toBe(true);
+    expect(previewGroup.children.length).toBeGreaterThan(0);
+
+    // Releasing pointer OUTSIDE the viewport cancels without attaching
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 50, clientY: 220, bubbles: true }));
+    expect(previewGroup.visible).toBe(false);
+    expect(previewGroup.children.length).toBe(0);
+    expect(app.getSpec()?.mounts.length).toBe(1); // unchanged
+
+    // 9. Empty canvas live 3D preview & drop-to-load base rig
+    const appInternal = app as unknown as { select: (s: unknown) => void };
+    appInternal.select({ kind: 'link', name: 'base' });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()).toBeNull();
+
+    const midCardAfterClear = rootEl.querySelector<HTMLElement>(
+      '.studio-catalog-card[data-catalog-id="mid360"]',
+    )!;
+    midCardAfterClear.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 60, clientY: 160, bubbles: true }),
+    );
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 680, clientY: 320, bubbles: true }));
+    await flushStudioAsync();
+    expect(previewGroup.visible).toBe(true);
+    expect(previewGroup.children.length).toBeGreaterThan(0);
+
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 680, clientY: 320, bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()?.name).toBe('mid360');
+    expect(previewGroup.visible).toBe(false);
+    expect(previewGroup.children.length).toBe(0);
+
+    // 10. Backward-compatible HTML5 dragover/drop still attaches cleanly
+    const dragOverEv = new Event('dragover', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragOverEv, 'clientX', { value: 680 });
+    Object.defineProperty(dragOverEv, 'clientY', { value: 320 });
+    Object.defineProperty(dragOverEv, 'dataTransfer', {
+      value: {
+        getData: (mime: string) => (mime === STUDIO_CATALOG_MIME ? 'slow_pod' : ''),
+        types: [STUDIO_CATALOG_MIME],
+        dropEffect: 'none',
+      },
+    });
+    viewportStage.dispatchEvent(dragOverEv);
+    const dropEv = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEv, 'clientX', { value: 680 });
+    Object.defineProperty(dropEv, 'clientY', { value: 320 });
+    Object.defineProperty(dropEv, 'dataTransfer', {
+      value: {
+        getData: (mime: string) => (mime === STUDIO_CATALOG_MIME ? 'slow_pod' : ''),
+        types: [STUDIO_CATALOG_MIME],
+      },
+    });
+    viewportStage.dispatchEvent(dropEv);
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts.length).toBe(1);
+    expect(app.getSpec()?.mounts[0]?.rig.name).toBe('slow_pod');
+    expect(previewGroup.visible).toBe(false);
+
+    app.destroy();
+    rootEl.remove();
   });
 });
