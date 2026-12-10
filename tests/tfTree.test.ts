@@ -1034,8 +1034,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
 
     // 8. Theme toggle to light updates muted crease & violet `tfHex` TF square colors cleanly
     viewport.setTheme('light');
-    expect(rootParts.softEdgeMat.color.getHex()).toBe(light.text3Hex);
-    expect(rearCamParts.softEdgeMat.color.getHex()).toBe(light.text3Hex);
+    expect(rootParts.softEdgeMat.color.getHex()).toBe(light.text2Hex);
+    expect(rearCamParts.softEdgeMat.color.getHex()).toBe(light.text2Hex);
     const rearCamBaseId = makeTfFrameId(['rear_cam'], 'cam_base');
     const rearCamTfFill = (
       internal.tfTreeGroup

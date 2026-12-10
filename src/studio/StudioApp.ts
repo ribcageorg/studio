@@ -369,6 +369,11 @@ export class RibcageStudioApp {
         onDeleteCustomFrame: (rigPath, frameName) => {
           this.handleDeleteCustomFrame(frameName, rigPath);
         },
+        onDeleteMount: (mountPath) => {
+          const mountName = mountPath[mountPath.length - 1] ?? '';
+          if (!mountName) return;
+          void this.handleDeleteMount(mountName, mountPath);
+        },
         onReparentMount: (sourceMountPath, targetRigPath, targetParentFrame, transform) => {
           void this.handleReparentMount(sourceMountPath, targetRigPath, targetParentFrame, transform);
         },
@@ -736,11 +741,16 @@ export class RibcageStudioApp {
           ? this.selection.name
           : targetRig.root_link);
 
+      const isFlushKnownMount =
+        (entry.id === 'go2_compute' && targetParent === 'base') ||
+        (entry.id === 'mid360' && targetParent === 'lidar_mount');
       const defaultXyz: Vec3 =
         dropOptions?.xyz ??
         (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
           ? [-0.072, 0, 0.095]
-          : [0, 0, 0.02]);
+          : isFlushKnownMount
+            ? [0, 0, 0]
+            : [0, 0, 0.02]);
       const defaultRpy: Vec3 =
         dropOptions?.rpy_deg ??
         (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0

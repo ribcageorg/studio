@@ -20,12 +20,12 @@ import type { ThemePalette } from '../shared/theme';
 
 export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed' | 'ghosted';
 
-export type RigRenderStyle = 'muted' | 'clay' | 'rim' | 'silk' | 'ink';
+export type RigRenderStyle = 'muted' | 'crisp' | 'clay' | 'silk' | 'ink';
 
 export const RIG_RENDER_STYLES: readonly RigRenderStyle[] = [
   'muted',
+  'crisp',
   'clay',
-  'rim',
   'silk',
   'ink',
 ];
@@ -35,10 +35,13 @@ export const DEFAULT_RIG_RENDER_STYLE: RigRenderStyle = 'muted';
 export function parseRigRenderStyle(raw: string | null | undefined): RigRenderStyle | undefined {
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase();
+  if (normalized === 'rim') {
+    return 'crisp';
+  }
   if (
     normalized === 'muted' ||
+    normalized === 'crisp' ||
     normalized === 'clay' ||
-    normalized === 'rim' ||
     normalized === 'silk' ||
     normalized === 'ink'
   ) {
@@ -150,58 +153,6 @@ const OUTLINE_FRAGMENT_SHADER = `
   uniform float uOpacity;
   void main() {
     gl_FragColor = vec4(uColor, uOpacity);
-  }
-`;
-
-const FRESNEL_RIM_VERTEX_SHADER = `
-  attribute vec3 aSmoothNormal;
-  varying vec3 vViewNormal;
-  varying vec3 vSmoothViewNormal;
-  varying vec3 vViewDir;
-  void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    vViewNormal = normalize(normalMatrix * normal);
-    vSmoothViewNormal = normalize(normalMatrix * aSmoothNormal);
-    // Orthographic (projectionMatrix[3][3] == 1.0) & perspective-safe view vector toward camera
-    bool isOrtho = projectionMatrix[3][3] > 0.5;
-    vViewDir = normalize(isOrtho ? vec3(0.0, 0.0, 1.0) : -mvPosition.xyz);
-    gl_Position = projectionMatrix * mvPosition;
-  }
-`;
-
-const FRESNEL_RIM_FRAGMENT_SHADER = `
-  uniform vec3 uBodyColor;
-  uniform vec3 uShadeColor;
-  uniform vec3 uRimColor;
-  uniform float uRimPower;
-  uniform float uRimStrength;
-  uniform float uBodyOpacity;
-  uniform float uRimOpacity;
-  uniform float uOpacity;
-  varying vec3 vViewNormal;
-  varying vec3 vSmoothViewNormal;
-  varying vec3 vViewDir;
-  void main() {
-    vec3 nFlat = normalize(vViewNormal);
-    vec3 nSmooth = normalize(vSmoothViewNormal);
-    vec3 nShade = normalize(mix(nFlat, nSmooth, 0.55));
-    vec3 v = normalize(vViewDir);
-    if (!gl_FrontFacing) {
-      nShade = -nShade;
-      nSmooth = -nSmooth;
-    }
-
-    vec3 keyDir = normalize(vec3(0.45, 0.72, 0.52));
-    float ndl = dot(nShade, keyDir) * 0.5 + 0.5;
-    float hemi = nShade.y * 0.5 + 0.5;
-    vec3 baseCol = mix(uShadeColor, uBodyColor, clamp(ndl * 0.65 + hemi * 0.35, 0.0, 1.0));
-
-    float ndv = clamp(abs(dot(nSmooth, v)), 0.0, 1.0);
-    float fresnel = pow(1.0 - ndv, uRimPower) * uRimStrength;
-    vec3 finalCol = mix(baseCol, uRimColor, clamp(fresnel, 0.0, 1.0));
-
-    float alpha = mix(uBodyOpacity, uRimOpacity, clamp(fresnel, 0.0, 1.0));
-    gl_FragColor = vec4(finalCol, clamp(alpha * uOpacity, 0.0, 1.0));
   }
 `;
 
@@ -441,7 +392,6 @@ function createPrimitiveShapeGeometry(shape: PrimitiveShapeSpec): THREE.BufferGe
 interface LineArtMaterialSet {
   shadedMat: THREE.MeshStandardMaterial;
   inkFillMat: THREE.MeshBasicMaterial;
-  rimMat: THREE.ShaderMaterial;
   hullMat: THREE.ShaderMaterial;
   softEdgeMat: THREE.LineBasicMaterial;
   silkEdgeMat: THREE.LineBasicMaterial;
@@ -474,26 +424,6 @@ function createLineArtMaterials(palette: ThemePalette): LineArtMaterialSet {
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
-  });
-
-  const rimMat = new THREE.ShaderMaterial({
-    vertexShader: FRESNEL_RIM_VERTEX_SHADER,
-    fragmentShader: FRESNEL_RIM_FRAGMENT_SHADER,
-    transparent: false,
-    depthWrite: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-    uniforms: {
-      uBodyColor: { value: mixPaletteColor(palette.bg2Hex, palette.bg3Hex, 0.45) },
-      uShadeColor: { value: new THREE.Color(palette.bg1Hex) },
-      uRimColor: { value: mixPaletteColor(palette.text2Hex, palette.text1Hex, 0.45) },
-      uRimPower: { value: 2.6 },
-      uRimStrength: { value: 0.72 },
-      uBodyOpacity: { value: 1.0 },
-      uRimOpacity: { value: 1.0 },
-      uOpacity: { value: 1.0 },
-    },
   });
 
   const hullMat = new THREE.ShaderMaterial({
@@ -530,7 +460,7 @@ function createLineArtMaterials(palette: ThemePalette): LineArtMaterialSet {
     depthWrite: true,
   });
 
-  return { shadedMat, inkFillMat, rimMat, hullMat, softEdgeMat, silkEdgeMat, inkEdgeMat };
+  return { shadedMat, inkFillMat, hullMat, softEdgeMat, silkEdgeMat, inkEdgeMat };
 }
 
 function addLineArtMeshParts(
@@ -695,7 +625,6 @@ export async function buildLineArtRigVisual(
   disposables.push(
     mats.shadedMat,
     mats.inkFillMat,
-    mats.rimMat,
     mats.hullMat,
     mats.softEdgeMat,
     mats.silkEdgeMat,
@@ -924,41 +853,43 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.inkEdgeLines, true);
       setGroupVisibility(collections.softEdgeLines, false);
       setGroupVisibility(collections.silkEdgeLines, false);
-    } else if (style === 'rim') {
-      setFillMaterial(mats.rimMat);
-      const bodyCol = isLight
-        ? mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.55)
-        : mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.58);
-      const shadeCol = isLight
-        ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.6)
-        : new THREE.Color(nextPalette.bg0Hex);
-      const rimCol = isLight
-        ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, isHighlighted ? 0.5 : 0.25)
-        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, isHighlighted ? 0.65 : 0.35);
-
+    } else if (style === 'crisp') {
+      // 'crisp': brighter, higher-clarity lit matte CAD body + legible ~34 deg creases, zero BackSide hull
+      setFillMaterial(mats.shadedMat);
+      const crispCol = isLight
+        ? mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg3Hex, 0.42)
+        : mixPaletteColor(nextPalette.bg3Hex, nextPalette.text2Hex, 0.34);
       if (isHighlighted) {
-        bodyCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.bg3Hex), 0.35);
+        crispCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.text1Hex), 0.16);
       } else if (isDimmed) {
-        bodyCol.lerp(new THREE.Color(nextPalette.bg0Hex), 0.35);
+        crispCol.lerp(new THREE.Color(nextPalette.bg1Hex), 0.42);
       }
-
-      (mats.rimMat.uniforms.uBodyColor!.value as THREE.Color).copy(bodyCol);
-      (mats.rimMat.uniforms.uShadeColor!.value as THREE.Color).copy(shadeCol);
-      (mats.rimMat.uniforms.uRimColor!.value as THREE.Color).copy(rimCol);
-      mats.rimMat.uniforms.uRimPower!.value = isGhosted ? 2.1 : 2.6;
-      mats.rimMat.uniforms.uRimStrength!.value = isHighlighted ? 0.92 : isDimmed ? 0.38 : 0.72;
-      mats.rimMat.uniforms.uBodyOpacity!.value = isGhosted ? 0.05 : 1.0;
-      mats.rimMat.uniforms.uRimOpacity!.value = isGhosted ? 0.13 : 1.0;
-      mats.rimMat.uniforms.uOpacity!.value = 1.0;
-
-      if (mats.rimMat.transparent !== isGhosted) {
-        mats.rimMat.transparent = isGhosted;
-        mats.rimMat.needsUpdate = true;
+      mats.shadedMat.color.copy(crispCol);
+      mats.shadedMat.roughness = 0.72;
+      mats.shadedMat.metalness = 0.04;
+      if (mats.shadedMat.transparent !== isGhosted) {
+        mats.shadedMat.transparent = isGhosted;
+        mats.shadedMat.needsUpdate = true;
       }
-      mats.rimMat.depthWrite = !isGhosted;
+      mats.shadedMat.opacity = isGhosted ? 0.06 : 1.0;
+      mats.shadedMat.depthWrite = !isGhosted;
+
+      const crispEdgeCol = isHighlighted
+        ? new THREE.Color(nextPalette.text1Hex)
+        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, isLight ? 0.45 : 0.35);
+      mats.softEdgeMat.color.copy(crispEdgeCol);
+      mats.softEdgeMat.transparent = true;
+      mats.softEdgeMat.depthWrite = false;
+      mats.softEdgeMat.opacity = isGhosted
+        ? 0.13
+        : isHighlighted
+          ? 0.78
+          : isDimmed
+            ? 0.3
+            : 0.6;
 
       setGroupVisibility(collections.inkEdgeLines, false);
-      setGroupVisibility(collections.softEdgeLines, false);
+      setGroupVisibility(collections.softEdgeLines, true);
       setGroupVisibility(collections.silkEdgeLines, false);
     } else if (style === 'clay') {
       setFillMaterial(mats.shadedMat);
@@ -1023,13 +954,13 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.softEdgeLines, false);
       setGroupVisibility(collections.silkEdgeLines, true);
     } else {
-      // 'muted' (default): opaque calm matte neutral surface + low-contrast ~34 deg creases, zero BackSide hull
+      // 'muted' (default): lifted calm matte neutral surface + readable ~34 deg creases, zero BackSide hull
       setFillMaterial(mats.shadedMat);
       const mutedCol = isLight
         ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.45)
-        : mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.62);
+        : mixPaletteColor(nextPalette.bg3Hex, nextPalette.text3Hex, 0.28);
       if (isHighlighted) {
-        mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg1Hex : nextPalette.border3Hex), 0.32);
+        mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.text2Hex), 0.18);
       } else if (isDimmed) {
         mutedCol.lerp(new THREE.Color(nextPalette.bg1Hex), 0.45);
       }
@@ -1043,16 +974,18 @@ export async function buildLineArtRigVisual(
       mats.shadedMat.opacity = isGhosted ? 0.06 : 1.0;
       mats.shadedMat.depthWrite = !isGhosted;
 
-      mats.softEdgeMat.color.setHex(nextPalette.text3Hex);
+      mats.softEdgeMat.color.setHex(nextPalette.text2Hex);
       mats.softEdgeMat.transparent = true;
       mats.softEdgeMat.depthWrite = false;
       mats.softEdgeMat.opacity = isGhosted
         ? 0.12
         : isHighlighted
-          ? 0.42
+          ? 0.5
           : isDimmed
-            ? 0.18
-            : 0.3;
+            ? 0.22
+            : isLight
+              ? 0.36
+              : 0.38;
 
       setGroupVisibility(collections.inkEdgeLines, false);
       setGroupVisibility(collections.softEdgeLines, true);

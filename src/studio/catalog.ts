@@ -40,7 +40,8 @@ export type CoreCatalogCategory =
   | 'hand'
   | 'sensor'
   | 'drone'
-  | 'mobile';
+  | 'mobile'
+  | 'other';
 
 export interface CatalogCategoryPill {
   key: string;
@@ -57,6 +58,7 @@ const CORE_CATEGORY_PILLS: ReadonlyArray<{ key: CoreCatalogCategory; label: stri
   { key: 'sensor', label: 'Sensor' },
   { key: 'drone', label: 'Drone' },
   { key: 'mobile', label: 'Mobile' },
+  { key: 'other', label: 'Other' },
 ];
 
 const EXTRA_CATEGORY_LABELS: Readonly<Record<string, string>> = {
@@ -81,6 +83,9 @@ const ATTACHABLE_TAGS = new Set([
   'arm',
   'dual_arm',
   'sensor',
+  'compute',
+  'accessory',
+  'bracket',
 ]);
 
 function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
@@ -291,13 +296,14 @@ export function isLazyCatalogEntry(entry: CatalogEntry): boolean {
  */
 export function normalizeCatalogCategory(category: string): string {
   const c = category.trim().toLowerCase();
-  if (!c) return 'mobile';
+  if (!c) return 'other';
   if (c === 'lidar' || c === 'camera' || c === 'payload') return 'sensor';
   if (c === 'gripper' || c === 'end_effector') return 'hand';
   if (c === 'wheeled' || c === 'rover' || c === 'mobile_manipulator') return 'mobile';
   if (c === 'quadrotor' || c === 'uav') return 'drone';
   if (c === 'biped') return 'humanoid';
   if (c === 'dual_arm' || c === 'manipulator') return 'arm';
+  if (c === 'accessory' || c === 'compute' || c === 'bracket' || c === 'cage') return 'other';
   return c;
 }
 
@@ -365,8 +371,8 @@ export function filterCatalogEntries(
 /**
  * Computes category filter pills with live match counts evaluated against
  * the current search query. Always includes the core taxonomy (`All`,
- * `Quadruped`, `Humanoid`, `Arm`, `Hand`, `Sensor`, `Drone`, `Mobile`) plus
- * `Composed` and any other categories present in the catalog.
+ * `Quadruped`, `Humanoid`, `Arm`, `Hand`, `Sensor`, `Drone`, `Mobile`, `Other`)
+ * plus `Composed` and any extra categories present in the catalog.
  */
 export function computeCatalogCategoryPills(
   entries: readonly CatalogEntry[],

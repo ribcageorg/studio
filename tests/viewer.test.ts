@@ -12,7 +12,11 @@ import {
 } from '../src/spec/coords';
 import { parseRigSpecJson } from '../src/spec/loader';
 import type { RigSpec } from '../src/spec/types';
-import { buildLineArtRigVisual } from '../src/viewer/lineArt';
+import {
+  buildLineArtRigVisual,
+  parseRigRenderStyle,
+  RIG_RENDER_STYLES,
+} from '../src/viewer/lineArt';
 import { RibcageRigViewer } from '../src/viewer/RigViewer';
 
 const FIXTURE_RAW = fs.readFileSync(
@@ -964,19 +968,44 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     expect(embedParts.inkEdgeMat.color.getHex()).toBe(dark.dimInkHex);
     embedSub.dispose();
 
-    // 2. All 5 styles ('muted' | 'clay' | 'rim' | 'silk' | 'ink') toggle visibility & extra-transparent
-    //    hover X-ray ghosting (fill <= 0.08, edge/rim <= 0.15, hull hidden / uOpacity 0, depthWrite false)
+    // 2. All 5 styles ('muted' | 'crisp' | 'clay' | 'silk' | 'ink') toggle visibility,
+    //    lifted Muted + brighter Crisp parameters, legacy 'rim' -> 'crisp' mapping, and
+    //    extra-transparent hover X-ray ghosting (fill <= 0.08, edge <= 0.15, hull hidden / uOpacity 0, depthWrite false)
+    expect(RIG_RENDER_STYLES).toEqual(['muted', 'crisp', 'clay', 'silk', 'ink']);
+    expect(parseRigRenderStyle('rim')).toBe('crisp');
+    expect(parseRigRenderStyle('RIM')).toBe('crisp');
+    expect(parseRigRenderStyle('crisp')).toBe('crisp');
+
     const studioSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark, {
       uniformColor: true,
     });
     const parts = extractParts(studioSub.group);
 
-    for (const style of ['muted', 'clay', 'rim', 'silk', 'ink'] as const) {
+    // Verify Muted is lifted above bg3 in Dark mode, and Crisp is brighter & higher-contrast than Muted
+    studioSub.applyStyle(dark, 'normal', 'muted');
+    const mutedDarkFillHex = (parts.fillMesh.material as THREE.MeshStandardMaterial).color.getHex();
+    const mutedDarkLuminance = (parts.fillMesh.material as THREE.MeshStandardMaterial).color
+      .clone()
+      .getHSL({ h: 0, s: 0, l: 0 }).l;
+    const bg3DarkLuminance = new THREE.Color(dark.bg3Hex).getHSL({ h: 0, s: 0, l: 0 }).l;
+    expect(mutedDarkLuminance).toBeGreaterThan(bg3DarkLuminance);
+    expect(parts.softEdgeMat.color.getHex()).toBe(dark.text2Hex);
+    expect(parts.softEdgeMat.opacity).toBeCloseTo(0.38, 2);
+
+    studioSub.applyStyle(dark, 'normal', 'crisp');
+    const crispDarkMat = parts.fillMesh.material as THREE.MeshStandardMaterial;
+    const crispDarkLuminance = crispDarkMat.color.clone().getHSL({ h: 0, s: 0, l: 0 }).l;
+    expect(crispDarkMat.color.getHex()).not.toBe(mutedDarkFillHex);
+    expect(crispDarkLuminance).toBeGreaterThan(mutedDarkLuminance);
+    expect(crispDarkMat.roughness).toBeCloseTo(0.72, 2);
+    expect(parts.softEdgeMat.opacity).toBeCloseTo(0.6, 2);
+
+    for (const style of ['muted', 'crisp', 'clay', 'silk', 'ink'] as const) {
       for (const palette of [dark, light]) {
         studioSub.applyStyle(palette, 'normal', style);
         expect(studioSub.getRenderStyle()).toBe(style);
 
-        if (style === 'muted') {
+        if (style === 'muted' || style === 'crisp') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
           expect(parts.hullMesh.visible).toBe(false);
           expect(parts.softEdge.visible).toBe(true);
@@ -984,12 +1013,6 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
           expect(parts.inkEdge.visible).toBe(false);
         } else if (style === 'clay') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.hullMesh.visible).toBe(false);
-          expect(parts.softEdge.visible).toBe(false);
-          expect(parts.silkEdge.visible).toBe(false);
-          expect(parts.inkEdge.visible).toBe(false);
-        } else if (style === 'rim') {
-          expect(parts.fillMesh.material).toBeInstanceOf(THREE.ShaderMaterial);
           expect(parts.hullMesh.visible).toBe(false);
           expect(parts.softEdge.visible).toBe(false);
           expect(parts.silkEdge.visible).toBe(false);
@@ -1016,19 +1039,11 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
 
         const activeFillMat = parts.fillMesh.material as THREE.Material & {
           opacity: number;
-          uniforms?: Record<string, { value: unknown }>;
         };
         expect(activeFillMat.transparent).toBe(true);
         expect(activeFillMat.depthWrite).toBe(false);
-
-        if (style === 'rim') {
-          const rimMat = activeFillMat as THREE.ShaderMaterial;
-          expect(rimMat.uniforms.uBodyOpacity!.value as number).toBeLessThanOrEqual(0.08);
-          expect(rimMat.uniforms.uRimOpacity!.value as number).toBeLessThanOrEqual(0.15);
-        } else {
-          expect(activeFillMat.opacity).toBeLessThanOrEqual(0.08);
-          expect(activeFillMat.opacity).toBeGreaterThan(0);
-        }
+        expect(activeFillMat.opacity).toBeLessThanOrEqual(0.08);
+        expect(activeFillMat.opacity).toBeGreaterThan(0);
 
         if (parts.softEdge.visible) {
           expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
@@ -1076,7 +1091,7 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     expect(viewer.getRenderStyle()).toBe('muted');
     expect(el.getAttribute('data-render-style')).toBe('muted');
 
-    for (const style of ['clay', 'rim', 'silk', 'ink', 'muted'] as const) {
+    for (const style of ['crisp', 'clay', 'silk', 'ink', 'muted'] as const) {
       viewer.setRenderStyle(style);
       expect(viewer.getRenderStyle()).toBe(style);
       expect(el.getAttribute('data-render-style')).toBe(style);

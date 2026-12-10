@@ -90,6 +90,7 @@ export interface StudioViewportCallbacks {
   onAddChildFrame?: (rigPath: string[], parentFrame: string) => void;
   onRenameCustomFrame?: (rigPath: string[], currentName: string, nextName: string) => void;
   onDeleteCustomFrame?: (rigPath: string[], frameName: string) => void;
+  onDeleteMount?: (mountPath: string[]) => void;
   onReparentMount?: (
     sourceMountPath: string[],
     targetRigPath: string[],
@@ -203,6 +204,218 @@ const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 5.0;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+type RotateAxisName = 'X' | 'Y' | 'Z';
+
+const ROTATE_AXES: readonly RotateAxisName[] = ['X', 'Y', 'Z'];
+const ROTATE_ARC_RADIUS = 0.5;
+const ROTATE_ARC_TUBE = 0.0115;
+const ROTATE_ARC_SPAN = Math.PI * 0.36; // ~65 deg torus body + dual ~9 deg arrowheads ~= 83 deg quarter-arc
+const ROTATE_ARROW_RADIUS = 0.032;
+const ROTATE_ARROW_HEIGHT = 0.082;
+const ROTATE_ARROW_OVERLAP = 0.008;
+const ROTATE_PICKER_TUBE = 0.085;
+const ROTATE_PICKER_SPAN = Math.PI * 0.52;
+
+interface TransformControlsGizmoInternal extends THREE.Object3D {
+  gizmo?: Record<string, THREE.Object3D>;
+  picker?: Record<string, THREE.Object3D>;
+  helper?: Record<string, THREE.Object3D>;
+}
+
+function applyRotateAxisBasis(geometry: THREE.BufferGeometry, axis: RotateAxisName): void {
+  // Matches TransformControlsGizmo's canonical rotate handle orientation so
+  // updateMatrixWorld() rotates each quarter-arc symmetrically toward the camera:
+  //   X: YZ plane centered at +Z
+  //   Y: XZ plane centered at +Z (rotateZ(-PI/2))
+  //   Z: XY plane centered at +X (rotateY(+PI/2))
+  if (axis === 'Y') {
+    geometry.rotateZ(-Math.PI / 2);
+  } else if (axis === 'Z') {
+    geometry.rotateY(Math.PI / 2);
+  }
+}
+
+function buildRotateQuarterArcGeometry(
+  radius: number,
+  tube: number,
+  arcSpan: number,
+  radialSegments: number,
+  tubularSegments: number,
+  axis: RotateAxisName,
+): THREE.BufferGeometry {
+  const geo = new THREE.TorusGeometry(radius, tube, radialSegments, tubularSegments, arcSpan);
+  // Center on +X in XY plane, then rotate into YZ plane centered on +Z
+  geo.rotateZ(-arcSpan / 2);
+  geo.rotateY(-Math.PI / 2);
+  applyRotateAxisBasis(geo, axis);
+  return geo;
+}
+
+function buildRotateQuarterArcArrowGeometry(
+  radius: number,
+  arcSpan: number,
+  sign: 1 | -1,
+  axis: RotateAxisName,
+): THREE.BufferGeometry {
+  const halfArc = arcSpan / 2;
+  const cone = new THREE.ConeGeometry(ROTATE_ARROW_RADIUS, ROTATE_ARROW_HEIGHT, 12);
+  // Cone points along +Y by default; shift so base slightly overlaps torus end
+  cone.translate(0, ROTATE_ARROW_HEIGHT * 0.5 - ROTATE_ARROW_OVERLAP, 0);
+  // Orient +Y along the outward tangent at alpha = sign * halfArc in YZ plane
+  cone.rotateX(sign === 1 ? -halfArc : Math.PI + halfArc);
+  cone.translate(0, sign * radius * Math.sin(halfArc), radius * Math.cos(halfArc));
+  applyRotateAxisBasis(cone, axis);
+  return cone;
+}
+
+function findTransformControlsGizmo(
+  controls: TransformControls,
+): TransformControlsGizmoInternal | null {
+  const direct = (controls as unknown as { _gizmo?: TransformControlsGizmoInternal })._gizmo;
+  if (direct && direct.gizmo && direct.picker) {
+    return direct;
+  }
+  const helper = controls.getHelper();
+  for (const child of helper.children) {
+    const candidate = child as TransformControlsGizmoInternal;
+    if (candidate.gizmo && candidate.picker) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Restyles Three.js `TransformControls`'s `rotate` gizmo and hit picker into
+ * sleek RGB quarter-arcs (`X`, `Y`, `Z`) with dual tangent arrowheads while
+ * removing full-circle `E` (yellow screen-space) and `XYZE` (gray trackball)
+ * rings so small mounted sensors stay completely unobstructed.
+ */
+export function restyleRotateGizmo(controls: TransformControls): void {
+  const gizmoRoot = findTransformControlsGizmo(controls);
+  if (!gizmoRoot) return;
+
+  const rotateGizmo = gizmoRoot.gizmo?.['rotate'];
+  const rotatePicker = gizmoRoot.picker?.['rotate'];
+  const rotateHelper = gizmoRoot.helper?.['rotate'];
+
+  if (rotateGizmo) {
+    const axisMaterials = new Map<RotateAxisName, THREE.Material>();
+    for (const child of rotateGizmo.children) {
+      if (
+        child instanceof THREE.Mesh &&
+        (child.name === 'X' || child.name === 'Y' || child.name === 'Z') &&
+        !Array.isArray(child.material)
+      ) {
+        axisMaterials.set(child.name, child.material);
+      }
+    }
+
+    const preservedMats = new Set(axisMaterials.values());
+    for (const child of [...rotateGizmo.children]) {
+      rotateGizmo.remove(child);
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (!preservedMats.has(m)) {
+            m.dispose();
+          }
+        }
+      }
+    }
+
+    for (const axis of ROTATE_AXES) {
+      const mat = axisMaterials.get(axis);
+      if (!mat) continue;
+
+      const arcMesh = new THREE.Mesh(
+        buildRotateQuarterArcGeometry(
+          ROTATE_ARC_RADIUS,
+          ROTATE_ARC_TUBE,
+          ROTATE_ARC_SPAN,
+          8,
+          28,
+          axis,
+        ),
+        mat,
+      );
+      arcMesh.name = axis;
+      arcMesh.renderOrder = Infinity;
+      arcMesh.userData.gizmoRole = 'rotate_arc';
+
+      const arrowPosMesh = new THREE.Mesh(
+        buildRotateQuarterArcArrowGeometry(ROTATE_ARC_RADIUS, ROTATE_ARC_SPAN, 1, axis),
+        mat,
+      );
+      arrowPosMesh.name = axis;
+      arrowPosMesh.renderOrder = Infinity;
+      arrowPosMesh.userData.gizmoRole = 'rotate_arrow_pos';
+
+      const arrowNegMesh = new THREE.Mesh(
+        buildRotateQuarterArcArrowGeometry(ROTATE_ARC_RADIUS, ROTATE_ARC_SPAN, -1, axis),
+        mat,
+      );
+      arrowNegMesh.name = axis;
+      arrowNegMesh.renderOrder = Infinity;
+      arrowNegMesh.userData.gizmoRole = 'rotate_arrow_neg';
+
+      rotateGizmo.add(arcMesh, arrowPosMesh, arrowNegMesh);
+    }
+  }
+
+  if (rotatePicker) {
+    let pickerMat: THREE.Material | null = null;
+    for (const child of rotatePicker.children) {
+      if (child instanceof THREE.Mesh && !Array.isArray(child.material)) {
+        pickerMat = child.material;
+        break;
+      }
+    }
+
+    for (const child of [...rotatePicker.children]) {
+      rotatePicker.remove(child);
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (m !== pickerMat) {
+            m.dispose();
+          }
+        }
+      }
+    }
+
+    if (pickerMat) {
+      for (const axis of ROTATE_AXES) {
+        const pickerMesh = new THREE.Mesh(
+          buildRotateQuarterArcGeometry(
+            ROTATE_ARC_RADIUS,
+            ROTATE_PICKER_TUBE,
+            ROTATE_PICKER_SPAN,
+            6,
+            18,
+            axis,
+          ),
+          pickerMat,
+        );
+        pickerMesh.name = axis;
+        pickerMesh.renderOrder = Infinity;
+        pickerMesh.userData.gizmoRole = 'rotate_picker';
+        rotatePicker.add(pickerMesh);
+      }
+    }
+  }
+
+  if (rotateHelper) {
+    for (const child of [...rotateHelper.children]) {
+      if (child.name === 'E' || child.name === 'XYZE') {
+        rotateHelper.remove(child);
+      }
+    }
+  }
+}
 
 export class StudioViewport {
   private readonly container: HTMLElement;
@@ -377,8 +590,8 @@ export class StudioViewport {
     this.styleToggleEl.setAttribute('data-render-style-toggle', 'true');
     const styleLabels: Record<RigRenderStyle, string> = {
       muted: 'Muted',
+      crisp: 'Crisp',
       clay: 'Clay',
-      rim: 'Rim',
       silk: 'Silk',
       ink: 'Ink',
     };
@@ -537,6 +750,7 @@ export class StudioViewport {
 
     try {
       this.transformControls = new TransformControls(this.camera, this.canvasEl);
+      restyleRotateGizmo(this.transformControls);
       this.transformControls.setMode(this.gizmoMode);
       this.transformControls.setSpace('local');
       this.transformControls.setSize(0.72);
@@ -2708,7 +2922,6 @@ export class StudioViewport {
       !this.spec ||
       !this.tfGraph ||
       !this.selection ||
-      (this.selection.kind !== 'link' && this.selection.kind !== 'frame') ||
       this.catalogDrag ||
       this.mountDrag ||
       this.tetherPreview
@@ -2717,9 +2930,11 @@ export class StudioViewport {
       return;
     }
 
-    const rigPath = this.selection.rigPath ?? [];
-    const frameId = makeTfFrameId(rigPath, this.selection.name);
-    const node = this.tfGraph.nodeById.get(frameId);
+    const isMountSelection = this.selection.kind === 'mount';
+    const mountPath =
+      this.selection.kind === 'mount' ? getSelectionMountPath(this.selection) : null;
+    const frameId = this.getSelectedFrameId();
+    const node = frameId ? this.tfGraph.nodeById.get(frameId) : undefined;
     if (!node) {
       this.hideFramePill();
       return;
@@ -2731,22 +2946,27 @@ export class StudioViewport {
       return;
     }
 
-    // Rebuild pill DOM only when selected frame identity or edit state changes
-    const renderKey = `${node.id}|${node.kind}|${this.pillEditingName ? 'edit' : 'view'}|${this.wireConnect?.sourceFrameId === node.id ? 'wire' : ''}`;
+    // Rebuild pill DOM only when selected frame identity, selection kind, or edit state changes
+    const renderKey = `${this.selection.kind}|${node.id}|${node.kind}|${this.pillEditingName ? 'edit' : 'view'}|${this.wireConnect?.sourceFrameId === node.id ? 'wire' : ''}`;
     if (this.pillRenderedKey !== renderKey) {
       this.pillRenderedKey = renderKey;
       this.pillNameInputEl = null;
       this.framePillEl.innerHTML = '';
       this.framePillEl.className = `studio-frame-pill${node.kind === 'custom' ? ' is-custom' : ''}${
-        this.wireConnect?.sourceFrameId === node.id ? ' is-connecting' : ''
-      }`;
+        isMountSelection ? ' is-mount' : ''
+      }${this.wireConnect?.sourceFrameId === node.id ? ' is-connecting' : ''}`;
       this.framePillEl.setAttribute('data-frame-id', node.id);
 
       // Left crisp 5x5 drag-wire connector handle
       const wireHandle = createEl('button', 'studio-pill-wire-handle');
       wireHandle.type = 'button';
-      wireHandle.title = 'Drag to another rig frame to connect (or click Connect)';
-      wireHandle.setAttribute('aria-label', 'Drag wire to connect frame');
+      wireHandle.title = isMountSelection
+        ? 'Drag to another rig frame to reconnect (or click Reconnect)'
+        : 'Drag to another rig frame to connect (or click Connect)';
+      wireHandle.setAttribute(
+        'aria-label',
+        isMountSelection ? 'Drag wire to reconnect mount' : 'Drag wire to connect frame',
+      );
       wireHandle.setAttribute('data-wire-handle', 'true');
       wireHandle.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
@@ -2759,7 +2979,7 @@ export class StudioViewport {
       this.framePillEl.appendChild(wireHandle);
 
       // Frame name (inline editable input for custom frames when editing)
-      if (this.pillEditingName && node.kind === 'custom') {
+      if (this.pillEditingName && !isMountSelection && node.kind === 'custom') {
         const input = createEl('input', 'studio-frame-pill-input');
         input.type = 'text';
         input.value = node.frameName;
@@ -2802,7 +3022,7 @@ export class StudioViewport {
           'studio-frame-pill-name',
           formatQualifiedFrameLabel(node.rigPath, node.frameName),
         );
-        if (node.kind === 'custom') {
+        if (!isMountSelection && node.kind === 'custom') {
           nameEl.title = 'Double-click to rename TF frame';
           nameEl.addEventListener('dblclick', (e) => {
             e.stopPropagation();
@@ -2824,17 +3044,19 @@ export class StudioViewport {
       });
       this.framePillEl.appendChild(addBtn);
 
-      // Quick `Connect` button (click-to-connect or cancel)
+      // Quick `Connect` / `Reconnect` button (click-to-connect or cancel)
       const isWireSource = this.wireConnect?.sourceFrameId === node.id;
       const connectBtn = createEl(
         'button',
         `studio-pill-btn is-connect${isWireSource ? ' is-active' : ''}`,
-        isWireSource ? 'Esc' : 'Connect',
+        isWireSource ? 'Esc' : isMountSelection ? 'Reconnect' : 'Connect',
       );
       connectBtn.type = 'button';
       connectBtn.title = isWireSource
         ? 'Cancel wire connection (Esc)'
-        : 'Click another rig TF frame to connect/reparent';
+        : isMountSelection
+          ? 'Click another rig TF frame to reconnect mount'
+          : 'Click another rig TF frame to connect/reparent';
       connectBtn.setAttribute('data-pill-connect', 'true');
       connectBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2846,8 +3068,21 @@ export class StudioViewport {
       });
       this.framePillEl.appendChild(connectBtn);
 
-      // Delete button for custom TF frames
-      if (node.kind === 'custom') {
+      // Delete button: detach mounted sub-rig for mount selections, or delete custom TF frames
+      if (isMountSelection && mountPath) {
+        const mountName = mountPath[mountPath.length - 1] ?? this.selection.name;
+        const delBtn = createEl('button', 'studio-pill-btn is-danger', '×');
+        delBtn.type = 'button';
+        delBtn.title = `Detach mounted rig "${mountName}"`;
+        delBtn.setAttribute('aria-label', `Detach mount ${mountName}`);
+        delBtn.setAttribute('data-pill-delete', 'true');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.cancelWireConnect();
+          this.callbacks.onDeleteMount?.([...mountPath]);
+        });
+        this.framePillEl.appendChild(delBtn);
+      } else if (node.kind === 'custom') {
         const delBtn = createEl('button', 'studio-pill-btn is-danger', '×');
         delBtn.type = 'button';
         delBtn.title = `Delete custom TF frame "${node.frameName}"`;
@@ -2855,6 +3090,7 @@ export class StudioViewport {
         delBtn.setAttribute('data-pill-delete', 'true');
         delBtn.addEventListener('click', (e) => {
           e.stopPropagation();
+          this.cancelWireConnect();
           this.callbacks.onDeleteCustomFrame?.([...node.rigPath], node.frameName);
         });
         this.framePillEl.appendChild(delBtn);
@@ -2868,13 +3104,17 @@ export class StudioViewport {
     const padTop = 44;
     const padBottom = 38;
 
-    let left = proj.x + 18;
-    let top = proj.y - pillH - 12;
+    const hasGizmo = Boolean(this.transformControls?.object);
+    const offsetX = hasGizmo ? 22 : 18;
+    const offsetY = hasGizmo ? 64 : 12;
+
+    let left = proj.x + offsetX;
+    let top = proj.y - pillH - offsetY;
     if (left + pillW > rect.width - padX) {
-      left = proj.x - pillW - 18;
+      left = proj.x - pillW - offsetX;
     }
     if (top < padTop) {
-      top = proj.y + 14;
+      top = proj.y + (hasGizmo ? 64 : 14);
     }
 
     const clampedX = THREE.MathUtils.clamp(left, padX, Math.max(padX, rect.width - pillW - padX));

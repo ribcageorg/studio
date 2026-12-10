@@ -267,6 +267,28 @@
         "rgb"
       ],
       "attachable": true
+    },
+    {
+      "id": "go2_compute",
+      "title": "Go2 Compute",
+      "category": "other",
+      "description": "Go2 top-mount compute & sensor roll cage (Jetson reComputer, T-Beam LoRa, Mid-360 cradle, 19V converter; aligns flush on Go2 base).",
+      "spec": "go2_compute.rig.json",
+      "glb": "go2_compute.glb",
+      "glb_bytes": 435388,
+      "source_hash": "262774f75e4ce0470a83626b4e9fe57f45c8da8f00a69eeced5b67ba86d3641a",
+      "link_count": 2,
+      "mount_count": 0,
+      "maker": "Custom",
+      "dof": null,
+      "tags": [
+        "compute",
+        "mount",
+        "go2",
+        "jetson",
+        "other"
+      ],
+      "attachable": true
     }
   ]
 }

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIBCAGE_DIR="${RIBCAGE_DIR:-/home/lesh/coding/ribcage}"
 
-PYTHON_BIN="$RIBCAGE_DIR/.venv/bin/python"
+PYTHON_BIN="${PYTHON_BIN:-$RIBCAGE_DIR/.venv/bin/python}"
 EXPORTER="$RIBCAGE_DIR/tools/export_studio_catalog.py"
 SCHEMA_SRC="$RIBCAGE_DIR/schemas/rig.spec.v1.schema.json"
 
@@ -30,7 +30,7 @@ echo "Copying rig.spec.v1 schema..."
 cp "$SCHEMA_SRC" "$ROOT_DIR/schemas/rig.spec.v1.schema.json"
 
 echo "Exporting starter studio catalog into public/catalog..."
-"$PYTHON_BIN" "$EXPORTER" --out-dir "$ROOT_DIR/public/catalog" "$@"
+PYTHONPATH="$RIBCAGE_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" "$EXPORTER" --out-dir "$ROOT_DIR/public/catalog" "$@"
 
 echo "Sync complete:"
 ls -lh "$ROOT_DIR/public/catalog"

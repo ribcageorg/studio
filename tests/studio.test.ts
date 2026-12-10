@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getThemePalette } from '../src/shared/theme';
@@ -25,7 +26,7 @@ import { aggregateComposedContract } from '../src/studio/contract';
 import { StudioHistory } from '../src/studio/history';
 import { generateRigPythonCode } from '../src/studio/pythonCodegen';
 import { RibcageStudioApp } from '../src/studio/StudioApp';
-import { STUDIO_CATALOG_MIME } from '../src/studio/StudioViewport';
+import { restyleRotateGizmo, STUDIO_CATALOG_MIME, StudioViewport } from '../src/studio/StudioViewport';
 import {
   addCustomFrame,
   attachSubRig,
@@ -36,7 +37,6 @@ import {
   wouldCreateFrameCycle,
 } from '../src/studio/state';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
-import { StudioViewport } from '../src/studio/StudioViewport';
 
 const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
 
@@ -51,8 +51,8 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
   ) as { entries: Array<{ id: string; spec: string; glb: string }> };
   const catalogFiles = catalogDoc.entries.map((e) => e.spec);
 
-  it('loads and losslessly round-trips every real synced catalog *.rig.json (14 starter entries)', () => {
-    expect(catalogDoc.entries.length).toBe(14);
+  it('loads and losslessly round-trips every real synced catalog *.rig.json (15 starter entries)', () => {
+    expect(catalogDoc.entries.length).toBe(15);
     for (const entry of catalogDoc.entries) {
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
@@ -528,7 +528,7 @@ describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback
 
     const fromApi = await fetchStudioCatalog({ fetchImpl: apiFetch as unknown as typeof fetch });
     expect(fromApi.source).toBe('api');
-    expect(fromApi.entries.length).toBe(14);
+    expect(fromApi.entries.length).toBe(15);
 
     const staticFallbackFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -1156,27 +1156,329 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(offsetX).toBe(0);
     expect(offsetY).toBe(0);
 
-    // 5. Viewport style switcher (`Muted | Clay | Rim | Silk | Ink`) switches & persists to localStorage
+    // 5. Viewport style switcher (`Muted | Crisp | Clay | Silk | Ink`) switches & persists to localStorage
     expect(app.getRenderStyle()).toBe('muted');
     const styleToggle = rootEl.querySelector('[data-render-style-toggle="true"]')!;
     expect(styleToggle).not.toBeNull();
-    const clayBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="clay"]')!;
-    clayBtn.click();
-    expect(app.getRenderStyle()).toBe('clay');
-    expect(clayBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('clay');
+    const styleBtns = Array.from(styleToggle.querySelectorAll<HTMLButtonElement>('button'));
+    expect(styleBtns.map((b) => b.getAttribute('data-render-style'))).toEqual([
+      'muted',
+      'crisp',
+      'clay',
+      'silk',
+      'ink',
+    ]);
+    expect(styleBtns.map((b) => b.textContent?.trim())).toEqual([
+      'Muted',
+      'Crisp',
+      'Clay',
+      'Silk',
+      'Ink',
+    ]);
+    const crispBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="crisp"]')!;
+    crispBtn.click();
+    expect(app.getRenderStyle()).toBe('crisp');
+    expect(crispBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('crisp');
 
     app.destroy();
     rootEl.remove();
 
-    // New app instance without initialRenderStyle restores persisted 'clay' from localStorage
+    // New app instance without initialRenderStyle restores persisted 'crisp' (and legacy 'rim' maps to 'crisp')
     const rootEl2 = document.createElement('div');
     document.body.appendChild(rootEl2);
     const app2 = new RibcageStudioApp(rootEl2, { initialTheme: 'dark' });
     await flushStudioAsync();
-    expect(app2.getRenderStyle()).toBe('clay');
+    expect(app2.getRenderStyle()).toBe('crisp');
     app2.destroy();
     rootEl2.remove();
+
+    window.localStorage.setItem('ribcage.studio.renderStyle', 'rim');
+    const rootEl3 = document.createElement('div');
+    document.body.appendChild(rootEl3);
+    const app3 = new RibcageStudioApp(rootEl3, { initialTheme: 'dark' });
+    await flushStudioAsync();
+    expect(app3.getRenderStyle()).toBe('crisp');
+    app3.destroy();
+    rootEl3.remove();
     window.localStorage.removeItem('ribcage.studio.renderStyle');
+  });
+
+  it('restyles TransformControls rotate gizmo into sleek RGB quarter-arcs with dual arrowheads and no E/XYZE rings', () => {
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+    camera.position.set(1.5, 1.2, 1.5);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+
+    const canvas = document.createElement('canvas');
+    const controls = new TransformControls(camera, canvas);
+    restyleRotateGizmo(controls);
+    controls.setMode('rotate');
+    controls.setSpace('local');
+
+    const scene = new THREE.Scene();
+    const anchor = new THREE.Object3D();
+    scene.add(anchor);
+    scene.add(controls.getHelper());
+    controls.attach(anchor);
+    scene.updateMatrixWorld(true);
+
+    const gizmoRoot = (
+      controls as unknown as {
+        _gizmo: {
+          gizmo: Record<string, THREE.Object3D>;
+          picker: Record<string, THREE.Object3D>;
+        };
+      }
+    )._gizmo;
+
+    const rotateChildren = gizmoRoot.gizmo['rotate']!.children as THREE.Mesh[];
+    const pickerChildren = gizmoRoot.picker['rotate']!.children as THREE.Mesh[];
+
+    // Zero E / XYZE clutter rings in either visual gizmo or hit picker
+    expect(rotateChildren.some((c) => c.name === 'E' || c.name === 'XYZE')).toBe(false);
+    expect(pickerChildren.some((c) => c.name === 'E' || c.name === 'XYZE')).toBe(false);
+
+    // Exactly 3 handles per axis (1 curved quarter-arc + 2 tangent arrowheads) = 9 visual meshes
+    expect(rotateChildren.length).toBe(9);
+    expect(pickerChildren.length).toBe(3);
+
+    for (const axis of ['X', 'Y', 'Z'] as const) {
+      const axisMeshes = rotateChildren.filter((c) => c.name === axis);
+      expect(axisMeshes.length).toBe(3);
+      const roles = axisMeshes.map((m) => m.userData.gizmoRole).sort();
+      expect(roles).toEqual(['rotate_arc', 'rotate_arrow_neg', 'rotate_arrow_pos']);
+
+      // All parts of an axis share its TransformControls material so hover highlighting works seamlessly
+      const mat = axisMeshes[0]!.material;
+      for (const m of axisMeshes) {
+        expect(m.material).toBe(mat);
+      }
+
+      // Arc geometry sits strictly in the camera-facing quadrant (not a 360 deg full circle)
+      const arcMesh = axisMeshes.find((m) => m.userData.gizmoRole === 'rotate_arc')!;
+      arcMesh.geometry.computeBoundingBox();
+      const bbox = arcMesh.geometry.boundingBox!;
+      if (axis === 'X' || axis === 'Y') {
+        expect(bbox.min.z).toBeGreaterThan(0.25);
+      } else {
+        expect(bbox.min.x).toBeGreaterThan(0.25);
+      }
+
+      // Matching quarter-arc hit picker exists for this axis
+      const pickerMesh = pickerChildren.find((c) => c.name === axis)!;
+      expect(pickerMesh).toBeDefined();
+      expect(pickerMesh.userData.gizmoRole).toBe('rotate_picker');
+    }
+
+    // Exercise updateMatrixWorld() after restyle to verify zero runtime errors with TransformControls highlight logic
+    controls.axis = 'Y';
+    scene.updateMatrixWorld(true);
+    expect(rotateChildren.every((c) => c.visible)).toBe(true);
+
+    controls.dispose();
+  });
+
+  it('shows the floating 3D inline TF pill for mount selections with Reconnect, +, wire handle, and detach × (#374)', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const composedSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      links: ['base', 'front_camera'],
+      base: {
+        kind: 'primitives',
+        links: ['base', 'front_camera'],
+        joints: [
+          {
+            name: 'front_cam_joint',
+            parent: 'base',
+            child: 'front_camera',
+            joint_type: 'fixed',
+            xyz: [0.32, 0, 0.04],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          { name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.5, 0.25, 0.16] } },
+        ],
+      },
+      frames: [],
+      mounts: [
+        {
+          name: 'go2_compute',
+          parent: 'base',
+          xyz: [0, 0, 0.1],
+          rpy_deg: [0, 0, 0],
+          rig: {
+            schema_version: 'rig.spec.v1',
+            name: 'go2_compute',
+            root_link: 'go2_compute_base',
+            links: ['go2_compute_base', 'lidar_mount'],
+            base: {
+              kind: 'primitives',
+              links: ['go2_compute_base', 'lidar_mount'],
+              joints: [
+                {
+                  name: 'lidar_mount_joint',
+                  parent: 'go2_compute_base',
+                  child: 'lidar_mount',
+                  joint_type: 'fixed',
+                  xyz: [0.15, 0, 0.06],
+                  rpy_deg: [0, 0, 0],
+                },
+              ],
+              bodies: [
+                {
+                  name: 'cage',
+                  link: 'go2_compute_base',
+                  shape: { kind: 'box', size: [0.22, 0.16, 0.08] },
+                },
+              ],
+            },
+            frames: [],
+            mounts: [
+              {
+                name: 'lidar',
+                parent: 'lidar_mount',
+                xyz: [0, 0, 0],
+                rpy_deg: [0, 0, 0],
+                rig: {
+                  schema_version: 'rig.spec.v1',
+                  name: 'mid360',
+                  root_link: 'mid360_base',
+                  links: ['mid360_base'],
+                  base: {
+                    kind: 'primitives',
+                    links: ['mid360_base'],
+                    bodies: [
+                      {
+                        name: 'lidar_body',
+                        link: 'mid360_base',
+                        shape: { kind: 'cylinder', radius: 0.035, height: 0.06 },
+                      },
+                    ],
+                  },
+                  frames: [],
+                  mounts: [],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const app = new RibcageStudioApp(rootEl, { initialTheme: 'dark' });
+    await flushStudioAsync();
+
+    // Give the viewport canvas a realistic DOMRect so projectToStage & updateFramePillOverlay run in jsdom
+    const canvasEl = rootEl.querySelector<HTMLCanvasElement>('.studio-viewport-canvas')!;
+    expect(canvasEl).not.toBeNull();
+    vi.spyOn(canvasEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const appInternal = app as unknown as {
+      spec: RigSpec | null;
+      select: (sel: unknown) => void;
+      viewport: {
+        setSpec: (spec: RigSpec, opts?: { selection?: null }) => Promise<void>;
+        isWireConnectActive: () => boolean;
+        commitWireConnect: (sourceFrameId: string, targetFrameId: string) => void;
+      };
+    };
+
+    appInternal.spec = structuredClone(composedSpec);
+    await appInternal.viewport.setSpec(appInternal.spec, { selection: null });
+
+    const pillEl = rootEl.querySelector<HTMLElement>('[data-frame-pill="true"]')!;
+    expect(pillEl).not.toBeNull();
+    expect(pillEl.style.display).toBe('none');
+
+    // 1. Selecting a root link shows `Connect` and no delete button
+    appInternal.select({ kind: 'link', name: 'front_camera' });
+    expect(pillEl.style.display).not.toBe('none');
+    expect(pillEl.querySelector('.studio-frame-pill-name')?.textContent).toBe('front_camera');
+    expect(pillEl.querySelector('[data-pill-connect="true"]')?.textContent).toBe('Connect');
+    expect(pillEl.querySelector('[data-pill-delete="true"]')).toBeNull();
+
+    // 2. Selecting the nested mounted sub-rig's connecting root TF (`mid360_base`) resolves to
+    //    `kind === 'mount'` AND keeps the floating 3D inline pill visible with mount actions
+    appInternal.select({ kind: 'link', name: 'mid360_base', rigPath: ['go2_compute', 'lidar'] });
+    expect(app.getSelection()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['go2_compute', 'lidar'],
+    });
+    expect(pillEl.style.display).not.toBe('none');
+    expect(pillEl.getAttribute('data-frame-id')).toBe('go2_compute/lidar::mid360_base');
+    expect(pillEl.querySelector('.studio-frame-pill-name')?.textContent).toBe(
+      'go2_compute.lidar.mid360_base',
+    );
+    expect(pillEl.querySelector('[data-wire-handle="true"]')).not.toBeNull();
+    expect(pillEl.querySelector('[data-pill-add="true"]')).not.toBeNull();
+
+    const reconnectBtn = pillEl.querySelector<HTMLButtonElement>('[data-pill-connect="true"]')!;
+    expect(reconnectBtn).not.toBeNull();
+    expect(reconnectBtn.textContent).toBe('Reconnect');
+
+    const detachBtn = pillEl.querySelector<HTMLButtonElement>('[data-pill-delete="true"]')!;
+    expect(detachBtn).not.toBeNull();
+
+    // 3. Clicking `Reconnect` starts wire-connect mode and toggles button label to `Esc`; clicking again cancels
+    reconnectBtn.click();
+    expect(appInternal.viewport.isWireConnectActive()).toBe(true);
+    expect(pillEl.querySelector('[data-pill-connect="true"]')?.textContent).toBe('Esc');
+
+    pillEl.querySelector<HTMLButtonElement>('[data-pill-connect="true"]')!.click();
+    expect(appInternal.viewport.isWireConnectActive()).toBe(false);
+    expect(pillEl.querySelector('[data-pill-connect="true"]')?.textContent).toBe('Reconnect');
+
+    // 4. End-to-end wire reconnect from mounted sub-rig's root TF onto root `front_camera` reparents cleanly
+    pillEl.querySelector<HTMLButtonElement>('[data-pill-connect="true"]')!.click();
+    expect(appInternal.viewport.isWireConnectActive()).toBe(true);
+    appInternal.viewport.commitWireConnect('go2_compute/lidar::mid360_base', '::front_camera');
+    await flushStudioAsync();
+    expect(appInternal.viewport.isWireConnectActive()).toBe(false);
+    expect(app.getSpec()!.mounts.some((m) => m.name === 'lidar' && m.parent === 'front_camera')).toBe(
+      true,
+    );
+    expect(app.getSelection()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['lidar'],
+    });
+    expect(pillEl.style.display).not.toBe('none');
+    expect(pillEl.querySelector('.studio-frame-pill-name')?.textContent).toBe('lidar.mid360_base');
+    expect(pillEl.querySelector('[data-pill-connect="true"]')?.textContent).toBe('Reconnect');
+
+    // 5. Clicking `+` on the mount pill adds a child custom TF frame parented to `mid360_base` on `lidar`
+    pillEl.querySelector<HTMLButtonElement>('[data-pill-add="true"]')!.click();
+    const lidarMountAfterAdd = app.getSpec()!.mounts.find((m) => m.name === 'lidar')!;
+    expect(lidarMountAfterAdd.rig.frames.length).toBe(1);
+    expect(lidarMountAfterAdd.rig.frames[0]!.parent).toBe('mid360_base');
+
+    // 6. Reselecting the mount and clicking `×` detaches the mount cleanly and hides the pill
+    appInternal.select({ kind: 'mount', name: 'lidar', mountPath: ['lidar'] });
+    expect(pillEl.style.display).not.toBe('none');
+    pillEl.querySelector<HTMLButtonElement>('[data-pill-delete="true"]')!.click();
+    await flushStudioAsync();
+    expect(app.getSpec()!.mounts.some((m) => m.name === 'lidar')).toBe(false);
+    expect(app.getSelection()).toBeNull();
+    expect(pillEl.style.display).toBe('none');
+
+    app.destroy();
+    rootEl.remove();
   });
 });

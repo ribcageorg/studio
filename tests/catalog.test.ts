@@ -89,9 +89,10 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
       'sensor',
       'drone',
       'mobile',
+      'other',
       'composed',
     ]);
-    expect(byKey.get('all')?.count).toBe(14);
+    expect(byKey.get('all')?.count).toBe(15);
     expect(byKey.get('quadruped')?.count).toBe(2);
     expect(byKey.get('humanoid')?.count).toBe(1);
     expect(byKey.get('arm')?.count).toBe(4);
@@ -99,6 +100,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(byKey.get('sensor')?.count).toBe(3);
     expect(byKey.get('drone')?.count).toBe(1);
     expect(byKey.get('mobile')?.count).toBe(1);
+    expect(byKey.get('other')?.count).toBe(1);
     expect(byKey.get('composed')?.count).toBe(1);
 
     // Search "unitree" narrows live counts across categories
@@ -111,6 +113,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(uByKey.get('composed')?.count).toBe(1);
     expect(uByKey.get('sensor')?.count).toBe(0);
     expect(uByKey.get('hand')?.count).toBe(0);
+    expect(uByKey.get('other')?.count).toBe(0);
 
     // Filtering by category + search returns exact subset
     expect(
@@ -119,9 +122,24 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(filterCatalogEntries(starterEntries, { category: 'hand' }).map((e) => e.id)).toEqual([
       'robotiq_2f85',
     ]);
+    expect(filterCatalogEntries(starterEntries, { category: 'other' }).map((e) => e.id)).toEqual([
+      'go2_compute',
+    ]);
     expect(
       filterCatalogEntries(starterEntries, { category: 'composed' }).map((e) => e.id),
     ).toEqual(['go2_webrtc_mid360']);
+
+    // Go2 Compute is bundled with category "other", attachable: true, and lidar_mount TF frame
+    const go2Compute = starterEntries.find((e) => e.id === 'go2_compute')!;
+    expect(go2Compute).toBeDefined();
+    expect(go2Compute.category).toBe('other');
+    expect(go2Compute.attachable).toBe(true);
+    expect(isAttachableCatalogEntry(go2Compute)).toBe(true);
+    const go2ComputeSpec = JSON.parse(
+      fs.readFileSync(path.join(CATALOG_DIR, 'go2_compute.rig.json'), 'utf-8'),
+    ) as RigSpec;
+    expect(go2ComputeSpec.root_link).toBe('go2_compute_base');
+    expect(go2ComputeSpec.links).toContain('lidar_mount');
   });
 
   it('normalizes category aliases and omits Composed pill when no composed entries exist', () => {
@@ -131,6 +149,10 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(normalizeCatalogCategory('camera')).toBe('sensor');
     expect(normalizeCatalogCategory('quadrotor')).toBe('drone');
     expect(normalizeCatalogCategory('wheeled')).toBe('mobile');
+    expect(normalizeCatalogCategory('accessory')).toBe('other');
+    expect(normalizeCatalogCategory('compute')).toBe('other');
+    expect(normalizeCatalogCategory('bracket')).toBe('other');
+    expect(normalizeCatalogCategory('cage')).toBe('other');
 
     const subset = starterEntries.filter((e) => e.category !== 'composed');
     const pills = computeCatalogCategoryPills(subset);
@@ -144,6 +166,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
       'sensor',
       'drone',
       'mobile',
+      'other',
     ]);
   });
 

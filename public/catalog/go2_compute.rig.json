@@ -1,0 +1,43 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "go2_compute",
+  "root_link": "go2_compute_base",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.go2_compute.rig:Go2Compute",
+    "urdf_ref": "hardware/go2_compute/data/urdf/go2_compute.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "go2_compute_base",
+    "lidar_mount"
+  ],
+  "assets": {
+    "glb": "go2_compute.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "262774f75e4ce0470a83626b4e9fe57f45c8da8f00a69eeced5b67ba86d3641a",
+    "link_nodes": [
+      "go2_compute_base",
+      "lidar_mount"
+    ],
+    "center": [
+      0.09571,
+      0.067606,
+      0.000316
+    ],
+    "bounds": {
+      "min": [
+        -0.145676,
+        -0.061321,
+        -0.101166
+      ],
+      "max": [
+        0.337097,
+        0.196533,
+        0.101799
+      ]
+    }
+  }
+}
