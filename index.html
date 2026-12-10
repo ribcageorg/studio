@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ribcage Studio — Embeddable Rig Viewer &amp; Flow Graph</title>
+  </head>
+  <body>
+    <div class="studio-page">
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <span class="studio-brand-mark" aria-hidden="true"></span>
+          <span class="studio-brand-name">RIBCAGE STUDIO</span>
+          <span class="studio-brand-tag">GO2 + MID-360 · EMBEDDABLE WIDGETS</span>
+        </div>
+        <div class="studio-topbar-actions">
+          <span class="studio-fixture-path">fixtures/go2_mid360.rig.json</span>
+          <button type="button" id="demo-theme-toggle" class="studio-top-btn">
+            SWITCH TO WHITE
+          </button>
+        </div>
+      </header>
+
+      <main class="studio-main">
+        <section class="studio-section" aria-label="3D Line-Art Rig Viewer">
+          <div id="demo-rig-viewer"></div>
+        </section>
+
+        <section class="studio-section" aria-label="World to Graph Pipeline">
+          <div id="demo-flow-graph"></div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

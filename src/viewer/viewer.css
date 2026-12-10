@@ -1,0 +1,358 @@
+/* RibcageRigViewer scoped styles — 0px CAD blueprint layout */
+
+.ribcage-rig-viewer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.rc-viewer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rc-border);
+  background: var(--rc-surface);
+  min-height: 34px;
+}
+
+.rc-viewer-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rc-viewer-title {
+  font-family: var(--rc-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rc-ink);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.rc-viewer-meta {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  color: var(--rc-ink-muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rc-viewer-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rc-viewer-stage {
+  position: relative;
+  width: 100%;
+  height: var(--rc-viewer-height, 480px);
+  background: var(--rc-bg);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.rc-viewer-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.rc-viewer-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.rc-viewer-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+
+.rc-leader-path {
+  fill: none;
+  stroke: var(--rc-leader);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  transition: stroke 140ms ease, opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.rc-leader-path.is-subrig {
+  stroke: var(--rc-leader-teal);
+}
+
+.rc-leader-path.is-highlighted {
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+  opacity: 1;
+}
+
+.rc-leader-path.is-dimmed {
+  opacity: 0.22;
+}
+
+.rc-leader-anchor {
+  fill: var(--rc-ink);
+  stroke: var(--rc-bg);
+  stroke-width: 1;
+  transition: opacity 140ms ease;
+}
+
+.rc-leader-anchor.is-subrig {
+  fill: var(--rc-teal);
+}
+
+.rc-leader-anchor.is-dimmed {
+  opacity: 0.25;
+}
+
+.rc-cards-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.rc-cards-col {
+  position: absolute;
+  top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 244px;
+  max-width: calc(34% - 20px);
+  pointer-events: none;
+}
+
+.rc-cards-col.is-left {
+  left: 18px;
+}
+
+.rc-cards-col.is-right {
+  right: 18px;
+}
+
+.rc-rig-card {
+  pointer-events: auto;
+  background: var(--rc-bg);
+  border: 1px solid var(--rc-border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 140ms ease, opacity 140ms ease, background-color 140ms ease;
+  cursor: default;
+}
+
+.rc-rig-card.is-subrig {
+  border-color: var(--rc-teal-border);
+}
+
+.rc-rig-card.is-highlighted {
+  border-color: var(--rc-border-strong);
+  background: var(--rc-surface);
+}
+
+.rc-rig-card.is-subrig.is-highlighted {
+  border-color: var(--rc-teal);
+  background: var(--rc-surface);
+}
+
+.rc-rig-card.is-dimmed {
+  opacity: 0.34;
+}
+
+.rc-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rc-border);
+}
+
+.rc-card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rc-card-name {
+  font-family: var(--rc-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rc-ink);
+  letter-spacing: 0.02em;
+}
+
+.rc-rig-card.is-subrig .rc-card-name {
+  color: var(--rc-teal);
+}
+
+.rc-card-role {
+  font-family: var(--rc-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border: 1px solid var(--rc-border);
+  color: var(--rc-ink-muted);
+}
+
+.rc-rig-card.is-subrig .rc-card-role {
+  border-color: var(--rc-teal-border);
+  color: var(--rc-teal);
+  background: var(--rc-teal-bg);
+}
+
+.rc-card-contract {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  color: var(--rc-ink-muted);
+}
+
+.rc-card-driver {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  color: var(--rc-ink-faint);
+}
+
+.rc-card-driver strong {
+  color: var(--rc-ink);
+  font-weight: 500;
+}
+
+.rc-card-ports {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rc-port-section-label {
+  font-family: var(--rc-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+.rc-port-section-label.is-in {
+  color: var(--rc-amber);
+}
+
+.rc-port-section-label.is-out {
+  color: var(--rc-teal);
+}
+
+.rc-port-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--rc-font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 2px 6px;
+  border-left: 2px solid transparent;
+}
+
+.rc-port-row.is-in {
+  border-left-color: var(--rc-amber);
+  background: var(--rc-amber-bg);
+}
+
+.rc-port-row.is-out {
+  border-left-color: var(--rc-teal);
+  background: var(--rc-teal-bg);
+}
+
+.rc-port-name {
+  font-weight: 600;
+  color: var(--rc-ink);
+  white-space: nowrap;
+}
+
+.rc-port-row.is-in .rc-port-arrow {
+  color: var(--rc-amber);
+  margin-right: 4px;
+}
+
+.rc-port-row.is-out .rc-port-arrow {
+  color: var(--rc-teal);
+  margin-right: 4px;
+}
+
+.rc-port-type {
+  font-size: 10px;
+  color: var(--rc-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rc-viewer-hint {
+  position: absolute;
+  left: 16px;
+  bottom: 10px;
+  z-index: 3;
+  pointer-events: none;
+  font-family: var(--rc-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rc-ink-faint);
+}
+
+.rc-viewer-state-badge {
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+  z-index: 3;
+  pointer-events: none;
+  font-family: var(--rc-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rc-ink-faint);
+}
+
+.rc-viewer-state-badge.is-exploded {
+  color: var(--rc-teal);
+}
+
+@media (max-width: 720px) {
+  .rc-viewer-stage {
+    height: 320px;
+  }
+  .rc-viewer-leaders {
+    display: none;
+  }
+  .rc-cards-layer {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-top: 1px solid var(--rc-border);
+    background: var(--rc-surface);
+  }
+  .rc-cards-col {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+  }
+}

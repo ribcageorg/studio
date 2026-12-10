@@ -1,0 +1,117 @@
+/* Standalone Demo Page — strict 0px CAD frame */
+
+:root,
+html[data-theme='dark'] {
+  --demo-bg: #080808;
+  --demo-surface: #0f0f0f;
+  --demo-ink: #e8e2d4;
+  --demo-muted: #9a9488;
+  --demo-border: rgba(232, 226, 212, 0.2);
+  --demo-teal: #5eead4;
+}
+
+html[data-theme='light'] {
+  --demo-bg: #f6f6f4;
+  --demo-surface: #ffffff;
+  --demo-ink: #141414;
+  --demo-muted: #57544e;
+  --demo-border: rgba(20, 20, 20, 0.18);
+  --demo-teal: #0f766e;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--demo-bg);
+  color: var(--demo-ink);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.studio-page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 16px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--demo-border);
+  background: var(--demo-surface);
+}
+
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.studio-brand-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--demo-teal);
+}
+
+.studio-brand-name {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.studio-brand-tag {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--demo-muted);
+}
+
+.studio-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.studio-fixture-path {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  color: var(--demo-muted);
+}
+
+.studio-top-btn {
+  appearance: none;
+  border: 1px solid var(--demo-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--demo-ink);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.studio-top-btn:hover {
+  border-color: var(--demo-teal);
+  color: var(--demo-teal);
+}
+
+.studio-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.studio-section {
+  width: 100%;
+}

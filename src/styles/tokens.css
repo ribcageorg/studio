@@ -1,0 +1,116 @@
+/* Ribcage Studio Design Tokens — strict 0px technical CAD aesthetic */
+
+.ribcage-rig-viewer,
+.ribcage-flow-graph {
+  --rc-font-sans: var(--md-text-font, 'Inter', system-ui, -apple-system, sans-serif);
+  --rc-font-mono: var(--md-code-font, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+
+  --rc-bg: #0d0d0d;
+  --rc-surface: #121212;
+  --rc-surface-elevated: #181818;
+  --rc-ink: #e8e2d4;
+  --rc-ink-muted: #9c9689;
+  --rc-ink-faint: #635f56;
+  --rc-border: rgba(232, 226, 212, 0.24);
+  --rc-border-strong: rgba(232, 226, 212, 0.58);
+
+  --rc-teal: #5eead4;
+  --rc-teal-bg: rgba(94, 234, 212, 0.08);
+  --rc-teal-border: rgba(94, 234, 212, 0.5);
+
+  --rc-amber: #fbbf24;
+  --rc-amber-bg: rgba(251, 191, 36, 0.08);
+  --rc-amber-border: rgba(251, 191, 36, 0.5);
+
+  --rc-leader: rgba(232, 226, 212, 0.55);
+  --rc-leader-teal: rgba(94, 234, 212, 0.78);
+
+  box-sizing: border-box;
+  font-family: var(--rc-font-sans);
+  color: var(--rc-ink);
+  background: var(--rc-bg);
+  border: 1px solid var(--rc-border);
+  border-radius: 0;
+  position: relative;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ribcage-rig-viewer *,
+.ribcage-rig-viewer *::before,
+.ribcage-rig-viewer *::after,
+.ribcage-flow-graph *,
+.ribcage-flow-graph *::before,
+.ribcage-flow-graph *::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+.ribcage-rig-viewer[data-theme='light'],
+.ribcage-flow-graph[data-theme='light'] {
+  --rc-bg: #ffffff;
+  --rc-surface: #fafafa;
+  --rc-surface-elevated: #f2f2ef;
+  --rc-ink: #141414;
+  --rc-ink-muted: #57544e;
+  --rc-ink-faint: #8e8b84;
+  --rc-border: rgba(20, 20, 20, 0.2);
+  --rc-border-strong: rgba(20, 20, 20, 0.55);
+
+  --rc-teal: #0f766e;
+  --rc-teal-bg: rgba(15, 118, 110, 0.07);
+  --rc-teal-border: rgba(15, 118, 110, 0.45);
+
+  --rc-amber: #b45309;
+  --rc-amber-bg: rgba(180, 83, 9, 0.07);
+  --rc-amber-border: rgba(180, 83, 9, 0.45);
+
+  --rc-leader: rgba(20, 20, 20, 0.5);
+  --rc-leader-teal: rgba(15, 118, 110, 0.75);
+}
+
+/* Shared micro-button style */
+.rc-btn {
+  appearance: none;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-bg);
+  color: var(--rc-ink-muted);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  line-height: 1.2;
+  cursor: pointer;
+  border-radius: 0;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.rc-btn:hover {
+  color: var(--rc-ink);
+  border-color: var(--rc-border-strong);
+  background: var(--rc-surface-elevated);
+}
+
+.rc-btn[aria-pressed='true'],
+.rc-btn.is-active {
+  color: var(--rc-teal);
+  border-color: var(--rc-teal-border);
+  background: var(--rc-teal-bg);
+}
+
+.rc-btn:focus-visible {
+  outline: 1px solid var(--rc-teal);
+  outline-offset: 1px;
+}
+
+.rc-status-msg {
+  font-family: var(--rc-font-mono);
+  font-size: 12px;
+  color: var(--rc-ink-muted);
+  padding: 20px;
+}
+
+.rc-status-msg.is-error {
+  color: var(--rc-amber);
+}

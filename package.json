@@ -1,0 +1,27 @@
+{
+  "name": "@ribcage/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ribcage Rig Studio and embeddable 3D line-art Rig Viewer & flow-graph widgets",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:app": "vite build",
+    "build:embed": "vite build --config vite.embed.config.ts",
+    "build": "npm run build:app && npm run build:embed",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/three": "^0.174.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.0.9"
+  }
+}

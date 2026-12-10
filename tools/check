@@ -1,3 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+if ! command -v npm >/dev/null 2>&1; then
+  if [ -x "$HOME/.local/bin/npm" ]; then
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
+fi
+
+if [ ! -d node_modules ] || { [ -f package-lock.json ] && [ ! -f node_modules/.package-lock.json ]; } || { [ -f package-lock.json ] && [ package-lock.json -nt node_modules/.package-lock.json ]; }; then
+  if [ -f package-lock.json ]; then
+    npm ci --no-audit --no-fund
+  else
+    npm install --no-audit --no-fund
+  fi
+fi
+
+npm run typecheck
+npm test
+npm run build
+
+for artifact in dist/embed/ribcage-widgets.js dist/embed/ribcage-widgets.css; do
+  if [ ! -s "$artifact" ]; then
+    echo "ERROR: expected non-empty embed artifact at $artifact" >&2
+    exit 1
+  fi
+done
+
 echo "tools/check ok"
