@@ -13,18 +13,54 @@ export interface OrientedFrameSquareOptions {
   colorHex: number;
   frontOpacity: number;
   ghostOpacity: number;
+  /** Optional fill opacity for the semi-transparent DoubleSide quad inside the square border. */
+  fillOpacity?: number;
   emphasis: FrameSquareEmphasis;
 }
 
+export function defaultFillOpacityForEmphasis(emphasis: FrameSquareEmphasis): number {
+  switch (emphasis) {
+    case 'auxiliary':
+      return 0.12;
+    case 'selected':
+    case 'target':
+    case 'ancestor':
+      return 0.55;
+    case 'custom':
+    case 'normal':
+    default:
+      return 0.28;
+  }
+}
+
 /**
- * Builds an oriented 3D wireframe square lying in the frame's ROS XY plane (Three.js XZ plane),
- * with a `+Z` normal stem (Three.js +Y) and `+X` forward tick (Three.js +X) using two-pass
- * depth-ghosted rendering (crisp `depthTest: true` pass + faint `depthTest: false` ghost pass).
+ * Builds an oriented 3D semi-transparent filled square panel (`DoubleSide` quad) with a crisp
+ * wireframe border lying in the frame's ROS XY plane (Three.js XZ plane), paired with a `+Z`
+ * normal stem (Three.js +Y) and `+X` forward tick (Three.js +X) using two-pass depth-ghosted
+ * rendering so internal TF plates read clearly inside ghosted rigs.
  * Strictly sharp 0px geometry (zero circles/spheres).
  */
 export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): THREE.Group {
   const { halfSize: h, colorHex, frontOpacity, ghostOpacity, emphasis } = options;
+  const resolvedFillOpacity = options.fillOpacity ?? defaultFillOpacityForEmphasis(emphasis);
   const group = new THREE.Group();
+
+  // Semi-transparent filled DoubleSide quad in ROS XY plane (Three.js XZ plane, y = 0)
+  const fillGeo = new THREE.PlaneGeometry(h * 2, h * 2);
+  fillGeo.rotateX(-Math.PI / 2);
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: resolvedFillOpacity,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const fillQuad = new THREE.Mesh(fillGeo, fillMat);
+  fillQuad.name = 'tf_square_fill';
+  fillQuad.userData.isTfSquareFill = true;
+  fillQuad.renderOrder = emphasis === 'selected' || emphasis === 'target' ? 13 : 9;
+  group.add(fillQuad);
 
   const pts: number[] = [];
   const pushSeg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {

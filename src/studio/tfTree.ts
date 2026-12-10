@@ -407,13 +407,14 @@ export function computeAncestorChain(
 
 /**
  * Computes which rig keys should display their 3D TF trees given the current visibility mode,
- * selected/active rig, and any rigs currently involved in a drag or wire-connect gesture.
+ * selected/active rig, hovered rig, and any rigs currently involved in a drag or wire-connect gesture.
  */
 export function computeVisibleTfRigKeys(
   mode: TfVisibilityMode,
   activeRigKey: string | null,
   allRigKeys: readonly string[],
   connectingRigKeys?: readonly string[],
+  hoveredRigKey?: string | null,
 ): Set<string> {
   const visible = new Set<string>();
   const hasConnecting = Boolean(connectingRigKeys && connectingRigKeys.length > 0);
@@ -430,10 +431,17 @@ export function computeVisibleTfRigKeys(
     return visible;
   }
 
-  // Auto mode: show active/selected rig, plus host + dragged/connecting rigs during drag/wire
-  const targetKey = activeRigKey !== null && allRigKeys.includes(activeRigKey) ? activeRigKey : '';
-  if (allRigKeys.includes(targetKey)) {
-    visible.add(targetKey);
+  // Auto mode: show explicitly selected rig, currently hovered rig, and active drag/wire rigs.
+  // When idle (no selection, no hover, no connecting gesture), keep the scene uncluttered.
+  if (activeRigKey !== null && allRigKeys.includes(activeRigKey)) {
+    visible.add(activeRigKey);
+  }
+  if (
+    hoveredRigKey !== undefined &&
+    hoveredRigKey !== null &&
+    allRigKeys.includes(hoveredRigKey)
+  ) {
+    visible.add(hoveredRigKey);
   }
   if (hasConnecting) {
     for (const k of connectingRigKeys!) {

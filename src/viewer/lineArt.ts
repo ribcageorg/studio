@@ -18,7 +18,7 @@ import type {
 } from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
 
-export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed';
+export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed' | 'ghosted';
 
 export interface LineArtRigVisual {
   group: THREE.Group;
@@ -394,6 +394,8 @@ function resolveGlbLinkName(
 
 export interface BuildLineArtOptions {
   glbCache?: Map<string, Promise<THREE.Object3D>>;
+  /** When true, sub-rigs render in neutral `palette.inkHex` instead of teal sub-rig accenting. */
+  uniformColor?: boolean;
 }
 
 function loadGlbGeometries(
@@ -438,7 +440,8 @@ export async function buildLineArtRigVisual(
   const linkTransforms = new Map<string, THREE.Matrix4>();
   const linkParents = new Map<string, string>();
   const disposables: Array<{ dispose(): void }> = [];
-  const mats = createLineArtMaterials(palette, isSubRig);
+  const useSubRigAccent = isSubRig && !options?.uniformColor;
+  const mats = createLineArtMaterials(palette, useSubRigAccent);
   disposables.push(mats.fillMat, mats.hullMat, mats.edgeMat);
 
   const knownLinkList = [
@@ -572,15 +575,37 @@ export async function buildLineArtRigVisual(
 
     let strokeHex: number;
     if (state === 'dimmed') {
-      strokeHex = isSubRig ? nextPalette.dimTealHex : nextPalette.dimInkHex;
+      strokeHex = useSubRigAccent ? nextPalette.dimTealHex : nextPalette.dimInkHex;
     } else {
-      strokeHex = isSubRig ? nextPalette.tealHex : nextPalette.inkHex;
+      strokeHex = useSubRigAccent ? nextPalette.tealHex : nextPalette.inkHex;
     }
 
     (mats.hullMat.uniforms.uColor!.value as THREE.Color).setHex(strokeHex);
     mats.edgeMat.color.setHex(strokeHex);
     mats.hullMat.uniforms.uOutlineWidth!.value =
       state === 'highlighted' ? currentOutlineWidth * 1.32 : currentOutlineWidth;
+
+    const isGhosted = state === 'ghosted';
+    if (mats.fillMat.transparent !== isGhosted) {
+      mats.fillMat.transparent = isGhosted;
+      mats.fillMat.needsUpdate = true;
+    }
+    mats.fillMat.opacity = isGhosted ? 0.18 : 1.0;
+    mats.fillMat.depthWrite = !isGhosted;
+
+    if (mats.hullMat.transparent !== isGhosted) {
+      mats.hullMat.transparent = isGhosted;
+      mats.hullMat.needsUpdate = true;
+    }
+    mats.hullMat.depthWrite = !isGhosted;
+    mats.hullMat.uniforms.uOpacity!.value = isGhosted ? 0.28 : 1.0;
+
+    if (mats.edgeMat.transparent !== isGhosted) {
+      mats.edgeMat.transparent = isGhosted;
+      mats.edgeMat.needsUpdate = true;
+    }
+    mats.edgeMat.depthWrite = !isGhosted;
+    mats.edgeMat.opacity = isGhosted ? 0.3 : 1.0;
   };
 
   const setOutlineWorldWidth = (worldWidth: number) => {

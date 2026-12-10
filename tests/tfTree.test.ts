@@ -10,6 +10,7 @@ import {
 } from '../src/spec/coords';
 import { parseRigSpecJson } from '../src/spec/loader';
 import type { RigSpec } from '../src/spec/types';
+import { getThemePalette } from '../src/shared/theme';
 import {
   addCustomFrameAtPath,
   attachSubRigAtPath,
@@ -27,6 +28,7 @@ import {
   makeTfFrameId,
   resolveWireConnection,
 } from '../src/studio/tfTree';
+import { buildOrientedFrameSquare, defaultFillOpacityForEmphasis } from '../src/studio/tfVisuals';
 
 const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
 
@@ -286,13 +288,33 @@ describe('TF prominence classification & Auto / All / Off visibility modes', () 
     ).toBe('primary');
   });
 
-  it('computes visible rig keys accurately for Auto, All, Off, and active drag/connect states', () => {
+  it('computes visible rig keys accurately for Auto, All, Off, hover reveal, and active drag/connect states', () => {
     const allKeys = ['', 'arm', 'arm/wrist_lidar', 'rear_cam'];
 
-    // Auto shows only the active/selected rig
+    // Auto when idle (no selection, no hover) stays clean & uncluttered
+    expect(computeVisibleTfRigKeys('auto', null, allKeys).size).toBe(0);
+
+    // Auto reveals hovered rig immediately even with no selection
+    expect(Array.from(computeVisibleTfRigKeys('auto', null, allKeys, undefined, ''))).toEqual([
+      '',
+    ]);
+    expect(
+      Array.from(computeVisibleTfRigKeys('auto', null, allKeys, undefined, 'arm/wrist_lidar')),
+    ).toEqual(['arm/wrist_lidar']);
+
+    // Auto shows explicitly selected rig, plus hovered rig simultaneously while hovering another rig
     expect(Array.from(computeVisibleTfRigKeys('auto', '', allKeys))).toEqual(['']);
     expect(Array.from(computeVisibleTfRigKeys('auto', 'arm/wrist_lidar', allKeys))).toEqual([
       'arm/wrist_lidar',
+    ]);
+    const selectedAndHovered = computeVisibleTfRigKeys('auto', '', allKeys, undefined, 'arm');
+    expect(selectedAndHovered.has('')).toBe(true);
+    expect(selectedAndHovered.has('arm')).toBe(true);
+    expect(selectedAndHovered.size).toBe(2);
+
+    // Unhovering hides hover-only tree while preserving selected rig
+    expect(Array.from(computeVisibleTfRigKeys('auto', '', allKeys, undefined, null))).toEqual([
+      '',
     ]);
 
     // Auto during drag/wire shows both host and connecting rigs
@@ -304,8 +326,9 @@ describe('TF prominence classification & Auto / All / Off visibility modes', () 
     // All shows every rig
     expect(Array.from(computeVisibleTfRigKeys('all', '', allKeys))).toEqual(allKeys);
 
-    // Off hides all rigs when idle
+    // Off hides all rigs when idle or hovered
     expect(computeVisibleTfRigKeys('off', '', allKeys).size).toBe(0);
+    expect(computeVisibleTfRigKeys('off', null, allKeys, undefined, 'arm').size).toBe(0);
   });
 });
 
@@ -638,6 +661,238 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     // Also verify exact ROS Z-up transform roundtrip helper
     const m = rosTransformToThreeMatrix([0.1, -0.2, 0.3], [0, 0, 0]);
     expect(m.elements[12]).toBeCloseTo(0.1, 6);
+
+    viewport.destroy();
+  });
+
+  it('builds semi-transparent filled DoubleSide 3D TF square quads with distinct opacities and bidirectional raycasting', () => {
+    const dark = getThemePalette('dark');
+
+    expect(defaultFillOpacityForEmphasis('normal')).toBeCloseTo(0.28, 5);
+    expect(defaultFillOpacityForEmphasis('custom')).toBeCloseTo(0.28, 5);
+    expect(defaultFillOpacityForEmphasis('auxiliary')).toBeCloseTo(0.12, 5);
+    expect(defaultFillOpacityForEmphasis('selected')).toBeCloseTo(0.55, 5);
+    expect(defaultFillOpacityForEmphasis('target')).toBeCloseTo(0.55, 5);
+    expect(defaultFillOpacityForEmphasis('ancestor')).toBeCloseTo(0.55, 5);
+
+    const normalSq = buildOrientedFrameSquare({
+      halfSize: 0.04,
+      colorHex: dark.tealHex,
+      frontOpacity: 0.92,
+      ghostOpacity: 0.52,
+      emphasis: 'normal',
+    });
+    normalSq.updateMatrixWorld(true);
+
+    const fillMesh = normalSq.getObjectByName('tf_square_fill') as THREE.Mesh;
+    expect(fillMesh).toBeDefined();
+    expect(fillMesh.userData.isTfSquareFill).toBe(true);
+    const fillMat = fillMesh.material as THREE.MeshBasicMaterial;
+    expect(fillMat.side).toBe(THREE.DoubleSide);
+    expect(fillMat.transparent).toBe(true);
+    expect(fillMat.depthWrite).toBe(false);
+    expect(fillMat.depthTest).toBe(false);
+    expect(fillMat.opacity).toBeCloseTo(0.28, 5);
+    expect(fillMat.color.getHex()).toBe(dark.tealHex);
+
+    // Every vertex of the rotated PlaneGeometry lies in the ROS XY plane (Three.js y = 0)
+    const posAttr = fillMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      expect(posAttr.getY(i)).toBeCloseTo(0, 6);
+    }
+
+    // Raycaster hits the DoubleSide filled quad cleanly from both +Y and -Y sides
+    const rayTop = new THREE.Raycaster(new THREE.Vector3(0.015, 0.5, 0.005), new THREE.Vector3(0, -1, 0));
+    expect(rayTop.intersectObject(fillMesh, false).length).toBeGreaterThanOrEqual(1);
+    const rayBottom = new THREE.Raycaster(new THREE.Vector3(-0.015, -0.5, -0.005), new THREE.Vector3(0, 1, 0));
+    expect(rayBottom.intersectObject(fillMesh, false).length).toBeGreaterThanOrEqual(1);
+
+    // Active/custom emphasis honors explicit fillOpacity and warm amber color
+    const customSelectedSq = buildOrientedFrameSquare({
+      halfSize: 0.045,
+      colorHex: dark.amberHex,
+      frontOpacity: 1.0,
+      ghostOpacity: 0.72,
+      fillOpacity: 0.55,
+      emphasis: 'selected',
+    });
+    const customFillMat = (customSelectedSq.getObjectByName('tf_square_fill') as THREE.Mesh)
+      .material as THREE.MeshBasicMaterial;
+    expect(customFillMat.color.getHex()).toBe(dark.amberHex);
+    expect(customFillMat.opacity).toBeCloseTo(0.55, 5);
+  });
+
+  it('renders uniform ink color, hover X-ray ghosting with live TF tree reveal, frame-hover stickiness, and empty-canvas deselect', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const onSelect = vi.fn();
+    const viewport = new StudioViewport(host, {
+      theme: 'dark',
+      callbacks: { onSelect },
+    });
+
+    const mockRect = {
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(mockRect);
+    const canvas = host.querySelector('canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    const spec = makeDepth2RigSpec();
+    await viewport.setSpec(spec, { selection: null });
+
+    type InternalViewport = {
+      rootVisual: { group: THREE.Group; pickMeshes: THREE.Mesh[] };
+      subRigs: Array<{ mountPath: string[]; wrapper: THREE.Group; visual: { group: THREE.Group; pickMeshes: THREE.Mesh[] } }>;
+      tfTreeGroup: THREE.Group;
+      renderedTfNodes: Array<{ id: string; rigKey: string; frameName: string; kind: string; worldPosition: THREE.Vector3 }>;
+      projectToStage: (w: THREE.Vector3, r: DOMRect) => { x: number; y: number } | null;
+      updateHoverState: (clientX: number, clientY: number) => void;
+      handleCanvasClick: (clientX: number, clientY: number) => void;
+      framePillEl: HTMLElement;
+    };
+    const internal = viewport as unknown as InternalViewport;
+
+    const getRigMats = (group: THREE.Group) => {
+      let fillMat!: THREE.MeshBasicMaterial;
+      let hullMat!: THREE.ShaderMaterial;
+      let edgeMat!: THREE.LineBasicMaterial;
+      group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = (obj as THREE.Mesh).material;
+          if (m instanceof THREE.MeshBasicMaterial) fillMat = m;
+          if (m instanceof THREE.ShaderMaterial) hullMat = m;
+        }
+        if ((obj as THREE.LineSegments).isLineSegments) {
+          const m = (obj as THREE.LineSegments).material;
+          if (m instanceof THREE.LineBasicMaterial) edgeMat = m;
+        }
+      });
+      return { fillMat, hullMat, edgeMat };
+    };
+
+    const dark = getThemePalette('dark');
+    const light = getThemePalette('light');
+
+    // 1. Uniform neutral ink color across root AND all sub-rigs at every depth (dark & light)
+    const rootMats = getRigMats(internal.rootVisual.group);
+    expect(rootMats.edgeMat.color.getHex()).toBe(dark.inkHex);
+    expect(internal.subRigs.length).toBe(3); // arm, arm/wrist_lidar, rear_cam
+    for (const sub of internal.subRigs) {
+      const m = getRigMats(sub.visual.group);
+      expect(m.edgeMat.color.getHex()).toBe(dark.inkHex);
+      expect((m.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.inkHex);
+    }
+
+    // 2. Idle state (selection === null, TF: AUTO): uncluttered (0 TF nodes), all rigs opaque
+    expect(viewport.getHoveredRigKey()).toBeNull();
+    expect(internal.renderedTfNodes).toHaveLength(0);
+    expect(rootMats.fillMat.transparent).toBe(false);
+    expect(rootMats.fillMat.depthWrite).toBe(true);
+    expect(rootMats.edgeMat.opacity).toBe(1);
+
+    // 3. Hovering root rig mesh via pointer projection -> ghosts ONLY root & reveals root TF tree
+    const rootWorldCenter = new THREE.Vector3(0, 0, 0);
+    const rootStage = internal.projectToStage(rootWorldCenter, mockRect)!;
+    internal.updateHoverState(rootStage.x, rootStage.y);
+
+    expect(viewport.getHoveredRigKey()).toBe('');
+    expect(rootMats.fillMat.transparent).toBe(true);
+    expect(rootMats.fillMat.opacity).toBeCloseTo(0.18, 5);
+    expect(rootMats.fillMat.depthWrite).toBe(false);
+    expect(rootMats.hullMat.uniforms.uOpacity!.value).toBeCloseTo(0.28, 5);
+    expect(rootMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
+
+    // Sub-rigs stay crisp & opaque while root is hovered
+    const rearCamSub = internal.subRigs.find((s) => s.mountPath.join('/') === 'rear_cam')!;
+    const rearCamMats = getRigMats(rearCamSub.visual.group);
+    expect(rearCamMats.fillMat.transparent).toBe(false);
+    expect(rearCamMats.fillMat.depthWrite).toBe(true);
+    expect(rearCamMats.edgeMat.opacity).toBe(1);
+
+    // Root TF tree is revealed with amber custom frame (`top_rail`) & cyan-teal link frames (`base`)
+    expect(internal.renderedTfNodes.length).toBeGreaterThan(0);
+    expect(internal.renderedTfNodes.every((n) => n.rigKey === '')).toBe(true);
+
+    const topRailId = makeTfFrameId([], 'top_rail');
+    const baseId = makeTfFrameId([], 'base');
+    const topRailGroup = internal.tfTreeGroup.getObjectByName(`tf_square:${topRailId}`)!;
+    const baseGroup = internal.tfTreeGroup.getObjectByName(`tf_square:${baseId}`)!;
+    expect(topRailGroup).toBeDefined();
+    expect(baseGroup).toBeDefined();
+    const topRailFill = (topRailGroup.getObjectByName('tf_square_fill') as THREE.Mesh)
+      .material as THREE.MeshBasicMaterial;
+    const baseFill = (baseGroup.getObjectByName('tf_square_fill') as THREE.Mesh)
+      .material as THREE.MeshBasicMaterial;
+    expect(topRailFill.color.getHex()).toBe(dark.amberHex);
+    expect(topRailFill.opacity).toBeCloseTo(0.28, 5);
+    expect(baseFill.color.getHex()).toBe(dark.tealHex);
+    expect(baseFill.opacity).toBeCloseTo(0.28, 5);
+
+    // 4. Frame-hover stickiness: hovering `top_rail` TF square keeps hoveredRigKey sticky on ''
+    //    and boosts hovered square fill opacity to ~0.55
+    const topRailNode = internal.renderedTfNodes.find((n) => n.frameName === 'top_rail')!;
+    const topRailStage = internal.projectToStage(topRailNode.worldPosition, mockRect)!;
+    internal.updateHoverState(topRailStage.x, topRailStage.y);
+    expect(viewport.getHoveredRigKey()).toBe('');
+    const hoveredTopRailFill = (
+      internal.tfTreeGroup
+        .getObjectByName(`tf_square:${topRailId}`)!
+        .getObjectByName('tf_square_fill') as THREE.Mesh
+    ).material as THREE.MeshBasicMaterial;
+    expect(hoveredTopRailFill.opacity).toBeCloseTo(0.55, 5);
+
+    // 5. Hovering mounted sub-rig (`rear_cam`) ghosts ONLY `rear_cam` and restores opaque root
+    const rearCamWorld = rearCamSub.wrapper.position.clone();
+    const rearCamStage = internal.projectToStage(rearCamWorld, mockRect)!;
+    internal.updateHoverState(rearCamStage.x, rearCamStage.y);
+
+    expect(viewport.getHoveredRigKey()).toBe('rear_cam');
+    expect(rearCamMats.fillMat.transparent).toBe(true);
+    expect(rearCamMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
+    expect(rootMats.fillMat.transparent).toBe(false);
+    expect(rootMats.fillMat.depthWrite).toBe(true);
+    expect(rootMats.edgeMat.opacity).toBe(1);
+    expect(internal.renderedTfNodes.some((n) => n.rigKey === 'rear_cam')).toBe(true);
+    expect(internal.renderedTfNodes.every((n) => n.rigKey === 'rear_cam')).toBe(true);
+
+    // 6. Theme toggle to light preserves uniform ink-black color on all rigs & teal TF squares
+    viewport.setTheme('light');
+    expect(rootMats.edgeMat.color.getHex()).toBe(light.inkHex);
+    expect(rearCamMats.edgeMat.color.getHex()).toBe(light.inkHex);
+    const rearCamBaseId = makeTfFrameId(['rear_cam'], 'cam_base');
+    const rearCamTfFill = (
+      internal.tfTreeGroup
+        .getObjectByName(`tf_square:${rearCamBaseId}`)!
+        .getObjectByName('tf_square_fill') as THREE.Mesh
+    ).material as THREE.MeshBasicMaterial;
+    expect(rearCamTfFill.color.getHex()).toBe(light.tealHex);
+
+    // 7. Pointer leaving canvas onto floating pill keeps hover sticky; leaving elsewhere clears it
+    canvas.dispatchEvent(
+      new MouseEvent('pointerleave', { relatedTarget: internal.framePillEl }),
+    );
+    expect(viewport.getHoveredRigKey()).toBe('rear_cam');
+
+    canvas.dispatchEvent(new MouseEvent('pointerleave', { relatedTarget: document.body }));
+    expect(viewport.getHoveredRigKey()).toBeNull();
+    expect(rearCamMats.fillMat.transparent).toBe(false);
+    expect(internal.renderedTfNodes).toHaveLength(0);
+
+    // 8. Clicking empty canvas when a frame is selected calls onSelect(null) to return to idle
+    viewport.setSelection({ kind: 'frame', name: 'top_rail' });
+    onSelect.mockClear();
+    internal.handleCanvasClick(5, 5);
+    expect(onSelect).toHaveBeenCalledWith(null);
 
     viewport.destroy();
   });

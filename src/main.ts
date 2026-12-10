@@ -46,6 +46,7 @@ if (rootEl) {
     initialSnapPreview,
     initialTfMode,
     initialTetherPreview,
+    initialHoverRig: params.get('hoverRig'),
   });
   (window as unknown as { __ribcageStudio?: RibcageStudioApp }).__ribcageStudio = app;
 }

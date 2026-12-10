@@ -58,6 +58,7 @@ export interface StudioAppOptions {
   initialSnapPreview?: boolean;
   initialTfMode?: TfVisibilityMode;
   initialTetherPreview?: boolean;
+  initialHoverRig?: string | null;
 }
 
 const WORLD_LABELS: Record<string, string> = {
@@ -384,6 +385,12 @@ export class RibcageStudioApp {
       });
     }
 
+    if (this.options.initialHoverRig !== undefined && this.options.initialHoverRig !== null && this.spec) {
+      const raw = this.options.initialHoverRig.trim();
+      const rigKey = raw === '' || raw.toLowerCase() === 'root' ? '' : raw;
+      this.viewport.setHoveredRigKey(rigKey);
+    }
+
     if (this.options.initialModal) {
       this.openModal(this.options.initialModal);
     }
@@ -419,7 +426,7 @@ export class RibcageStudioApp {
     });
 
     this.spec = withLidar.spec;
-    this.selection = { kind: 'frame', name: withFrame.frame.name };
+    this.selection = null;
     this.inspectorError = null;
     this.updateRigBadge();
     await this.viewport.setSpec(this.spec, {
@@ -439,10 +446,7 @@ export class RibcageStudioApp {
       const loadedSpec = await loadCatalogEntrySpec(this.catalog, entry);
       this.spec = loadedSpec;
       this.inspectorError = null;
-      this.selection =
-        loadedSpec.mounts.length > 0
-          ? { kind: 'mount', name: loadedSpec.mounts[0]!.name }
-          : { kind: 'link', name: loadedSpec.root_link };
+      this.selection = null;
       this.updateRigBadge();
       await this.viewport.setSpec(this.spec, {
         selection: this.selection,
@@ -693,7 +697,7 @@ export class RibcageStudioApp {
     this.showToast(`Removed mount ${mountName}`);
   }
 
-  private select(selection: StudioSelection): void {
+  private select(selection: StudioSelection | null): void {
     this.selection = selection;
     this.inspectorError = null;
     this.viewport.setSelection(selection);
@@ -1164,7 +1168,57 @@ export class RibcageStudioApp {
 
   private buildSelectionInspectorCard(): HTMLElement {
     const card = createEl('section', 'studio-card');
-    const sel = this.selection ?? { kind: 'link' as const, name: this.spec!.root_link };
+
+    if (!this.selection) {
+      const head = createEl('div', 'studio-card-head');
+      head.append(
+        createEl('span', 'studio-card-title', 'Transform Inspector'),
+        createEl('span', 'studio-kind-pill', 'IDLE'),
+      );
+      card.appendChild(head);
+
+      if (this.inspectorError) {
+        card.appendChild(createEl('div', 'studio-error-note', this.inspectorError));
+      }
+
+      const summaryField = createEl('div', 'studio-field-row');
+      summaryField.appendChild(createEl('label', 'studio-field-label', 'Active Rig Assembly'));
+      const input = createEl('input', 'studio-input');
+      input.value = `${this.spec!.name} (${this.spec!.root_link} · ${this.spec!.mounts.length} mount${this.spec!.mounts.length === 1 ? '' : 's'})`;
+      input.readOnly = true;
+      summaryField.appendChild(input);
+      card.appendChild(summaryField);
+
+      card.appendChild(
+        createEl(
+          'div',
+          'studio-idle-note',
+          'Hover any rig to X-ray its 3D TF tree. Click a rig or TF square to inspect and edit transforms.',
+        ),
+      );
+
+      const actions = createEl('div', 'studio-inline-actions');
+      const addTfBtn = createEl('button', 'st-btn is-amber', '+ Add TF Frame');
+      addTfBtn.type = 'button';
+      addTfBtn.addEventListener('click', () =>
+        this.handleAddCustomFrame(this.spec!.root_link, [], { focusInlineName: true }),
+      );
+      actions.appendChild(addTfBtn);
+
+      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
+        const attachMidBtn = createEl('button', 'st-btn is-accent', '+ Attach Mid-360');
+        attachMidBtn.type = 'button';
+        attachMidBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById('mid360', this.spec!.root_link, { targetRigPath: [] });
+        });
+        actions.appendChild(attachMidBtn);
+      }
+
+      card.appendChild(actions);
+      return card;
+    }
+
+    const sel = this.selection;
 
     const head = createEl('div', 'studio-card-head');
     head.append(
@@ -1751,10 +1805,7 @@ export class RibcageStudioApp {
         try {
           const parsed = parseRigSpecJson(area.value, this.catalog?.baseUrl);
           this.spec = parsed;
-          this.selection =
-            parsed.mounts.length > 0
-              ? { kind: 'mount', name: parsed.mounts[0]!.name }
-              : { kind: 'link', name: parsed.root_link };
+          this.selection = null;
           this.inspectorError = null;
           this.updateRigBadge();
           void this.viewport.setSpec(parsed, {

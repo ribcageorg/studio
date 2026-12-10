@@ -1087,6 +1087,17 @@ body {
   margin-bottom: 8px;
 }
 
+.studio-idle-note {
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--rc-ink-muted);
+  padding: 6px 8px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-surface);
+  margin-bottom: 8px;
+}
+
 /* ==================== LIVE CONTRACT & DRIVERS ==================== */
 
 .studio-contract-rig {

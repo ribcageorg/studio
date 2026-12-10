@@ -11,7 +11,11 @@ import type { RigMount, RigSpec, ThemeMode, Vec3 } from '../spec/types';
 import { createEl } from '../shared/dom';
 import { getThemePalette } from '../shared/theme';
 import { computeExplodeOffset, stepExplodeFactor } from '../viewer/explode';
-import { buildLineArtRigVisual, type LineArtRigVisual } from '../viewer/lineArt';
+import {
+  buildLineArtRigVisual,
+  type LineArtRigVisual,
+  type RigHighlightState,
+} from '../viewer/lineArt';
 import {
   getAllConnectionPoints,
   getRigSpecAtPath,
@@ -50,7 +54,7 @@ export type GizmoMode = 'translate' | 'rotate';
 export const STUDIO_CATALOG_MIME = 'application/x-ribcage-catalog-id';
 
 export interface StudioViewportCallbacks {
-  onSelect?: (selection: StudioSelection) => void;
+  onSelect?: (selection: StudioSelection | null) => void;
   onLiveTransformChange?: (
     selection: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
     xyz: Vec3,
@@ -227,6 +231,7 @@ export class StudioViewport {
   private frameTransforms = new Map<string, THREE.Matrix4>();
   private tfGraph: TfTreeGraph | null = null;
   private renderedTfNodes: TfFrameNode[] = [];
+  private tfSquarePickMeshes: THREE.Mesh[] = [];
   private renderedMountEdges: RenderedMountEdgeHit[] = [];
   private allPickMeshes: THREE.Mesh[] = [];
 
@@ -254,6 +259,7 @@ export class StudioViewport {
   private gizmoLastTransform: { xyz: Vec3; rpy_deg: Vec3 } | null = null;
   private hoveredFrameId: TfFrameId | null = null;
   private hoveredMountEdgeKey: string | null = null;
+  private hoveredRigKey: string | null = null;
 
   // Drag-and-drop, mount reparent drag, wire-connect, and preview states
   private isDragOverActive = false;
@@ -450,6 +456,7 @@ export class StudioViewport {
     this.canvasEl.addEventListener('wheel', this.handleWheel, { passive: false });
     this.canvasEl.addEventListener('contextmenu', this.handleContextMenu);
     this.canvasEl.addEventListener('pointerleave', this.handleCanvasPointerLeave);
+    this.framePillEl.addEventListener('pointerleave', this.handlePillPointerLeave);
 
     this.container.addEventListener('dragenter', this.handleDragEnter);
     this.container.addEventListener('dragover', this.handleDragOver);
@@ -474,6 +481,7 @@ export class StudioViewport {
     this.canvasEl.removeEventListener('wheel', this.handleWheel);
     this.canvasEl.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvasEl.removeEventListener('pointerleave', this.handleCanvasPointerLeave);
+    this.framePillEl.removeEventListener('pointerleave', this.handlePillPointerLeave);
 
     this.container.removeEventListener('dragenter', this.handleDragEnter);
     this.container.removeEventListener('dragover', this.handleDragOver);
@@ -511,12 +519,41 @@ export class StudioViewport {
     }
   };
 
-  private readonly handleCanvasPointerLeave = (): void => {
-    if (this.hoveredFrameId !== null || this.hoveredMountEdgeKey !== null) {
-      this.hoveredFrameId = null;
-      this.hoveredMountEdgeKey = null;
-      this.rebuildTfTreeVisuals();
+  private clearHoverState(): void {
+    const rigChanged = this.hoveredRigKey !== null;
+    const anyChanged =
+      rigChanged || this.hoveredFrameId !== null || this.hoveredMountEdgeKey !== null;
+    if (!anyChanged) return;
+    this.hoveredFrameId = null;
+    this.hoveredMountEdgeKey = null;
+    this.hoveredRigKey = null;
+    this.canvasEl.style.cursor = '';
+    if (rigChanged) {
+      this.syncSelectionVisuals(false);
     }
+    this.rebuildTfTreeVisuals();
+    this.renderOnce();
+  }
+
+  private readonly handleCanvasPointerLeave = (e: PointerEvent): void => {
+    const related = e.relatedTarget as Node | null;
+    if (related && this.framePillEl.contains(related)) {
+      return;
+    }
+    this.clearHoverState();
+  };
+
+  private readonly handlePillPointerLeave = (e: PointerEvent): void => {
+    const related = e.relatedTarget as Node | null;
+    if (
+      related &&
+      (related === this.canvasEl ||
+        this.canvasEl.contains(related) ||
+        this.framePillEl.contains(related))
+    ) {
+      return;
+    }
+    this.clearHoverState();
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
@@ -575,6 +612,9 @@ export class StudioViewport {
     // Hover feedback when idle
     if (this.pointerMode === 'none') {
       if (!this.isGizmoDragging && !this.catalogDrag && !this.tetherPreview) {
+        if (e.target instanceof Node && this.framePillEl.contains(e.target)) {
+          return;
+        }
         this.updateHoverState(e.clientX, e.clientY);
       }
       return;
@@ -688,25 +728,93 @@ export class StudioViewport {
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
     if (lx < 0 || ly < 0 || lx > rect.width || ly > rect.height) {
-      if (this.hoveredFrameId !== null || this.hoveredMountEdgeKey !== null) {
-        this.hoveredFrameId = null;
-        this.hoveredMountEdgeKey = null;
-        this.rebuildTfTreeVisuals();
-      }
+      this.clearHoverState();
       return;
     }
 
-    const hitNode = this.pickTfFrameAtStagePoint(lx, ly, rect, 16);
+    const hitNode = this.pickTfFrameAtPoint(clientX, clientY, lx, ly, rect, 16);
     const nextFrameId = hitNode?.id ?? null;
     const hitEdge = nextFrameId ? null : this.pickMountEdgeAtStagePoint(lx, ly, rect, 8);
     const nextEdgeKey = hitEdge ? rigPathKey(hitEdge.mountPath) : null;
+    const hitRigKey = this.pickRigKeyAtClientPoint(clientX, clientY, rect);
 
-    if (nextFrameId !== this.hoveredFrameId || nextEdgeKey !== this.hoveredMountEdgeKey) {
+    // Frame-hover stickiness: hovering a TF frame square belonging to a rig keeps that rig
+    // hovered/ghosted so the user can move smoothly onto and click its TF plates without flicker.
+    const nextRigKey = hitNode !== null ? hitNode.rigKey : hitRigKey;
+
+    const rigChanged = nextRigKey !== this.hoveredRigKey;
+    const overlayChanged =
+      nextFrameId !== this.hoveredFrameId || nextEdgeKey !== this.hoveredMountEdgeKey;
+
+    if (rigChanged || overlayChanged) {
       this.hoveredFrameId = nextFrameId;
       this.hoveredMountEdgeKey = nextEdgeKey;
+      this.hoveredRigKey = nextRigKey;
       this.canvasEl.style.cursor = nextFrameId || nextEdgeKey ? 'pointer' : '';
+      if (rigChanged) {
+        this.syncSelectionVisuals(false);
+      }
       this.rebuildTfTreeVisuals();
+      this.renderOnce();
     }
+  }
+
+  private pickRigKeyAtClientPoint(
+    clientX: number,
+    clientY: number,
+    rect: DOMRect,
+  ): string | null {
+    if (this.allPickMeshes.length === 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.allPickMeshes, false);
+    if (hits.length === 0) return null;
+    const hitMesh = hits[0]!.object as THREE.Mesh;
+    const rigKey = hitMesh.userData.rigKey as string | undefined;
+    if (typeof rigKey === 'string') return rigKey;
+    const mountPathStr = hitMesh.userData.mountPath as string | undefined;
+    return mountPathStr ?? '';
+  }
+
+  private pickTfFrameAtPoint(
+    clientX: number,
+    clientY: number,
+    localX: number,
+    localY: number,
+    rect: DOMRect,
+    radiusPx = 16,
+  ): TfFrameNode | null {
+    // 1. 3D raycast against semi-transparent filled DoubleSide TF square quads
+    if (this.tfSquarePickMeshes.length > 0 && this.tfGraph) {
+      this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const quadHits = this.raycaster.intersectObjects(this.tfSquarePickMeshes, false);
+      if (quadHits.length > 0) {
+        let bestNode: TfFrameNode | null = null;
+        let bestScore = Infinity;
+        for (const hit of quadHits) {
+          const frameId = hit.object.userData.tfFrameId as TfFrameId | undefined;
+          if (!frameId) continue;
+          const node = this.tfGraph.nodeById.get(frameId);
+          if (!node) continue;
+          const stickyBonus =
+            this.hoveredRigKey !== null && node.rigKey === this.hoveredRigKey ? -0.15 : 0;
+          const kindBonus =
+            node.kind === 'custom' ? -0.06 : node.prominence === 'primary' ? -0.03 : 0;
+          const score = hit.distance + stickyBonus + kindBonus;
+          if (score < bestScore) {
+            bestScore = score;
+            bestNode = node;
+          }
+        }
+        if (bestNode) return bestNode;
+      }
+    }
+
+    // 2. Fallback to screen-space proximity for edge-on TF squares
+    return this.pickTfFrameAtStagePoint(localX, localY, rect, radiusPx);
   }
 
   private pickTfFrameAtStagePoint(
@@ -758,8 +866,8 @@ export class StudioViewport {
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
 
-    // 1. Check TF frame squares in screen space first
-    const hitNode = this.pickTfFrameAtStagePoint(localX, localY, rect, 16);
+    // 1. Check TF frame squares (3D filled quad raycast + screen-space fallback) first
+    const hitNode = this.pickTfFrameAtPoint(clientX, clientY, localX, localY, rect, 16);
     if (hitNode) {
       const sel: StudioSelection =
         hitNode.kind === 'custom'
@@ -808,6 +916,11 @@ export class StudioViewport {
         return;
       }
     }
+
+    // 4. Clicking empty canvas clears selection back to idle
+    if (this.selection !== null) {
+      this.callbacks.onSelect?.(null);
+    }
   }
 
   // ==================== MOUNT FREE-DRAG + MAGNETIC TETHER ====================
@@ -823,7 +936,7 @@ export class StudioViewport {
     // Don't hijack clicks meant for a TF frame square
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
-    if (this.pickTfFrameAtStagePoint(localX, localY, rect, 14)) return null;
+    if (this.pickTfFrameAtPoint(clientX, clientY, localX, localY, rect, 14)) return null;
 
     const selMountKey = rigPathKey(getSelectionMountPath(this.selection));
     const subRig = this.subRigs.find((s) => rigPathKey(s.mountPath) === selMountKey);
@@ -1185,7 +1298,7 @@ export class StudioViewport {
     this.wireConnect.pointerStageX = lx;
     this.wireConnect.pointerStageY = ly;
 
-    const hitNode = this.pickTfFrameAtStagePoint(lx, ly, rect, 22);
+    const hitNode = this.pickTfFrameAtPoint(clientX, clientY, lx, ly, rect, 22);
     const nextTargetId =
       hitNode && hitNode.id !== this.wireConnect.sourceFrameId ? hitNode.id : null;
 
@@ -1585,6 +1698,9 @@ export class StudioViewport {
     }
     this.subRigs = [];
     this.allPickMeshes = [];
+    this.hoveredRigKey = null;
+    this.hoveredFrameId = null;
+    this.hoveredMountEdgeKey = null;
     this.clearTfTreeVisuals();
     this.clearTetherVisuals();
     this.frameTransforms.clear();
@@ -1601,6 +1717,7 @@ export class StudioViewport {
       disposeObjectTree(child);
     }
     this.renderedTfNodes = [];
+    this.tfSquarePickMeshes = [];
     this.renderedMountEdges = [];
   }
 
@@ -1660,7 +1777,7 @@ export class StudioViewport {
 
     const palette = getThemePalette(this.theme);
     const selectedFrameId = this.getSelectedFrameId();
-    const activeRigKey = rigPathKey(getSelectionRigPath(this.selection));
+    const activeRigKey = this.selection ? rigPathKey(getSelectionRigPath(this.selection)) : null;
     const connectingActive = this.isConnectingGestureActive();
     const connectingRigKeys = connectingActive ? this.tfGraph.rigKeys : undefined;
 
@@ -1669,6 +1786,7 @@ export class StudioViewport {
       activeRigKey,
       this.tfGraph.rigKeys,
       connectingRigKeys,
+      this.hoveredRigKey,
     );
 
     const ancestorChain = computeAncestorChain(this.tfGraph, selectedFrameId);
@@ -1706,6 +1824,7 @@ export class StudioViewport {
       let halfSize: number;
       let frontOpacity: number;
       let ghostOpacity: number;
+      let fillOpacity: number;
 
       if (isTetherTarget || (node.id === wireTargetId && this.wireConnect?.hoveredTargetValid)) {
         emphasis = 'target';
@@ -1713,48 +1832,56 @@ export class StudioViewport {
         halfSize = baseHalf * 1.24;
         frontOpacity = 1.0;
         ghostOpacity = 0.72;
+        fillOpacity = 0.55;
       } else if (node.id === wireTargetId && this.wireConnect && !this.wireConnect.hoveredTargetValid) {
         emphasis = 'target';
         colorHex = this.theme === 'light' ? 0xb91c1c : 0xf87171;
         halfSize = baseHalf * 1.2;
         frontOpacity = 1.0;
         ghostOpacity = 0.72;
+        fillOpacity = 0.55;
       } else if (isSelected || node.id === wireSourceId) {
         emphasis = 'selected';
-        colorHex = palette.tealHex;
+        colorHex = node.kind === 'custom' ? palette.amberHex : palette.tealHex;
         halfSize = baseHalf * 1.22;
         frontOpacity = 1.0;
         ghostOpacity = 0.72;
+        fillOpacity = 0.55;
       } else if (isHovered) {
         emphasis = 'target';
-        colorHex = palette.tealHex;
+        colorHex = node.kind === 'custom' ? palette.amberHex : palette.tealHex;
         halfSize = baseHalf * 1.18;
         frontOpacity = 0.98;
         ghostOpacity = 0.65;
+        fillOpacity = 0.55;
       } else if (isAncestor) {
         emphasis = 'ancestor';
-        colorHex = palette.tealHex;
+        colorHex = node.kind === 'custom' ? palette.amberHex : palette.tealHex;
         halfSize = baseHalf * 1.06;
         frontOpacity = 0.96;
         ghostOpacity = 0.64;
+        fillOpacity = 0.55;
       } else if (node.kind === 'custom') {
         emphasis = 'custom';
         colorHex = palette.amberHex;
         halfSize = baseHalf * 1.1;
         frontOpacity = 0.98;
         ghostOpacity = 0.62;
+        fillOpacity = 0.28;
       } else if (node.prominence === 'primary' || this.tfMode === 'all') {
         emphasis = 'normal';
-        colorHex = node.rigPath.length > 0 ? palette.tealHex : palette.inkHex;
+        colorHex = palette.tealHex;
         halfSize = baseHalf * (node.kind === 'root' ? 1.08 : 0.9);
-        frontOpacity = 0.88;
-        ghostOpacity = 0.42;
+        frontOpacity = 0.92;
+        ghostOpacity = 0.52;
+        fillOpacity = 0.28;
       } else {
         emphasis = 'auxiliary';
-        colorHex = palette.dimInkHex;
+        colorHex = palette.tealHex;
         halfSize = baseHalf * 0.48;
-        frontOpacity = 0.34;
-        ghostOpacity = 0.12;
+        frontOpacity = 0.42;
+        ghostOpacity = 0.18;
+        fillOpacity = 0.12;
       }
 
       const sqGroup = buildOrientedFrameSquare({
@@ -1762,13 +1889,21 @@ export class StudioViewport {
         colorHex,
         frontOpacity,
         ghostOpacity,
+        fillOpacity,
         emphasis,
       });
       sqGroup.name = `tf_square:${node.id}`;
       sqGroup.position.copy(node.worldPosition);
       sqGroup.quaternion.copy(node.worldQuaternion);
       this.tfTreeGroup.add(sqGroup);
+      const fillMesh = sqGroup.getObjectByName('tf_square_fill') as THREE.Mesh | undefined;
+      if (fillMesh) {
+        fillMesh.userData.tfFrameId = node.id;
+        fillMesh.userData.rigKey = node.rigKey;
+        this.tfSquarePickMeshes.push(fillMesh);
+      }
     }
+    this.tfTreeGroup.updateMatrixWorld(true);
 
     // 2. Render intra-rig parent -> child dashed 3D TF edges (two-pass depth-ghosted)
     const ancestorSegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
@@ -1794,9 +1929,9 @@ export class StudioViewport {
     if (auxiliarySegments.length > 0) {
       this.tfTreeGroup.add(
         buildTwoPassDashedEdges(auxiliarySegments, {
-          colorHex: palette.dimInkHex,
-          frontOpacity: 0.22,
-          ghostOpacity: 0.06,
+          colorHex: palette.dimTealHex,
+          frontOpacity: 0.36,
+          ghostOpacity: 0.16,
           dashSize: dashBase * 0.85,
           gapSize: dashBase * 0.9,
           renderOrderBase: 8,
@@ -1806,9 +1941,9 @@ export class StudioViewport {
     if (primarySegments.length > 0) {
       this.tfTreeGroup.add(
         buildTwoPassDashedEdges(primarySegments, {
-          colorHex: palette.inkHex,
-          frontOpacity: 0.72,
-          ghostOpacity: 0.34,
+          colorHex: palette.tealHex,
+          frontOpacity: 0.78,
+          ghostOpacity: 0.45,
           dashSize: dashBase,
           gapSize: dashBase * 0.68,
           renderOrderBase: 10,
@@ -2314,12 +2449,16 @@ export class StudioViewport {
     const rootId = `root:${this.spec.name}`;
     const rootVisual = await buildLineArtRigVisual(this.spec, rootId, false, palette, {
       glbCache: this.glbCache,
+      uniformColor: true,
     });
     if (this.destroyed || gen !== this.loadGeneration) {
       rootVisual.dispose();
       return;
     }
 
+    for (const pm of rootVisual.pickMeshes) {
+      pm.userData.rigKey = '';
+    }
     this.rootVisual = rootVisual;
     this.assemblyGroup.add(rootVisual.group);
     this.allPickMeshes.push(...rootVisual.pickMeshes);
@@ -2345,6 +2484,7 @@ export class StudioViewport {
         const subId = `mount:${mountPathStr}:${mount.rig.name}`;
         const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
           glbCache: this.glbCache,
+          uniformColor: true,
         });
         if (this.destroyed || gen !== this.loadGeneration) {
           subVisual.dispose();
@@ -2354,6 +2494,7 @@ export class StudioViewport {
         for (const pm of subVisual.pickMeshes) {
           pm.userData.mountName = topLevelMountName;
           pm.userData.mountPath = mountPathStr;
+          pm.userData.rigKey = mountPathStr;
         }
 
         const wrapper = new THREE.Group();
@@ -2589,18 +2730,25 @@ export class StudioViewport {
   private syncSelectionVisuals(syncGizmo: boolean): void {
     const palette = getThemePalette(this.theme);
 
-    const selectedRigKey = rigPathKey(getSelectionRigPath(this.selection));
+    const selectedRigKey = this.selection ? rigPathKey(getSelectionRigPath(this.selection)) : null;
     const selectedMountKey =
       this.selection?.kind === 'mount' ? rigPathKey(getSelectionMountPath(this.selection)) : null;
 
-    this.rootVisual?.applyStyle(palette, 'normal');
+    const rootState: RigHighlightState = this.hoveredRigKey === '' ? 'ghosted' : 'normal';
+    this.rootVisual?.applyStyle(palette, rootState);
     for (const sub of this.subRigs) {
       const subKey = rigPathKey(sub.mountPath);
-      const isHighlighted =
-        (selectedMountKey !== null &&
-          (subKey === selectedMountKey || subKey.startsWith(`${selectedMountKey}/`))) ||
-        (selectedRigKey.length > 0 && subKey === selectedRigKey);
-      sub.visual.applyStyle(palette, isHighlighted ? 'highlighted' : 'normal');
+      let subState: RigHighlightState;
+      if (this.hoveredRigKey === subKey) {
+        subState = 'ghosted';
+      } else {
+        const isHighlighted =
+          (selectedMountKey !== null &&
+            (subKey === selectedMountKey || subKey.startsWith(`${selectedMountKey}/`))) ||
+          (selectedRigKey !== null && selectedRigKey.length > 0 && subKey === selectedRigKey);
+        subState = isHighlighted ? 'highlighted' : 'normal';
+      }
+      sub.visual.applyStyle(palette, subState);
     }
 
     const selMat = this.getSelectionWorldMatrix(this.selection);
@@ -2654,6 +2802,22 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
+  }
+
+  public getHoveredRigKey(): string | null {
+    return this.hoveredRigKey;
+  }
+
+  public setHoveredRigKey(rigKey: string | null): void {
+    if (this.hoveredRigKey === rigKey) return;
+    this.hoveredRigKey = rigKey;
+    if (rigKey === null) {
+      this.hoveredFrameId = null;
+      this.hoveredMountEdgeKey = null;
+    }
+    this.syncSelectionVisuals(false);
+    this.rebuildTfTreeVisuals();
+    this.renderOnce();
   }
 
   public setTfMode(mode: TfVisibilityMode): void {

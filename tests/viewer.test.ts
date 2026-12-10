@@ -885,4 +885,103 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
 
     viewer.destroy();
   });
+
+  it('supports uniformColor neutral ink for Studio while keeping RigViewer teal sub-rig accenting, and toggles ghosted X-ray transparency cleanly', async () => {
+    const simpleSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'mid360',
+      root_link: 'mid360_base',
+      base: {
+        kind: 'primitives',
+        links: ['mid360_base'],
+        bodies: [
+          {
+            name: 'housing',
+            link: 'mid360_base',
+            shape: { kind: 'cylinder', radius: 0.04, height: 0.06 },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const extractMaterials = (group: THREE.Group) => {
+      let fillMat: THREE.MeshBasicMaterial | null = null;
+      let hullMat: THREE.ShaderMaterial | null = null;
+      let edgeMat: THREE.LineBasicMaterial | null = null;
+      group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = (obj as THREE.Mesh).material;
+          if (m instanceof THREE.MeshBasicMaterial) fillMat = m;
+          if (m instanceof THREE.ShaderMaterial) hullMat = m;
+        }
+        if ((obj as THREE.LineSegments).isLineSegments) {
+          const m = (obj as THREE.LineSegments).material;
+          if (m instanceof THREE.LineBasicMaterial) edgeMat = m;
+        }
+      });
+      return { fillMat: fillMat!, hullMat: hullMat!, edgeMat: edgeMat! };
+    };
+
+    const dark = getThemePalette('dark');
+    const light = getThemePalette('light');
+
+    // 1. Default RigViewer embed sub-rig keeps teal accenting
+    const embedSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark);
+    const embedMats = extractMaterials(embedSub.group);
+    expect(embedMats.edgeMat.color.getHex()).toBe(dark.tealHex);
+    expect((embedMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.tealHex);
+    embedSub.applyStyle(light, 'normal');
+    expect(embedMats.edgeMat.color.getHex()).toBe(light.tealHex);
+    embedSub.applyStyle(dark, 'dimmed');
+    expect(embedMats.edgeMat.color.getHex()).toBe(dark.dimTealHex);
+    embedSub.dispose();
+
+    // 2. Studio uniformColor sub-rig uses neutral inkHex in dark & light themes
+    const studioSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark, {
+      uniformColor: true,
+    });
+    const studioMats = extractMaterials(studioSub.group);
+    expect(studioMats.edgeMat.color.getHex()).toBe(dark.inkHex);
+    expect((studioMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.inkHex);
+    studioSub.applyStyle(light, 'normal');
+    expect(studioMats.edgeMat.color.getHex()).toBe(light.inkHex);
+    expect((studioMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(light.inkHex);
+    studioSub.applyStyle(dark, 'dimmed');
+    expect(studioMats.edgeMat.color.getHex()).toBe(dark.dimInkHex);
+
+    // 3. 'ghosted' X-ray transparency toggles cleanly on fill, hull, and edges
+    studioSub.applyStyle(dark, 'ghosted');
+    expect(studioMats.fillMat.transparent).toBe(true);
+    expect(studioMats.fillMat.opacity).toBeCloseTo(0.18, 5);
+    expect(studioMats.fillMat.depthWrite).toBe(false);
+    expect(studioMats.hullMat.transparent).toBe(true);
+    expect(studioMats.hullMat.depthWrite).toBe(false);
+    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBeCloseTo(0.28, 5);
+    expect(studioMats.edgeMat.transparent).toBe(true);
+    expect(studioMats.edgeMat.depthWrite).toBe(false);
+    expect(studioMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
+
+    // 4. Restoring to 'normal' / 'highlighted' restores full opaque hidden-line occlusion
+    studioSub.applyStyle(dark, 'normal');
+    expect(studioMats.fillMat.transparent).toBe(false);
+    expect(studioMats.fillMat.opacity).toBe(1);
+    expect(studioMats.fillMat.depthWrite).toBe(true);
+    expect(studioMats.hullMat.transparent).toBe(false);
+    expect(studioMats.hullMat.depthWrite).toBe(true);
+    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBe(1);
+    expect(studioMats.edgeMat.transparent).toBe(false);
+    expect(studioMats.edgeMat.depthWrite).toBe(true);
+    expect(studioMats.edgeMat.opacity).toBe(1);
+
+    studioSub.applyStyle(light, 'highlighted');
+    expect(studioMats.fillMat.transparent).toBe(false);
+    expect(studioMats.fillMat.depthWrite).toBe(true);
+    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBe(1);
+    expect(studioMats.edgeMat.opacity).toBe(1);
+    expect(studioMats.edgeMat.color.getHex()).toBe(light.inkHex);
+
+    studioSub.dispose();
+  });
 });
