@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="go2_compute">
+  <link name="go2_compute_base">
+    <inertial>
+      <origin xyz="0.095 0 0.095" rpy="0 0 0" />
+      <mass value="0.95" />
+      <inertia ixx="0.0085" ixy="0" ixz="0" iyy="0.0235" iyz="0" izz="0.0215" />
+    </inertial>
+    <visual name="go2_compute_shell">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/go2_compute.glb" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.0957 -0.0003 0.0676" rpy="0 0 0" />
+      <geometry>
+        <box size="0.483 0.203 0.258" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="lidar_mount" />
+  <joint name="go2_compute_lidar_mount_joint" type="fixed">
+    <origin xyz="0.265830 -0.000200 0.130150" rpy="0 0.7853981633974483 0" />
+    <parent link="go2_compute_base" />
+    <child link="lidar_mount" />
+  </joint>
+</robot>

@@ -38,6 +38,10 @@
         0.196533,
         0.101799
       ]
+    },
+    "urdf": "urdf/go2_compute.urdf",
+    "urdf_meshes": {
+      "meshes/go2_compute.glb": "urdf_meshes/go2_compute/meshes/go2_compute.glb"
     }
   }
 }

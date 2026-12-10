@@ -1384,6 +1384,15 @@ function findMatchingCatalogEntry(
     if (byHash) return byHash;
   }
 
+  for (const id of candidates) {
+    const prefixed = catalog.entries.find(
+      (e) => e.id.startsWith(`${id}_`) && (e.urdf || e.urdf_manifest || e.urdf_meshes),
+    );
+    if (prefixed) {
+      return prefixed;
+    }
+  }
+
   return undefined;
 }
 
@@ -1503,7 +1512,53 @@ export async function composeJoinedUrdfForSpec(
       }
 
       options?.onProgress?.(`Fetching URDF for ${rig.name}…`);
-      const xml = await fetchUrdfXml(urdfUrl);
+      let xml = await fetchUrdfXml(urdfUrl);
+
+      // Fallback for imported/serialized RigSpecs carrying catalog-relative asset paths (e.g. `urdf/go2_webrtc.urdf`)
+      if (!xml && catalog) {
+        const catEntry = findMatchingCatalogEntry(rig, catalog);
+        if (catEntry) {
+          const resolvedEntry = resolveCatalogEntryUrdfAssets(catEntry, catalog.baseUrl);
+          if (resolvedEntry.urdf && resolvedEntry.urdf !== urdfUrl) {
+            const catXml = await fetchUrdfXml(resolvedEntry.urdf);
+            if (catXml) {
+              xml = catXml;
+              urdfUrl = resolvedEntry.urdf;
+              if (resolvedEntry.urdf_meshes) {
+                meshes = { ...resolvedEntry.urdf_meshes };
+              }
+            }
+          } else if (!resolvedEntry.urdf && resolvedEntry.urdf_manifest) {
+            const manifest = await fetchManifest(resolvedEntry.urdf_manifest);
+            if (manifest) {
+              const manXml = await fetchUrdfXml(manifest.urdf);
+              if (manXml) {
+                xml = manXml;
+                urdfUrl = manifest.urdf;
+                meshes = manifest.meshes;
+              }
+            }
+          }
+        }
+        if (!xml && catalog.baseUrl) {
+          const rebasedUrdf = resolveAssetUrl(urdfUrl, catalog.baseUrl);
+          if (rebasedUrdf !== urdfUrl) {
+            const rebasedXml = await fetchUrdfXml(rebasedUrdf);
+            if (rebasedXml) {
+              xml = rebasedXml;
+              urdfUrl = rebasedUrdf;
+              if (meshes) {
+                const rebasedMeshes: Record<string, string> = {};
+                for (const [k, v] of Object.entries(meshes)) {
+                  rebasedMeshes[k] = resolveAssetUrl(v, catalog.baseUrl);
+                }
+                meshes = rebasedMeshes;
+              }
+            }
+          }
+        }
+      }
+
       if (xml) {
         sources.set(pathKey, {
           urdfXml: xml,

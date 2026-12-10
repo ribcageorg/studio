@@ -49,6 +49,16 @@
         0.197998,
         0.065865
       ]
+    },
+    "urdf": "urdf/z1.urdf",
+    "urdf_meshes": {
+      "package://z1_description/meshes/visual/z1_Link00.dae": "urdf_meshes/z1/meshes/visual/z1_Link00.dae",
+      "package://z1_description/meshes/visual/z1_Link01.dae": "urdf_meshes/z1/meshes/visual/z1_Link01.dae",
+      "package://z1_description/meshes/visual/z1_Link02.dae": "urdf_meshes/z1/meshes/visual/z1_Link02.dae",
+      "package://z1_description/meshes/visual/z1_Link03.dae": "urdf_meshes/z1/meshes/visual/z1_Link03.dae",
+      "package://z1_description/meshes/visual/z1_Link04.dae": "urdf_meshes/z1/meshes/visual/z1_Link04.dae",
+      "package://z1_description/meshes/visual/z1_Link05.dae": "urdf_meshes/z1/meshes/visual/z1_Link05.dae",
+      "package://z1_description/meshes/visual/z1_Link06.dae": "urdf_meshes/z1/meshes/visual/z1_Link06.dae"
     }
   }
 }

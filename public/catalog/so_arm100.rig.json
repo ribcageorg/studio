@@ -47,6 +47,22 @@
         0.175502,
         0.256993
       ]
+    },
+    "urdf": "urdf/so_arm100.urdf",
+    "urdf_meshes": {
+      "assets/Base.stl": "urdf_meshes/so_arm100/assets/Base.stl",
+      "assets/Base_Motor.stl": "urdf_meshes/so_arm100/assets/Base_Motor.stl",
+      "assets/Rotation_Pitch.stl": "urdf_meshes/so_arm100/assets/Rotation_Pitch.stl",
+      "assets/Rotation_Pitch_Motor.stl": "urdf_meshes/so_arm100/assets/Rotation_Pitch_Motor.stl",
+      "assets/Upper_Arm.stl": "urdf_meshes/so_arm100/assets/Upper_Arm.stl",
+      "assets/Upper_Arm_Motor.stl": "urdf_meshes/so_arm100/assets/Upper_Arm_Motor.stl",
+      "assets/Lower_Arm.stl": "urdf_meshes/so_arm100/assets/Lower_Arm.stl",
+      "assets/Lower_Arm_Motor.stl": "urdf_meshes/so_arm100/assets/Lower_Arm_Motor.stl",
+      "assets/Wrist_Pitch_Roll.stl": "urdf_meshes/so_arm100/assets/Wrist_Pitch_Roll.stl",
+      "assets/Wrist_Pitch_Roll_Motor.stl": "urdf_meshes/so_arm100/assets/Wrist_Pitch_Roll_Motor.stl",
+      "assets/Fixed_Jaw.stl": "urdf_meshes/so_arm100/assets/Fixed_Jaw.stl",
+      "assets/Fixed_Jaw_Motor.stl": "urdf_meshes/so_arm100/assets/Fixed_Jaw_Motor.stl",
+      "assets/Moving_Jaw.stl": "urdf_meshes/so_arm100/assets/Moving_Jaw.stl"
     }
   }
 }

@@ -56,6 +56,10 @@
         0.060097,
         0.032391
       ]
+    },
+    "urdf": "urdf/mid360.urdf",
+    "urdf_meshes": {
+      "meshes/mid360.glb": "urdf_meshes/mid360/meshes/mid360.glb"
     }
   }
 }

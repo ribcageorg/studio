@@ -45,6 +45,10 @@
         0.018503,
         0.072202
       ]
+    },
+    "urdf": "urdf/cf2.urdf",
+    "urdf_meshes": {
+      "./cf2.dae": "urdf_meshes/cf2/cf2.dae"
     }
   }
 }

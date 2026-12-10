@@ -1,4 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
+import { parseRigSpecJson, serializeRigSpecJson } from '../src/spec/loader';
+import { addCustomFrameAtPath, attachSubRigAtPath } from '../src/studio/state';
 import type { RigSpec } from '../src/spec/types';
 import {
   applyMeshExportFormat,
@@ -7,7 +12,12 @@ import {
   parseUrdfXml,
   type XmlElement,
 } from '../src/spec/urdfJoin';
-import type { LoadedCatalog } from '../src/studio/catalog';
+import { bundleJoinedUrdfZip, crc32 } from '../src/spec/zipWriter';
+import {
+  fetchStudioCatalog,
+  loadCatalogEntrySpec,
+  type LoadedCatalog,
+} from '../src/studio/catalog';
 
 const GO2_URDF = `<?xml version="1.0"?>
 <robot name="go2">
@@ -664,5 +674,393 @@ describe('Pure client-side physics-grade URDF merger (src/spec/urdfJoin.ts)', ()
     expect(joined.meshes.find((m) => m.archivePath === 'meshes/broken_cam__broken_cam.glb')?.url).toBe(
       'https://cdn.example.com/catalog/broken_cam.glb',
     );
+  });
+});
+
+// ==================== REAL-ASSET CATALOG E2E INTEGRATION TESTS ====================
+
+const REAL_CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
+const REAL_CATALOG_ORIGIN = 'http://studio.local';
+
+function createDiskCatalogFetch(): typeof fetch {
+  const impl = async (input: RequestInfo | URL): Promise<Response> => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const parsed = new URL(rawUrl, `${REAL_CATALOG_ORIGIN}/`);
+    if (parsed.pathname === '/api/catalog') {
+      return new Response('Not found', { status: 404 });
+    }
+    if (!parsed.pathname.startsWith('/catalog/')) {
+      return new Response(`Not found: ${parsed.pathname}`, { status: 404 });
+    }
+    const rel = decodeURIComponent(parsed.pathname.slice('/catalog/'.length));
+    const absPath = path.resolve(REAL_CATALOG_DIR, rel);
+    if (!absPath.startsWith(REAL_CATALOG_DIR) || !fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+      return new Response(`Missing catalog file: ${rel}`, { status: 404 });
+    }
+    const bytes = fs.readFileSync(absPath);
+    const ext = path.extname(absPath).toLowerCase();
+    const contentType =
+      ext === '.json'
+        ? 'application/json'
+        : ext === '.urdf' || ext === '.dae'
+          ? 'application/xml'
+          : 'application/octet-stream';
+    const res = new Response(bytes, {
+      status: 200,
+      headers: { 'content-type': contentType },
+    });
+    Object.defineProperty(res, 'url', { value: parsed.toString() });
+    return res;
+  };
+  return impl as typeof fetch;
+}
+
+function readAndVerifyZipArchive(zipBytes: Uint8Array): Map<string, Uint8Array> {
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  const decoder = new TextDecoder();
+  const eocdOffset = zipBytes.length - 22;
+  expect(view.getUint32(eocdOffset, true)).toBe(0x06054b50);
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  expect(cdOffset + cdSize).toBe(eocdOffset);
+
+  const files = new Map<string, Uint8Array>();
+  let pos = cdOffset;
+  for (let i = 0; i < totalEntries; i += 1) {
+    expect(view.getUint32(pos, true)).toBe(0x02014b50);
+    const method = view.getUint16(pos + 10, true);
+    const expectedCrc = view.getUint32(pos + 16, true);
+    const compressedSize = view.getUint32(pos + 20, true);
+    const uncompressedSize = view.getUint32(pos + 24, true);
+    const nameLen = view.getUint16(pos + 28, true);
+    const extraLen = view.getUint16(pos + 30, true);
+    const commentLen = view.getUint16(pos + 32, true);
+    const localOffset = view.getUint32(pos + 42, true);
+    const entryPath = decoder.decode(zipBytes.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    expect(view.getUint32(localOffset, true)).toBe(0x04034b50);
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const rawPayload = zipBytes.subarray(dataStart, dataStart + compressedSize);
+    const data = method === 0 ? rawPayload : new Uint8Array(zlib.inflateRawSync(rawPayload));
+
+    expect(data.length).toBe(uncompressedSize);
+    expect(crc32(data)).toBe(expectedCrc);
+    files.set(entryPath, data);
+  }
+  expect(pos).toBe(eocdOffset);
+  return files;
+}
+
+function collectMeshFilenames(node: XmlElement, out: string[] = []): string[] {
+  if (node.tag === 'mesh' && node.attrs.filename) {
+    out.push(node.attrs.filename);
+  }
+  for (const ch of node.children) {
+    collectMeshFilenames(ch, out);
+  }
+  return out;
+}
+
+describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378)', () => {
+  it('composes every real bundled catalog spec cleanly with zero dangling mesh references', async () => {
+    const fetchImpl = createDiskCatalogFetch();
+    const catalog = await fetchStudioCatalog({
+      fetchImpl,
+      apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
+      staticUrl: `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+    });
+    expect(catalog.source).toBe('static');
+    expect(catalog.entries.length).toBeGreaterThanOrEqual(15);
+
+    const expectedUrdfBacked = new Set([
+      'go2_webrtc',
+      'go2_dds',
+      'mid360',
+      'go2_webrtc_mid360',
+      'piper',
+      'panda',
+      'z1',
+      'robotiq_2f85',
+      'g1',
+      'so_arm100',
+      'cf2',
+      'go2_compute',
+    ]);
+
+    for (const entry of catalog.entries) {
+      const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });
+      const joined = await composeJoinedUrdfForSpec(spec, { catalog, fetchImpl });
+
+      const robot = parseUrdfXml(joined.urdfXml);
+      expect(robot.tag).toBe('robot');
+      expect(joined.summary.linkCount).toBeGreaterThan(0);
+
+      if (expectedUrdfBacked.has(entry.id)) {
+        expect(joined.summary.synthesizedRigs, `entry ${entry.id} should not synthesize`).toEqual([]);
+      }
+
+      // Every <mesh filename="..."> in XML must correspond to a MeshFileRef whose URL fetches 200 OK
+      const xmlMeshPaths = collectMeshFilenames(robot);
+      const refByArchivePath = new Map(joined.meshes.map((m) => [m.archivePath, m]));
+      for (const mp of xmlMeshPaths) {
+        const ref = refByArchivePath.get(mp);
+        expect(ref, `entry ${entry.id}: dangling mesh ref "${mp}"`).toBeDefined();
+        expect(ref!.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/`), `${entry.id}: ${ref!.url}`).toBe(
+          true,
+        );
+        const res = await fetchImpl(ref!.url);
+        expect(res.ok, `${entry.id}: failed fetching ${ref!.url}`).toBe(true);
+        const buf = await res.arrayBuffer();
+        expect(buf.byteLength, `${entry.id}: empty mesh ${ref!.url}`).toBeGreaterThan(0);
+      }
+    }
+
+    // Pre-composed go2_webrtc_mid360 must load BOTH Go2 and mounted Mid-360 from real URDFs
+    const composedEntry = catalog.entries.find((e) => e.id === 'go2_webrtc_mid360')!;
+    const composedSpec = await loadCatalogEntrySpec(catalog, composedEntry, { fetchImpl });
+    const composedJoined = await composeJoinedUrdfForSpec(composedSpec, { catalog, fetchImpl });
+    expect(composedJoined.summary.synthesizedRigs).toEqual([]);
+    expect(composedJoined.summary.actuatedJointCount).toBe(12);
+    expect(composedJoined.meshes.map((m) => m.archivePath)).toContain('meshes/base.dae');
+    expect(composedJoined.meshes.map((m) => m.archivePath)).toContain('meshes/lidar__mid360.glb');
+
+    // Also verify catalog fallback when spec.assets.urdf & urdf_meshes are omitted or re-imported via JSON
+    const strippedGo2 = await loadCatalogEntrySpec(
+      catalog,
+      catalog.entries.find((e) => e.id === 'go2_webrtc')!,
+      { fetchImpl },
+    );
+    if (strippedGo2.assets) {
+      delete strippedGo2.assets.urdf;
+      delete strippedGo2.assets.urdf_meshes;
+    }
+    const recoveredGo2 = await composeJoinedUrdfForSpec(strippedGo2, { catalog, fetchImpl });
+    expect(recoveredGo2.summary.synthesizedRigs).toEqual([]);
+    expect(recoveredGo2.summary.actuatedJointCount).toBe(12);
+
+    // JSON export -> JSON import (without baseUrl) must still resolve real catalog URDF + meshes
+    const reimportedComposed = parseRigSpecJson(serializeRigSpecJson(composedSpec));
+    const reimportedJoined = await composeJoinedUrdfForSpec(reimportedComposed, {
+      catalog,
+      fetchImpl,
+    });
+    expect(reimportedJoined.summary.synthesizedRigs).toEqual([]);
+    expect(reimportedJoined.summary.actuatedJointCount).toBe(12);
+    for (const meshRef of reimportedJoined.meshes) {
+      const res = await fetchImpl(meshRef.url);
+      expect(res.ok, `reimported mesh URL should fetch: ${meshRef.url}`).toBe(true);
+    }
+  });
+
+  it('composes real Go2 (WebRTC) + Go2 Compute (flush on base) + Mid-360 (flush on lidar_mount) + deck_imu and bundles valid .zip archives in STL & GLB modes', async () => {
+    const fetchImpl = createDiskCatalogFetch();
+    const catalog = await fetchStudioCatalog({
+      fetchImpl,
+      apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
+      staticUrl: `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+    });
+
+    const go2Entry = catalog.entries.find((e) => e.id === 'go2_webrtc')!;
+    const computeEntry = catalog.entries.find((e) => e.id === 'go2_compute')!;
+    const mid360Entry = catalog.entries.find((e) => e.id === 'mid360')!;
+
+    const go2Spec = await loadCatalogEntrySpec(catalog, go2Entry, { fetchImpl });
+    const computeSpec = await loadCatalogEntrySpec(catalog, computeEntry, { fetchImpl });
+    const mid360Spec = await loadCatalogEntrySpec(catalog, mid360Entry, { fetchImpl });
+
+    // Attach Go2 Compute flush on `base`
+    const step1 = attachSubRigAtPath(go2Spec, [], computeSpec, {
+      name: 'go2_compute',
+      parent: 'base',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
+    // Attach Livox Mid-360 flush on Go2 Compute's `lidar_mount`
+    const step2 = attachSubRigAtPath(step1.spec, ['go2_compute'], mid360Spec, {
+      name: 'mid360',
+      parent: 'lidar_mount',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
+    // Add custom TF frame `deck_imu` on `base`
+    const step3 = addCustomFrameAtPath(step2.spec, [], {
+      name: 'deck_imu',
+      parent: 'base',
+      xyz: [0.05, 0, 0.08],
+      rpy_deg: [0, 0, 90],
+    });
+
+    const joined = await composeJoinedUrdfForSpec(step3.spec, {
+      catalog,
+      fetchImpl,
+      robotName: 'go2_compute_mid360',
+    });
+
+    // Zero synthesized rigs: all 3 rigs came from real synced source .urdf XML
+    expect(joined.summary.synthesizedRigs).toEqual([]);
+    expect(joined.summary.actuatedJointCount).toBe(12);
+    expect(joined.summary.linkCount).toBe(47); // 42 Go2 + 2 Go2 Compute + 2 Mid-360 + 1 deck_imu
+    expect(joined.summary.jointCount).toBe(46); // 41 Go2 + 1 compute internal + 1 compute mount + 1 mid360 internal + 1 mid360 mount + 1 deck_imu
+    expect(joined.summary.inertialCount).toBe(35); // 33 Go2 + 1 Go2 Compute + 1 Mid-360
+    expect(joined.summary.collisionCount).toBe(29); // 27 Go2 + 1 Go2 Compute + 1 Mid-360
+    expect(joined.summary.meshCount).toBe(9); // 7 Go2 .dae + 1 Go2 Compute .glb + 1 Mid-360 .glb
+
+    const robot = parseUrdfXml(joined.urdfXml);
+    const links = getChildrenByTag(robot, 'link');
+    const joints = getChildrenByTag(robot, 'joint');
+    expect(new Set(links.map((l) => l.attrs.name)).size).toBe(links.length);
+    expect(new Set(joints.map((j) => j.attrs.name)).size).toBe(joints.length);
+
+    // Verify all 12 Go2 actuated revolute leg joints preserve <axis> and <limit>
+    const revoluteJoints = joints.filter((j) => j.attrs.type === 'revolute');
+    expect(revoluteJoints).toHaveLength(12);
+    for (const j of revoluteJoints) {
+      expect(j.children.find((c) => c.tag === 'axis')?.attrs.xyz).toBeTruthy();
+      const limit = j.children.find((c) => c.tag === 'limit');
+      expect(limit?.attrs.lower).toBeTruthy();
+      expect(limit?.attrs.upper).toBeTruthy();
+      expect(limit?.attrs.effort).toBeTruthy();
+      expect(limit?.attrs.velocity).toBeTruthy();
+    }
+
+    // Verify Go2 Compute flush mount joint on `base`
+    const computeMountJoint = joints.find((j) => j.attrs.name === 'go2_compute__mount_joint')!;
+    expect(computeMountJoint.attrs.type).toBe('fixed');
+    expect(computeMountJoint.children.find((c) => c.tag === 'parent')?.attrs.link).toBe('base');
+    expect(computeMountJoint.children.find((c) => c.tag === 'child')?.attrs.link).toBe(
+      'go2_compute__go2_compute_base',
+    );
+    expect(parseAttrNumbers(computeMountJoint.children.find((c) => c.tag === 'origin')?.attrs.xyz)).toEqual([
+      0, 0, 0,
+    ]);
+    expect(parseAttrNumbers(computeMountJoint.children.find((c) => c.tag === 'origin')?.attrs.rpy)).toEqual([
+      0, 0, 0,
+    ]);
+
+    // Verify exact 45 deg cradle frame from go2_compute.urdf
+    const cradleJoint = joints.find(
+      (j) => j.attrs.name === 'go2_compute__go2_compute_lidar_mount_joint',
+    )!;
+    expect(cradleJoint.attrs.type).toBe('fixed');
+    expect(cradleJoint.children.find((c) => c.tag === 'parent')?.attrs.link).toBe(
+      'go2_compute__go2_compute_base',
+    );
+    expect(cradleJoint.children.find((c) => c.tag === 'child')?.attrs.link).toBe(
+      'go2_compute__lidar_mount',
+    );
+    const cradleXyz = parseAttrNumbers(cradleJoint.children.find((c) => c.tag === 'origin')?.attrs.xyz);
+    const cradleRpy = parseAttrNumbers(cradleJoint.children.find((c) => c.tag === 'origin')?.attrs.rpy);
+    expect(cradleXyz[0]).toBeCloseTo(0.26583, 5);
+    expect(cradleXyz[1]).toBeCloseTo(-0.0002, 5);
+    expect(cradleXyz[2]).toBeCloseTo(0.13015, 5);
+    expect(cradleRpy[1]).toBeCloseTo(Math.PI / 4, 6);
+
+    // Verify Mid-360 flush mount joint on `go2_compute__lidar_mount`
+    const mid360MountJoint = joints.find(
+      (j) => j.attrs.name === 'go2_compute__mid360__mount_joint',
+    )!;
+    expect(mid360MountJoint.attrs.type).toBe('fixed');
+    expect(mid360MountJoint.children.find((c) => c.tag === 'parent')?.attrs.link).toBe(
+      'go2_compute__lidar_mount',
+    );
+    expect(mid360MountJoint.children.find((c) => c.tag === 'child')?.attrs.link).toBe(
+      'go2_compute__mid360__mid360_base',
+    );
+    expect(parseAttrNumbers(mid360MountJoint.children.find((c) => c.tag === 'origin')?.attrs.xyz)).toEqual([
+      0, 0, 0,
+    ]);
+    expect(parseAttrNumbers(mid360MountJoint.children.find((c) => c.tag === 'origin')?.attrs.rpy)).toEqual([
+      0, 0, 0,
+    ]);
+
+    // Verify custom TF frame `deck_imu`
+    const deckImuJoint = joints.find((j) => j.attrs.name === 'deck_imu_joint')!;
+    expect(deckImuJoint.attrs.type).toBe('fixed');
+    expect(deckImuJoint.children.find((c) => c.tag === 'parent')?.attrs.link).toBe('base');
+    expect(deckImuJoint.children.find((c) => c.tag === 'child')?.attrs.link).toBe('deck_imu');
+    expect(parseAttrNumbers(deckImuJoint.children.find((c) => c.tag === 'origin')?.attrs.xyz)).toEqual([
+      0.05, 0, 0.08,
+    ]);
+    const deckImuRpy = parseAttrNumbers(deckImuJoint.children.find((c) => c.tag === 'origin')?.attrs.rpy);
+    expect(deckImuRpy[2]).toBeCloseTo(Math.PI / 2, 6);
+
+    // Bundle PKZIP in BOTH `stl` (converting real GLB -> binary STL) and `glb` (compact) modes
+    const computeStlBounds = (stlBytes: Uint8Array) => {
+      const view = new DataView(stlBytes.buffer, stlBytes.byteOffset, stlBytes.byteLength);
+      const triCount = view.getUint32(80, true);
+      const min = [Infinity, Infinity, Infinity];
+      const max = [-Infinity, -Infinity, -Infinity];
+      for (let t = 0; t < triCount; t += 1) {
+        const base = 84 + t * 50 + 12; // skip 12-byte normal
+        for (let v = 0; v < 3; v += 1) {
+          const x = view.getFloat32(base + v * 12, true);
+          const y = view.getFloat32(base + v * 12 + 4, true);
+          const z = view.getFloat32(base + v * 12 + 8, true);
+          if (x < min[0]!) min[0] = x;
+          if (y < min[1]!) min[1] = y;
+          if (z < min[2]!) min[2] = z;
+          if (x > max[0]!) max[0] = x;
+          if (y > max[1]!) max[1] = y;
+          if (z > max[2]!) max[2] = z;
+        }
+      }
+      return { triCount, min, max };
+    };
+
+    for (const format of ['stl', 'glb'] as const) {
+      const bundled = await bundleJoinedUrdfZip(joined, {
+        format,
+        fetchImpl,
+        compression: 'store',
+      });
+      expect(bundled.filename).toBe('go2_compute_mid360.zip');
+      expect(bundled.meshCount).toBe(9);
+
+      const zipFiles = readAndVerifyZipArchive(bundled.zipBytes);
+      const urdfEntryPath = 'go2_compute_mid360/go2_compute_mid360.urdf';
+      expect(zipFiles.has(urdfEntryPath)).toBe(true);
+
+      const extractedUrdf = new TextDecoder().decode(zipFiles.get(urdfEntryPath)!);
+      const extractedRobot = parseUrdfXml(extractedUrdf);
+      const referencedMeshPaths = collectMeshFilenames(extractedRobot);
+      expect(referencedMeshPaths.length).toBeGreaterThan(0);
+
+      for (const relMesh of referencedMeshPaths) {
+        const archiveKey = `go2_compute_mid360/${relMesh}`;
+        const meshBytes = zipFiles.get(archiveKey);
+        expect(meshBytes, `format=${format}: missing ${archiveKey} in ZIP`).toBeDefined();
+        expect(meshBytes!.byteLength, `format=${format}: empty ${archiveKey}`).toBeGreaterThan(0);
+      }
+
+      if (format === 'stl') {
+        expect(extractedUrdf).not.toContain('.glb"');
+        const computeStl = zipFiles.get(
+          'go2_compute_mid360/meshes/go2_compute__go2_compute.stl',
+        )!;
+        const computeBounds = computeStlBounds(computeStl);
+        expect(computeBounds.triCount).toBeGreaterThan(100);
+        expect(computeStl.byteLength).toBe(84 + computeBounds.triCount * 50);
+        // Verify ROS Z-up extents match go2_compute.urdf collision box (0.483 x 0.203 x 0.258)
+        expect(computeBounds.max[0]! - computeBounds.min[0]!).toBeCloseTo(0.483, 2);
+        expect(computeBounds.max[1]! - computeBounds.min[1]!).toBeCloseTo(0.203, 2);
+        expect(computeBounds.max[2]! - computeBounds.min[2]!).toBeCloseTo(0.258, 2);
+
+        const mid360Stl = zipFiles.get(
+          'go2_compute_mid360/meshes/go2_compute__mid360__mid360.stl',
+        )!;
+        const mid360Bounds = computeStlBounds(mid360Stl);
+        expect(mid360Bounds.triCount).toBeGreaterThan(100);
+        expect(mid360Stl.byteLength).toBe(84 + mid360Bounds.triCount * 50);
+        // Verify Mid-360 Z-up height is ~0.060 m
+        expect(mid360Bounds.max[2]! - mid360Bounds.min[2]!).toBeCloseTo(0.06, 2);
+      } else {
+        expect(zipFiles.has('go2_compute_mid360/meshes/go2_compute__go2_compute.glb')).toBe(true);
+        expect(zipFiles.has('go2_compute_mid360/meshes/go2_compute__mid360__mid360.glb')).toBe(true);
+      }
+    }
   });
 });

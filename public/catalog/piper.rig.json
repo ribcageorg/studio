@@ -55,6 +55,19 @@
         0.258529,
         0.072503
       ]
+    },
+    "urdf": "urdf/piper.urdf",
+    "urdf_meshes": {
+      "package://piper_description/meshes/base_link.STL": "urdf_meshes/piper/meshes/base_link.STL",
+      "package://piper_description/meshes/link1.STL": "urdf_meshes/piper/meshes/link1.STL",
+      "package://piper_description/meshes/link2.STL": "urdf_meshes/piper/meshes/link2.STL",
+      "package://piper_description/meshes/link3.STL": "urdf_meshes/piper/meshes/link3.STL",
+      "package://piper_description/meshes/link4.STL": "urdf_meshes/piper/meshes/link4.STL",
+      "package://piper_description/meshes/link5.STL": "urdf_meshes/piper/meshes/link5.STL",
+      "package://piper_description/meshes/link6.STL": "urdf_meshes/piper/meshes/link6.STL",
+      "package://piper_description/meshes/gripper_base.STL": "urdf_meshes/piper/meshes/gripper_base.STL",
+      "package://piper_description/meshes/link7.STL": "urdf_meshes/piper/meshes/link7.STL",
+      "package://piper_description/meshes/link8.STL": "urdf_meshes/piper/meshes/link8.STL"
     }
   }
 }

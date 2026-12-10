@@ -84,6 +84,10 @@
               0.060097,
               0.032391
             ]
+          },
+          "urdf": "urdf/go2_webrtc_mid360__lidar.urdf",
+          "urdf_meshes": {
+            "meshes/mid360.glb": "urdf_meshes/mid360/meshes/mid360.glb"
           }
         }
       }
@@ -243,6 +247,16 @@
         0.088608,
         0.162014
       ]
+    },
+    "urdf": "urdf/go2_webrtc_mid360.urdf",
+    "urdf_meshes": {
+      "package://go2_description/dae/base.dae": "urdf_meshes/go2_dds/dae/base.dae",
+      "package://go2_description/dae/hip.dae": "urdf_meshes/go2_dds/dae/hip.dae",
+      "package://go2_description/dae/thigh.dae": "urdf_meshes/go2_dds/dae/thigh.dae",
+      "package://go2_description/dae/calf.dae": "urdf_meshes/go2_dds/dae/calf.dae",
+      "package://go2_description/dae/foot.dae": "urdf_meshes/go2_dds/dae/foot.dae",
+      "package://go2_description/dae/thigh_mirror.dae": "urdf_meshes/go2_dds/dae/thigh_mirror.dae",
+      "package://go2_description/dae/calf_mirror.dae": "urdf_meshes/go2_dds/dae/calf_mirror.dae"
     }
   }
 }

@@ -487,7 +487,12 @@
         "urdf": {
           "type": "string",
           "minLength": 1,
-          "description": "Relative or absolute URL to the rig's source URDF XML file."
+          "description": "Optional URL or relative path to the source `.urdf` XML file for physics-grade joined URDF export (e.g. `/api/urdf/<id>.urdf` or `urdf/<id>.urdf`)."
+        },
+        "urdf_manifest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional URL to a JSON manifest `{\"urdf\": string, \"meshes\": Record<string, string>}` for lazy URDF/mesh discovery."
         },
         "urdf_meshes": {
           "type": "object",
@@ -495,12 +500,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Mapping of URDF <mesh filename=\"...\"> references to fetchable mesh asset URLs."
-        },
-        "urdf_manifest": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional URL to a JSON manifest { urdf, meshes } for deferred/lazy robots."
+          "description": "Optional mapping from raw `<mesh filename=\"...\">` attribute strings in `urdf` to fetchable mesh URLs or relative paths."
         }
       }
     }

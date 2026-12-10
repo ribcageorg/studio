@@ -18,7 +18,17 @@
         "quadruped",
         "webrtc"
       ],
-      "attachable": false
+      "attachable": false,
+      "urdf": "urdf/go2_webrtc.urdf",
+      "urdf_meshes": {
+        "package://go2_description/dae/base.dae": "urdf_meshes/go2_dds/dae/base.dae",
+        "package://go2_description/dae/hip.dae": "urdf_meshes/go2_dds/dae/hip.dae",
+        "package://go2_description/dae/thigh.dae": "urdf_meshes/go2_dds/dae/thigh.dae",
+        "package://go2_description/dae/calf.dae": "urdf_meshes/go2_dds/dae/calf.dae",
+        "package://go2_description/dae/foot.dae": "urdf_meshes/go2_dds/dae/foot.dae",
+        "package://go2_description/dae/thigh_mirror.dae": "urdf_meshes/go2_dds/dae/thigh_mirror.dae",
+        "package://go2_description/dae/calf_mirror.dae": "urdf_meshes/go2_dds/dae/calf_mirror.dae"
+      }
     },
     {
       "id": "go2_dds",
@@ -37,7 +47,17 @@
         "quadruped",
         "dds"
       ],
-      "attachable": false
+      "attachable": false,
+      "urdf": "urdf/go2_dds.urdf",
+      "urdf_meshes": {
+        "package://go2_description/dae/base.dae": "urdf_meshes/go2_dds/dae/base.dae",
+        "package://go2_description/dae/hip.dae": "urdf_meshes/go2_dds/dae/hip.dae",
+        "package://go2_description/dae/thigh.dae": "urdf_meshes/go2_dds/dae/thigh.dae",
+        "package://go2_description/dae/calf.dae": "urdf_meshes/go2_dds/dae/calf.dae",
+        "package://go2_description/dae/foot.dae": "urdf_meshes/go2_dds/dae/foot.dae",
+        "package://go2_description/dae/thigh_mirror.dae": "urdf_meshes/go2_dds/dae/thigh_mirror.dae",
+        "package://go2_description/dae/calf_mirror.dae": "urdf_meshes/go2_dds/dae/calf_mirror.dae"
+      }
     },
     {
       "id": "mid360",
@@ -57,7 +77,11 @@
         "lidar",
         "3d_lidar"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/mid360.urdf",
+      "urdf_meshes": {
+        "meshes/mid360.glb": "urdf_meshes/mid360/meshes/mid360.glb"
+      }
     },
     {
       "id": "go2_webrtc_mid360",
@@ -77,7 +101,17 @@
         "lidar",
         "composed"
       ],
-      "attachable": false
+      "attachable": false,
+      "urdf": "urdf/go2_webrtc_mid360.urdf",
+      "urdf_meshes": {
+        "package://go2_description/dae/base.dae": "urdf_meshes/go2_dds/dae/base.dae",
+        "package://go2_description/dae/hip.dae": "urdf_meshes/go2_dds/dae/hip.dae",
+        "package://go2_description/dae/thigh.dae": "urdf_meshes/go2_dds/dae/thigh.dae",
+        "package://go2_description/dae/calf.dae": "urdf_meshes/go2_dds/dae/calf.dae",
+        "package://go2_description/dae/foot.dae": "urdf_meshes/go2_dds/dae/foot.dae",
+        "package://go2_description/dae/thigh_mirror.dae": "urdf_meshes/go2_dds/dae/thigh_mirror.dae",
+        "package://go2_description/dae/calf_mirror.dae": "urdf_meshes/go2_dds/dae/calf_mirror.dae"
+      }
     },
     {
       "id": "piper",
@@ -95,7 +129,20 @@
       "tags": [
         "arm"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/piper.urdf",
+      "urdf_meshes": {
+        "package://piper_description/meshes/base_link.STL": "urdf_meshes/piper/meshes/base_link.STL",
+        "package://piper_description/meshes/link1.STL": "urdf_meshes/piper/meshes/link1.STL",
+        "package://piper_description/meshes/link2.STL": "urdf_meshes/piper/meshes/link2.STL",
+        "package://piper_description/meshes/link3.STL": "urdf_meshes/piper/meshes/link3.STL",
+        "package://piper_description/meshes/link4.STL": "urdf_meshes/piper/meshes/link4.STL",
+        "package://piper_description/meshes/link5.STL": "urdf_meshes/piper/meshes/link5.STL",
+        "package://piper_description/meshes/link6.STL": "urdf_meshes/piper/meshes/link6.STL",
+        "package://piper_description/meshes/gripper_base.STL": "urdf_meshes/piper/meshes/gripper_base.STL",
+        "package://piper_description/meshes/link7.STL": "urdf_meshes/piper/meshes/link7.STL",
+        "package://piper_description/meshes/link8.STL": "urdf_meshes/piper/meshes/link8.STL"
+      }
     },
     {
       "id": "panda",
@@ -113,7 +160,29 @@
       "tags": [
         "arm"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/panda.urdf",
+      "urdf_meshes": {
+        "package://example-robot-data/robots/panda_description/meshes/visual/link0.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link0.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link0.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link0.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link1.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link1.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link1.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link1.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link2.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link2.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link2.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link2.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link3.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link3.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link3.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link3.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link4.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link4.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link4.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link4.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link5.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link5.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link5.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link5.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link6.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link6.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link6.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link6.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/link7.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/link7.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/link7.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/link7.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/hand.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/hand.dae",
+        "package://example-robot-data/robots/panda_description/meshes/collision/hand.stl": "urdf_meshes/panda/robots/panda_description/meshes/collision/hand.stl",
+        "package://example-robot-data/robots/panda_description/meshes/visual/finger.dae": "urdf_meshes/panda/robots/panda_description/meshes/visual/finger.dae"
+      }
     },
     {
       "id": "rover",
@@ -151,7 +220,17 @@
       "tags": [
         "arm"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/z1.urdf",
+      "urdf_meshes": {
+        "package://z1_description/meshes/visual/z1_Link00.dae": "urdf_meshes/z1/meshes/visual/z1_Link00.dae",
+        "package://z1_description/meshes/visual/z1_Link01.dae": "urdf_meshes/z1/meshes/visual/z1_Link01.dae",
+        "package://z1_description/meshes/visual/z1_Link02.dae": "urdf_meshes/z1/meshes/visual/z1_Link02.dae",
+        "package://z1_description/meshes/visual/z1_Link03.dae": "urdf_meshes/z1/meshes/visual/z1_Link03.dae",
+        "package://z1_description/meshes/visual/z1_Link04.dae": "urdf_meshes/z1/meshes/visual/z1_Link04.dae",
+        "package://z1_description/meshes/visual/z1_Link05.dae": "urdf_meshes/z1/meshes/visual/z1_Link05.dae",
+        "package://z1_description/meshes/visual/z1_Link06.dae": "urdf_meshes/z1/meshes/visual/z1_Link06.dae"
+      }
     },
     {
       "id": "robotiq_2f85",
@@ -171,7 +250,20 @@
         "hand",
         "gripper"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/robotiq_2f85.urdf",
+      "urdf_meshes": {
+        "package://robotiq_arg85_description/meshes/robotiq_85_base_link_fine.STL": "urdf_meshes/robotiq_2f85/meshes/robotiq_85_base_link_fine.STL",
+        "package://robotiq_arg85_description/meshes/robotiq_85_base_link_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/robotiq_85_base_link_coarse.STL",
+        "package://robotiq_arg85_description/meshes/outer_knuckle_fine.STL": "urdf_meshes/robotiq_2f85/meshes/outer_knuckle_fine.STL",
+        "package://robotiq_arg85_description/meshes/outer_knuckle_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/outer_knuckle_coarse.STL",
+        "package://robotiq_arg85_description/meshes/outer_finger_fine.STL": "urdf_meshes/robotiq_2f85/meshes/outer_finger_fine.STL",
+        "package://robotiq_arg85_description/meshes/outer_finger_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/outer_finger_coarse.STL",
+        "package://robotiq_arg85_description/meshes/inner_knuckle_fine.STL": "urdf_meshes/robotiq_2f85/meshes/inner_knuckle_fine.STL",
+        "package://robotiq_arg85_description/meshes/inner_knuckle_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/inner_knuckle_coarse.STL",
+        "package://robotiq_arg85_description/meshes/inner_finger_fine.STL": "urdf_meshes/robotiq_2f85/meshes/inner_finger_fine.STL",
+        "package://robotiq_arg85_description/meshes/inner_finger_coarse.STL": "urdf_meshes/robotiq_2f85/meshes/inner_finger_coarse.STL"
+      }
     },
     {
       "id": "g1",
@@ -189,7 +281,46 @@
       "tags": [
         "humanoid"
       ],
-      "attachable": false
+      "attachable": false,
+      "urdf": "urdf/g1.urdf",
+      "urdf_meshes": {
+        "meshes/pelvis.STL": "urdf_meshes/g1/meshes/pelvis.STL",
+        "meshes/pelvis_contour_link.STL": "urdf_meshes/g1/meshes/pelvis_contour_link.STL",
+        "meshes/left_hip_pitch_link.STL": "urdf_meshes/g1/meshes/left_hip_pitch_link.STL",
+        "meshes/left_hip_roll_link.STL": "urdf_meshes/g1/meshes/left_hip_roll_link.STL",
+        "meshes/left_hip_yaw_link.STL": "urdf_meshes/g1/meshes/left_hip_yaw_link.STL",
+        "meshes/left_knee_link.STL": "urdf_meshes/g1/meshes/left_knee_link.STL",
+        "meshes/left_ankle_pitch_link.STL": "urdf_meshes/g1/meshes/left_ankle_pitch_link.STL",
+        "meshes/left_ankle_roll_link.STL": "urdf_meshes/g1/meshes/left_ankle_roll_link.STL",
+        "meshes/right_hip_pitch_link.STL": "urdf_meshes/g1/meshes/right_hip_pitch_link.STL",
+        "meshes/right_hip_roll_link.STL": "urdf_meshes/g1/meshes/right_hip_roll_link.STL",
+        "meshes/right_hip_yaw_link.STL": "urdf_meshes/g1/meshes/right_hip_yaw_link.STL",
+        "meshes/right_knee_link.STL": "urdf_meshes/g1/meshes/right_knee_link.STL",
+        "meshes/right_ankle_pitch_link.STL": "urdf_meshes/g1/meshes/right_ankle_pitch_link.STL",
+        "meshes/right_ankle_roll_link.STL": "urdf_meshes/g1/meshes/right_ankle_roll_link.STL",
+        "meshes/waist_yaw_link.STL": "urdf_meshes/g1/meshes/waist_yaw_link.STL",
+        "meshes/waist_roll_link.STL": "urdf_meshes/g1/meshes/waist_roll_link.STL",
+        "meshes/torso_link.STL": "urdf_meshes/g1/meshes/torso_link.STL",
+        "meshes/logo_link.STL": "urdf_meshes/g1/meshes/logo_link.STL",
+        "meshes/head_link.STL": "urdf_meshes/g1/meshes/head_link.STL",
+        "meshes/waist_support_link.STL": "urdf_meshes/g1/meshes/waist_support_link.STL",
+        "meshes/left_shoulder_pitch_link.STL": "urdf_meshes/g1/meshes/left_shoulder_pitch_link.STL",
+        "meshes/left_shoulder_roll_link.STL": "urdf_meshes/g1/meshes/left_shoulder_roll_link.STL",
+        "meshes/left_shoulder_yaw_link.STL": "urdf_meshes/g1/meshes/left_shoulder_yaw_link.STL",
+        "meshes/left_elbow_link.STL": "urdf_meshes/g1/meshes/left_elbow_link.STL",
+        "meshes/left_wrist_roll_link.STL": "urdf_meshes/g1/meshes/left_wrist_roll_link.STL",
+        "meshes/left_wrist_pitch_link.STL": "urdf_meshes/g1/meshes/left_wrist_pitch_link.STL",
+        "meshes/left_wrist_yaw_link.STL": "urdf_meshes/g1/meshes/left_wrist_yaw_link.STL",
+        "meshes/left_rubber_hand.STL": "urdf_meshes/g1/meshes/left_rubber_hand.STL",
+        "meshes/right_shoulder_pitch_link.STL": "urdf_meshes/g1/meshes/right_shoulder_pitch_link.STL",
+        "meshes/right_shoulder_roll_link.STL": "urdf_meshes/g1/meshes/right_shoulder_roll_link.STL",
+        "meshes/right_shoulder_yaw_link.STL": "urdf_meshes/g1/meshes/right_shoulder_yaw_link.STL",
+        "meshes/right_elbow_link.STL": "urdf_meshes/g1/meshes/right_elbow_link.STL",
+        "meshes/right_wrist_roll_link.STL": "urdf_meshes/g1/meshes/right_wrist_roll_link.STL",
+        "meshes/right_wrist_pitch_link.STL": "urdf_meshes/g1/meshes/right_wrist_pitch_link.STL",
+        "meshes/right_wrist_yaw_link.STL": "urdf_meshes/g1/meshes/right_wrist_yaw_link.STL",
+        "meshes/right_rubber_hand.STL": "urdf_meshes/g1/meshes/right_rubber_hand.STL"
+      }
     },
     {
       "id": "so_arm100",
@@ -207,7 +338,23 @@
       "tags": [
         "arm"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/so_arm100.urdf",
+      "urdf_meshes": {
+        "assets/Base.stl": "urdf_meshes/so_arm100/assets/Base.stl",
+        "assets/Base_Motor.stl": "urdf_meshes/so_arm100/assets/Base_Motor.stl",
+        "assets/Rotation_Pitch.stl": "urdf_meshes/so_arm100/assets/Rotation_Pitch.stl",
+        "assets/Rotation_Pitch_Motor.stl": "urdf_meshes/so_arm100/assets/Rotation_Pitch_Motor.stl",
+        "assets/Upper_Arm.stl": "urdf_meshes/so_arm100/assets/Upper_Arm.stl",
+        "assets/Upper_Arm_Motor.stl": "urdf_meshes/so_arm100/assets/Upper_Arm_Motor.stl",
+        "assets/Lower_Arm.stl": "urdf_meshes/so_arm100/assets/Lower_Arm.stl",
+        "assets/Lower_Arm_Motor.stl": "urdf_meshes/so_arm100/assets/Lower_Arm_Motor.stl",
+        "assets/Wrist_Pitch_Roll.stl": "urdf_meshes/so_arm100/assets/Wrist_Pitch_Roll.stl",
+        "assets/Wrist_Pitch_Roll_Motor.stl": "urdf_meshes/so_arm100/assets/Wrist_Pitch_Roll_Motor.stl",
+        "assets/Fixed_Jaw.stl": "urdf_meshes/so_arm100/assets/Fixed_Jaw.stl",
+        "assets/Fixed_Jaw_Motor.stl": "urdf_meshes/so_arm100/assets/Fixed_Jaw_Motor.stl",
+        "assets/Moving_Jaw.stl": "urdf_meshes/so_arm100/assets/Moving_Jaw.stl"
+      }
     },
     {
       "id": "cf2",
@@ -226,7 +373,11 @@
         "drone",
         "quadrotor"
       ],
-      "attachable": false
+      "attachable": false,
+      "urdf": "urdf/cf2.urdf",
+      "urdf_meshes": {
+        "./cf2.dae": "urdf_meshes/cf2/cf2.dae"
+      }
     },
     {
       "id": "lidar_2d",
@@ -288,7 +439,11 @@
         "jetson",
         "other"
       ],
-      "attachable": true
+      "attachable": true,
+      "urdf": "urdf/go2_compute.urdf",
+      "urdf_meshes": {
+        "meshes/go2_compute.glb": "urdf_meshes/go2_compute/meshes/go2_compute.glb"
+      }
     }
   ]
 }

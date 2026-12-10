@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="livox_mid360">
+  <link name="mid360_base">
+    <inertial>
+      <origin xyz="0 0 0.030" rpy="0 0 0" />
+      <mass value="0.265" />
+      <inertia ixx="0.000173" ixy="0" ixz="0" iyy="0.000173" iyz="0" izz="0.000187" />
+    </inertial>
+    <visual name="mid360_housing">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/mid360.glb" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.030" rpy="0 0 0" />
+      <geometry>
+        <box size="0.065 0.065 0.060" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="mid360_link" />
+  <joint name="mid360_optical_joint" type="fixed">
+    <origin xyz="0 0 0.047" rpy="0 0 0" />
+    <parent link="mid360_base" />
+    <child link="mid360_link" />
+  </joint>
+</robot>
