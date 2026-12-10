@@ -1,6 +1,7 @@
 import type { ThemeMode } from './spec/types';
 import { RibcageStudioApp } from './studio/StudioApp';
 import type { GizmoMode } from './studio/StudioViewport';
+import type { TfVisibilityMode } from './studio/tfTree';
 import './studio/studio.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -24,6 +25,13 @@ const initialGizmo: GizmoMode = rawGizmo === 'rotate' ? 'rotate' : 'translate';
 const rawSnapPreview = params.get('snapPreview')?.toLowerCase();
 const initialSnapPreview = rawSnapPreview === '1' || rawSnapPreview === 'true';
 
+const rawTf = params.get('tf')?.toLowerCase();
+const initialTfMode: TfVisibilityMode =
+  rawTf === 'all' || rawTf === 'off' ? rawTf : 'auto';
+
+const rawTetherPreview = params.get('tetherPreview')?.toLowerCase();
+const initialTetherPreview = rawTetherPreview === '1' || rawTetherPreview === 'true';
+
 const rootEl = document.getElementById('studio-root');
 if (rootEl) {
   const app = new RibcageStudioApp(rootEl, {
@@ -36,6 +44,8 @@ if (rootEl) {
     initialGizmo,
     initialSelect: params.get('select'),
     initialSnapPreview,
+    initialTfMode,
+    initialTetherPreview,
   });
   (window as unknown as { __ribcageStudio?: RibcageStudioApp }).__ribcageStudio = app;
 }

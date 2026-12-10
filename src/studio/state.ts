@@ -2,9 +2,40 @@ import { collectRigLinks } from '../spec/loader';
 import type { RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
 
 export type StudioSelection =
-  | { kind: 'link'; name: string }
-  | { kind: 'frame'; name: string }
-  | { kind: 'mount'; name: string };
+  | { kind: 'link'; name: string; rigPath?: string[] }
+  | { kind: 'frame'; name: string; rigPath?: string[] }
+  | { kind: 'mount'; name: string; mountPath?: string[] };
+
+export function rigPathKey(rigPath?: readonly string[] | null): string {
+  return rigPath && rigPath.length > 0 ? rigPath.join('/') : '';
+}
+
+export function getSelectionRigPath(selection: StudioSelection | null | undefined): string[] {
+  if (!selection) return [];
+  if (selection.kind === 'mount') {
+    return selection.mountPath && selection.mountPath.length > 0
+      ? [...selection.mountPath]
+      : [selection.name];
+  }
+  return selection.rigPath ? [...selection.rigPath] : [];
+}
+
+export function getSelectionMountPath(
+  selection: Extract<StudioSelection, { kind: 'mount' }>,
+): string[] {
+  return selection.mountPath && selection.mountPath.length > 0
+    ? [...selection.mountPath]
+    : [selection.name];
+}
+
+export function selectionsEqual(
+  a: StudioSelection | null | undefined,
+  b: StudioSelection | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  if (a.kind !== b.kind || a.name !== b.name) return false;
+  return rigPathKey(getSelectionRigPath(a)) === rigPathKey(getSelectionRigPath(b));
+}
 
 export interface TransformPatch {
   name?: string;
@@ -312,4 +343,242 @@ export function removeMount(spec: RigSpec, mountName: string): RigSpec {
   next.mounts.splice(idx, 1);
   next.links = collectRigLinks(next);
   return next;
+}
+
+/**
+ * Resolves the RigSpec at `rigPath` (`[]` = root rig, `['arm']` = child mount, `['arm', 'wrist']` = depth-2 mount).
+ */
+export function getRigSpecAtPath(root: RigSpec, rigPath: readonly string[]): RigSpec | null {
+  let cur: RigSpec = root;
+  for (const seg of rigPath) {
+    const mount = cur.mounts.find((m) => m.name === seg);
+    if (!mount) return null;
+    cur = mount.rig;
+  }
+  return cur;
+}
+
+/**
+ * Resolves the RigMount entry at `mountPath` (must be non-empty).
+ */
+export function getMountAtPath(root: RigSpec, mountPath: readonly string[]): RigMount | null {
+  if (mountPath.length === 0) return null;
+  let cur: RigSpec = root;
+  let found: RigMount | null = null;
+  for (const seg of mountPath) {
+    found = cur.mounts.find((m) => m.name === seg) ?? null;
+    if (!found) return null;
+    cur = found.rig;
+  }
+  return found;
+}
+
+/**
+ * Returns true if reparenting `sourceMountPath` onto a host rig at `targetRigPath`
+ * would create a self-mount or ancestor->descendant cycle.
+ */
+export function wouldCreateMountCycle(
+  sourceMountPath: readonly string[],
+  targetRigPath: readonly string[],
+): boolean {
+  if (sourceMountPath.length === 0) return true;
+  if (targetRigPath.length < sourceMountPath.length) return false;
+  return sourceMountPath.every((seg, i) => targetRigPath[i] === seg);
+}
+
+function replaceRigSpecAtPath(
+  root: RigSpec,
+  rigPath: readonly string[],
+  updated: RigSpec,
+): RigSpec {
+  if (rigPath.length === 0) {
+    const next = cloneRigSpec(updated);
+    next.links = collectRigLinks(next);
+    return next;
+  }
+  const next = cloneRigSpec(root);
+  const parentRig = getRigSpecAtPath(next, rigPath.slice(0, -1));
+  const mountName = rigPath[rigPath.length - 1]!;
+  if (!parentRig) {
+    throw new Error(`Parent rig path "${rigPath.slice(0, -1).join('/')}" not found`);
+  }
+  const mount = parentRig.mounts.find((m) => m.name === mountName);
+  if (!mount) {
+    throw new Error(`Mount "${mountName}" not found along path "${rigPath.join('/')}"`);
+  }
+  mount.rig = cloneRigSpec(updated);
+  next.links = collectRigLinks(next);
+  return next;
+}
+
+export function addCustomFrameAtPath(
+  root: RigSpec,
+  rigPath: readonly string[],
+  options: {
+    name?: string;
+    parent: string;
+    xyz?: Vec3;
+    rpy_deg?: Vec3;
+  },
+): { spec: RigSpec; frame: RigFrame } {
+  const targetRig = getRigSpecAtPath(root, rigPath);
+  if (!targetRig) {
+    throw new Error(`Rig path "${rigPath.join('/')}" not found`);
+  }
+  const res = addCustomFrame(targetRig, options);
+  return {
+    spec: replaceRigSpecAtPath(root, rigPath, res.spec),
+    frame: res.frame,
+  };
+}
+
+export function updateCustomFrameAtPath(
+  root: RigSpec,
+  rigPath: readonly string[],
+  currentName: string,
+  patch: TransformPatch,
+): { spec: RigSpec; frame: RigFrame } {
+  const targetRig = getRigSpecAtPath(root, rigPath);
+  if (!targetRig) {
+    throw new Error(`Rig path "${rigPath.join('/')}" not found`);
+  }
+  const res = updateCustomFrame(targetRig, currentName, patch);
+  return {
+    spec: replaceRigSpecAtPath(root, rigPath, res.spec),
+    frame: res.frame,
+  };
+}
+
+export function removeCustomFrameAtPath(
+  root: RigSpec,
+  rigPath: readonly string[],
+  frameName: string,
+): RigSpec {
+  const targetRig = getRigSpecAtPath(root, rigPath);
+  if (!targetRig) return cloneRigSpec(root);
+  const updatedRig = removeCustomFrame(targetRig, frameName);
+  return replaceRigSpecAtPath(root, rigPath, updatedRig);
+}
+
+export function attachSubRigAtPath(
+  root: RigSpec,
+  targetRigPath: readonly string[],
+  childRig: RigSpec,
+  options: {
+    name?: string;
+    parent: string;
+    xyz?: Vec3;
+    rpy_deg?: Vec3;
+  },
+): { spec: RigSpec; mount: RigMount; mountPath: string[] } {
+  const targetRig = getRigSpecAtPath(root, targetRigPath);
+  if (!targetRig) {
+    throw new Error(`Target rig path "${targetRigPath.join('/')}" not found`);
+  }
+  const res = attachSubRig(targetRig, childRig, options);
+  return {
+    spec: replaceRigSpecAtPath(root, targetRigPath, res.spec),
+    mount: res.mount,
+    mountPath: [...targetRigPath, res.mount.name],
+  };
+}
+
+export function updateMountAtPath(
+  root: RigSpec,
+  mountPath: readonly string[],
+  patch: TransformPatch,
+): { spec: RigSpec; mount: RigMount; mountPath: string[] } {
+  if (mountPath.length === 0) {
+    throw new Error('Cannot update empty mount path');
+  }
+  const ownerRigPath = mountPath.slice(0, -1);
+  const currentName = mountPath[mountPath.length - 1]!;
+  const ownerRig = getRigSpecAtPath(root, ownerRigPath);
+  if (!ownerRig) {
+    throw new Error(`Owner rig path "${ownerRigPath.join('/')}" not found`);
+  }
+  const res = updateMount(ownerRig, currentName, patch);
+  return {
+    spec: replaceRigSpecAtPath(root, ownerRigPath, res.spec),
+    mount: res.mount,
+    mountPath: [...ownerRigPath, res.mount.name],
+  };
+}
+
+export function removeMountAtPath(root: RigSpec, mountPath: readonly string[]): RigSpec {
+  if (mountPath.length === 0) return cloneRigSpec(root);
+  const ownerRigPath = mountPath.slice(0, -1);
+  const mountName = mountPath[mountPath.length - 1]!;
+  const ownerRig = getRigSpecAtPath(root, ownerRigPath);
+  if (!ownerRig) return cloneRigSpec(root);
+  const updatedOwner = removeMount(ownerRig, mountName);
+  return replaceRigSpecAtPath(root, ownerRigPath, updatedOwner);
+}
+
+/**
+ * Reparents an existing mounted sub-rig at `sourceMountPath` onto `targetParentFrame`
+ * on the host rig at `targetRigPath` (supporting depth >= 2 mounts and preventing cycles).
+ */
+export function reparentMount(
+  root: RigSpec,
+  sourceMountPath: readonly string[],
+  targetRigPath: readonly string[],
+  targetParentFrame: string,
+  transform?: { xyz: Vec3; rpy_deg: Vec3 },
+): { spec: RigSpec; mount: RigMount; mountPath: string[] } {
+  if (sourceMountPath.length === 0) {
+    throw new Error('Cannot reparent root rig');
+  }
+  if (wouldCreateMountCycle(sourceMountPath, targetRigPath)) {
+    throw new Error(
+      `Cannot mount "${sourceMountPath.join('/')}" onto "${targetRigPath.join('/')}" (cycle)`,
+    );
+  }
+
+  const next = cloneRigSpec(root);
+  const oldOwnerPath = sourceMountPath.slice(0, -1);
+  const oldMountName = sourceMountPath[sourceMountPath.length - 1]!;
+  const oldOwner = getRigSpecAtPath(next, oldOwnerPath);
+  if (!oldOwner) {
+    throw new Error(`Source mount owner "${oldOwnerPath.join('/')}" not found`);
+  }
+  const idx = oldOwner.mounts.findIndex((m) => m.name === oldMountName);
+  if (idx === -1) {
+    throw new Error(`Source mount "${sourceMountPath.join('/')}" not found`);
+  }
+  const [detached] = oldOwner.mounts.splice(idx, 1);
+  if (!detached) {
+    throw new Error(`Source mount "${sourceMountPath.join('/')}" not found`);
+  }
+
+  const targetOwner = getRigSpecAtPath(next, targetRigPath);
+  if (!targetOwner) {
+    throw new Error(`Target host rig "${targetRigPath.join('/')}" not found`);
+  }
+
+  const validParents = new Set(getAllConnectionPoints(targetOwner));
+  const resolvedParent = validParents.has(targetParentFrame)
+    ? targetParentFrame
+    : targetOwner.root_link;
+
+  const sameOwner = rigPathKey(oldOwnerPath) === rigPathKey(targetRigPath);
+  const resolvedName = sameOwner
+    ? detached.name
+    : generateUniqueMountName(targetOwner, detached.name);
+
+  const movedMount: RigMount = {
+    name: resolvedName,
+    parent: resolvedParent,
+    xyz: cleanVec3(transform?.xyz ?? [0, 0, 0]),
+    rpy_deg: cleanVec3(transform?.rpy_deg ?? [0, 0, 0]),
+    rig: detached.rig,
+  };
+  targetOwner.mounts.push(movedMount);
+  next.links = collectRigLinks(next);
+
+  return {
+    spec: next,
+    mount: movedMount,
+    mountPath: [...targetRigPath, movedMount.name],
+  };
 }

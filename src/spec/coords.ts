@@ -155,6 +155,43 @@ export function extractGlbLinkTransforms(
 }
 
 /**
+ * Extracts parent -> child link topology from a loaded GLB scene graph.
+ * Returns a map from child link name to its nearest named ancestor link name
+ * (ignoring the `ros_z_up_to_gltf_y_up` wrapper and unnamed/visual wrapper nodes).
+ */
+export function extractGlbLinkParents(
+  glbRoot: THREE.Object3D,
+  knownLinks?: ReadonlySet<string>,
+): Map<string, string> {
+  const linkParents = new Map<string, string>();
+  const isValidLinkName = (name: string): boolean => {
+    if (!name || name === ROS_TO_GLTF_WRAPPER_NAME) return false;
+    if (knownLinks && knownLinks.size > 0) return knownLinks.has(name);
+    if (/\/(visual|collision)_\d+$/i.test(name)) return false;
+    return true;
+  };
+
+  glbRoot.traverse((child) => {
+    if (child === glbRoot) return;
+    const nodeName = child.name.trim();
+    if (!isValidLinkName(nodeName) || linkParents.has(nodeName)) {
+      return;
+    }
+    let cur = child.parent;
+    while (cur && cur !== glbRoot) {
+      const parentName = cur.name.trim();
+      if (parentName && parentName !== nodeName && isValidLinkName(parentName)) {
+        linkParents.set(nodeName, parentName);
+        break;
+      }
+      cur = cur.parent;
+    }
+  });
+
+  return linkParents;
+}
+
+/**
  * Resolves the root_link (identity), any optional base link transforms (e.g. from a loaded GLB
  * scene graph), and all declared TF frames in `spec.frames` into Three.js local-to-rig matrices.
  */

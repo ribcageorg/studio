@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
+  extractGlbLinkParents,
   extractGlbLinkTransforms,
   ROS_TO_GLTF_WRAPPER_NAME,
   ROS_Z_UP_TO_GLTF_Y_UP_MATRIX,
@@ -23,6 +24,7 @@ export interface LineArtRigVisual {
   group: THREE.Group;
   pickMeshes: THREE.Mesh[];
   linkTransforms: Map<string, THREE.Matrix4>;
+  linkParents: Map<string, string>;
   applyStyle: (palette: ThemePalette, state: RigHighlightState) => void;
   setOutlineWorldWidth: (worldWidth: number) => void;
   dispose: () => void;
@@ -434,6 +436,7 @@ export async function buildLineArtRigVisual(
   group.name = `rig:${spec.name}`;
   const pickMeshes: THREE.Mesh[] = [];
   const linkTransforms = new Map<string, THREE.Matrix4>();
+  const linkParents = new Map<string, string>();
   const disposables: Array<{ dispose(): void }> = [];
   const mats = createLineArtMaterials(palette, isSubRig);
   disposables.push(mats.fillMat, mats.hullMat, mats.edgeMat);
@@ -452,6 +455,7 @@ export async function buildLineArtRigVisual(
       const isRosZUp = coordinateSystem === 'ros_z_up';
       glbRoot.updateMatrixWorld(true);
       const glbLinkTransforms = extractGlbLinkTransforms(glbRoot, coordinateSystem);
+      const glbLinkParents = extractGlbLinkParents(glbRoot, knownLinks);
       glbRoot.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const srcMesh = child as THREE.Mesh;
@@ -479,6 +483,9 @@ export async function buildLineArtRigVisual(
         for (const [linkName, mat] of glbLinkTransforms) {
           linkTransforms.set(linkName, mat);
         }
+        for (const [childName, parentName] of glbLinkParents) {
+          linkParents.set(childName, parentName);
+        }
       }
     } catch {
       builtFromGlb = false;
@@ -489,6 +496,13 @@ export async function buildLineArtRigVisual(
     const primitiveLinkTransforms = computePrimitiveLinkTransforms(spec);
     for (const [linkName, mat] of primitiveLinkTransforms) {
       linkTransforms.set(linkName, mat);
+    }
+    if (spec.base.joints) {
+      for (const joint of spec.base.joints) {
+        if (joint.child && joint.parent && joint.child !== joint.parent) {
+          linkParents.set(joint.child, joint.parent);
+        }
+      }
     }
 
     if (spec.base.bodies.length > 0) {
@@ -585,6 +599,7 @@ export async function buildLineArtRigVisual(
     group,
     pickMeshes,
     linkTransforms,
+    linkParents,
     applyStyle,
     setOutlineWorldWidth,
     dispose,

@@ -1,0 +1,644 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  extractGlbLinkParents,
+  ROS_Z_UP_TO_GLTF_Y_UP_MATRIX,
+  rosPosToThree,
+  rosTransformToThreeMatrix,
+} from '../src/spec/coords';
+import { parseRigSpecJson } from '../src/spec/loader';
+import type { RigSpec } from '../src/spec/types';
+import {
+  addCustomFrameAtPath,
+  attachSubRigAtPath,
+  reparentMount,
+  wouldCreateMountCycle,
+} from '../src/studio/state';
+import { StudioViewport } from '../src/studio/StudioViewport';
+import {
+  buildTfTreeGraph,
+  classifyTfFrameProminence,
+  computeAncestorChain,
+  computeMountedTransformFromWorld,
+  computeVisibleTfRigKeys,
+  findMagneticTetherCandidate,
+  makeTfFrameId,
+  resolveWireConnection,
+} from '../src/studio/tfTree';
+
+const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
+
+function loadCatalogSpec(filename: string): RigSpec {
+  return parseRigSpecJson(fs.readFileSync(path.join(CATALOG_DIR, filename), 'utf-8'));
+}
+
+function makeDepth2RigSpec(): RigSpec {
+  return {
+    schema_version: 'rig.spec.v1',
+    name: 'go2',
+    root_link: 'base',
+    base: {
+      kind: 'primitives',
+      links: ['base', 'front_camera', 'FL_hip', 'FL_thigh', 'FL_foot'],
+      joints: [
+        {
+          name: 'j_cam',
+          joint_type: 'fixed',
+          parent: 'base',
+          child: 'front_camera',
+          xyz: [0.3, 0, 0.04],
+          rpy_deg: [0, 0, 0],
+        },
+        {
+          name: 'j_fl_hip',
+          joint_type: 'revolute',
+          parent: 'base',
+          child: 'FL_hip',
+          xyz: [0.19, 0.05, 0],
+          rpy_deg: [0, 0, 0],
+        },
+        {
+          name: 'j_fl_thigh',
+          joint_type: 'revolute',
+          parent: 'FL_hip',
+          child: 'FL_thigh',
+          xyz: [0, 0.08, 0],
+          rpy_deg: [0, 0, 0],
+        },
+        {
+          name: 'j_fl_foot',
+          joint_type: 'fixed',
+          parent: 'FL_thigh',
+          child: 'FL_foot',
+          xyz: [0, 0, -0.35],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+      bodies: [{ name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.4, 0.2, 0.1] } }],
+    },
+    frames: [
+      {
+        name: 'top_rail',
+        parent: 'front_camera',
+        xyz: [-0.08, 0, 0.06],
+        rpy_deg: [0, 0, 0],
+      },
+    ],
+    mounts: [
+      {
+        name: 'arm',
+        parent: 'top_rail',
+        xyz: [0.02, 0, 0.05],
+        rpy_deg: [0, 0, 90],
+        rig: {
+          schema_version: 'rig.spec.v1',
+          name: 'arm_rig',
+          root_link: 'arm_base',
+          base: {
+            kind: 'primitives',
+            links: ['arm_base', 'wrist_link'],
+            joints: [
+              {
+                name: 'j_wrist',
+                joint_type: 'fixed',
+                parent: 'arm_base',
+                child: 'wrist_link',
+                xyz: [0.25, 0, 0],
+                rpy_deg: [0, 0, 0],
+              },
+            ],
+            bodies: [
+              { name: 'arm_body', link: 'arm_base', shape: { kind: 'box', size: [0.2, 0.05, 0.05] } },
+            ],
+          },
+          frames: [
+            {
+              name: 'wrist_mount',
+              parent: 'wrist_link',
+              xyz: [0.04, 0, 0.02],
+              rpy_deg: [0, 0, 0],
+            },
+          ],
+          mounts: [
+            {
+              name: 'wrist_lidar',
+              parent: 'wrist_mount',
+              xyz: [0, 0, 0.03],
+              rpy_deg: [0, 0, 0],
+              rig: {
+                schema_version: 'rig.spec.v1',
+                name: 'mid360',
+                root_link: 'mid360_base',
+                base: {
+                  kind: 'primitives',
+                  links: ['mid360_base', 'mid360_link'],
+                  joints: [
+                    {
+                      name: 'j_lidar',
+                      joint_type: 'fixed',
+                      parent: 'mid360_base',
+                      child: 'mid360_link',
+                      xyz: [0, 0, 0.04],
+                      rpy_deg: [0, 0, 0],
+                    },
+                  ],
+                  bodies: [
+                    {
+                      name: 'dome',
+                      link: 'mid360_base',
+                      shape: { kind: 'cylinder', radius: 0.03, height: 0.04 },
+                    },
+                  ],
+                },
+                frames: [],
+                mounts: [],
+              },
+            },
+          ],
+        },
+      },
+      {
+        name: 'rear_cam',
+        parent: 'base',
+        xyz: [-0.25, 0, 0.08],
+        rpy_deg: [0, 0, 180],
+        rig: {
+          schema_version: 'rig.spec.v1',
+          name: 'cam_rig',
+          root_link: 'cam_base',
+          base: {
+            kind: 'primitives',
+            links: ['cam_base'],
+            bodies: [
+              { name: 'cam_box', link: 'cam_base', shape: { kind: 'box', size: [0.05, 0.05, 0.04] } },
+            ],
+          },
+          frames: [],
+          mounts: [],
+        },
+      },
+    ],
+  };
+}
+
+describe('TF tree topology, GLB hierarchy extraction & ancestor chains (Issue #352)', () => {
+  it('extracts clean parent -> child link topology from GLB scene graph while skipping wrappers and visual nodes', () => {
+    const glbScene = new THREE.Group();
+    const rosWrapper = new THREE.Group();
+    rosWrapper.name = 'ros_z_up_to_gltf_y_up';
+    rosWrapper.quaternion.setFromRotationMatrix(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
+    glbScene.add(rosWrapper);
+
+    const base = new THREE.Group();
+    base.name = 'base';
+    rosWrapper.add(base);
+
+    const hip = new THREE.Group();
+    hip.name = 'FL_hip';
+    base.add(hip);
+
+    const visualNode = new THREE.Group();
+    visualNode.name = 'FL_hip/visual_0';
+    hip.add(visualNode);
+
+    const thigh = new THREE.Group();
+    thigh.name = 'FL_thigh';
+    hip.add(thigh);
+
+    const cam = new THREE.Group();
+    cam.name = 'front_camera';
+    base.add(cam);
+
+    const parents = extractGlbLinkParents(glbScene);
+    expect(parents.has('base')).toBe(false);
+    expect(parents.has('FL_hip/visual_0')).toBe(false);
+    expect(parents.get('FL_hip')).toBe('base');
+    expect(parents.get('FL_thigh')).toBe('FL_hip');
+    expect(parents.get('front_camera')).toBe('base');
+  });
+
+  it('builds complete multi-rig TF tree graph and ancestor chains across custom frames and depth-2 mounts', () => {
+    const spec = makeDepth2RigSpec();
+    const graph = buildTfTreeGraph(spec);
+
+    // Root + arm (depth 1) + wrist_lidar (depth 2) + rear_cam (depth 1)
+    expect(graph.rigKeys).toEqual(['', 'arm', 'arm/wrist_lidar', 'rear_cam']);
+    expect(graph.mountEdges).toHaveLength(3);
+
+    const grandchildLinkId = makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_link');
+    const chain = computeAncestorChain(graph, grandchildLinkId);
+
+    // Full cross-rig chain: base -> front_camera -> top_rail -> arm.arm_base -> arm.wrist_link -> arm.wrist_mount -> arm.wrist_lidar.mid360_base -> arm.wrist_lidar.mid360_link
+    expect(chain.orderedNodeIds).toEqual([
+      makeTfFrameId([], 'base'),
+      makeTfFrameId([], 'front_camera'),
+      makeTfFrameId([], 'top_rail'),
+      makeTfFrameId(['arm'], 'arm_base'),
+      makeTfFrameId(['arm'], 'wrist_link'),
+      makeTfFrameId(['arm'], 'wrist_mount'),
+      makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_base'),
+      makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_link'),
+    ]);
+    expect(chain.edgeIds.size).toBe(7);
+    expect(chain.labels[0]).toBe('base');
+    expect(chain.labels[chain.labels.length - 1]).toBe('arm.wrist_lidar.mid360_link');
+  });
+});
+
+describe('TF prominence classification & Auto / All / Off visibility modes', () => {
+  it('prominently renders Go2 key/sensor/root/custom frames while dimming auxiliary leg/rotor links', () => {
+    const go2 = loadCatalogSpec('go2_webrtc_mid360.rig.json');
+    const graph = buildTfTreeGraph(go2);
+    const rootNodes = graph.nodesByRigKey.get('')!;
+
+    const byName = new Map(rootNodes.map((n) => [n.frameName, n]));
+    expect(byName.get('base')?.prominence).toBe('primary');
+    expect(byName.get('Head_upper')?.prominence).toBe('primary');
+    expect(byName.get('front_camera')?.prominence).toBe('primary');
+    expect(byName.get('imu')?.prominence).toBe('primary');
+    expect(byName.get('radar')?.prominence).toBe('primary');
+
+    // Auxiliary quadruped leg/rotor links are dimmed in Auto mode
+    expect(byName.get('FL_hip')?.prominence).toBe('auxiliary');
+    expect(byName.get('FL_hip_rotor')?.prominence).toBe('auxiliary');
+    expect(byName.get('FR_thigh')?.prominence).toBe('auxiliary');
+    expect(byName.get('RL_calflower1')?.prominence).toBe('auxiliary');
+    expect(byName.get('RR_foot')?.prominence).toBe('auxiliary');
+
+    // Custom frames and links with attached children are always primary
+    expect(
+      classifyTfFrameProminence({
+        frameName: 'FL_foot',
+        kind: 'link',
+        hasAttachedChild: true,
+        totalLinkCount: 43,
+      }),
+    ).toBe('primary');
+    expect(
+      classifyTfFrameProminence({
+        frameName: 'custom_foot_sensor',
+        kind: 'custom',
+        hasAttachedChild: false,
+        totalLinkCount: 43,
+      }),
+    ).toBe('primary');
+  });
+
+  it('computes visible rig keys accurately for Auto, All, Off, and active drag/connect states', () => {
+    const allKeys = ['', 'arm', 'arm/wrist_lidar', 'rear_cam'];
+
+    // Auto shows only the active/selected rig
+    expect(Array.from(computeVisibleTfRigKeys('auto', '', allKeys))).toEqual(['']);
+    expect(Array.from(computeVisibleTfRigKeys('auto', 'arm/wrist_lidar', allKeys))).toEqual([
+      'arm/wrist_lidar',
+    ]);
+
+    // Auto during drag/wire shows both host and connecting rigs
+    const duringConnect = computeVisibleTfRigKeys('auto', 'rear_cam', allKeys, ['', 'arm']);
+    expect(duringConnect.has('rear_cam')).toBe(true);
+    expect(duringConnect.has('')).toBe(true);
+    expect(duringConnect.has('arm')).toBe(true);
+
+    // All shows every rig
+    expect(Array.from(computeVisibleTfRigKeys('all', '', allKeys))).toEqual(allKeys);
+
+    // Off hides all rigs when idle
+    expect(computeVisibleTfRigKeys('off', '', allKeys).size).toBe(0);
+  });
+});
+
+describe('Magnetic tether proximity, flush vs Alt/offset snap, and cycle prevention', () => {
+  it('detects closest eligible frame, snaps flush inside radius unless Alt held, and prevents self/descendant cycles', () => {
+    const spec = makeDepth2RigSpec();
+    const graph = buildTfTreeGraph(spec);
+
+    const topRailNode = graph.nodeById.get(makeTfFrameId([], 'top_rail'))!;
+    // Place dragged sub-rig 30mm from top_rail in ROS -X (away from arm_base at [+0.02, 0, +0.05])
+    const closePos = topRailNode.worldPosition.clone().add(rosPosToThree([-0.03, 0, 0]));
+
+    // Within 65mm flush radius, Alt NOT held -> flush snap
+    const flushCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: closePos,
+      draggedRigLabel: 'mid360',
+      draggedRootFrameName: 'mid360_base',
+      sourceMountPath: null,
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 0.4,
+      flushSnapRadiusMeters: 0.065,
+      altKey: false,
+    });
+    expect(flushCandidate).not.toBeNull();
+    expect(flushCandidate!.hostNode.frameName).toBe('top_rail');
+    expect(flushCandidate!.distanceMm).toBe(30);
+    expect(flushCandidate!.snapMode).toBe('flush');
+    expect(flushCandidate!.readout).toContain('top_rail ↔ mid360.mid360_base');
+    expect(flushCandidate!.readout).toContain('30mm');
+
+    const flushTf = computeMountedTransformFromWorld(
+      flushCandidate!.hostNode.worldMatrix,
+      new THREE.Matrix4().compose(
+        closePos,
+        flushCandidate!.hostNode.worldQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      ),
+      flushCandidate!.snapMode,
+    );
+    expect(flushTf.xyz).toEqual([0, 0, 0]);
+    expect(flushTf.rpy_deg).toEqual([0, 0, 0]);
+
+    // Same 30mm position WITH Alt held -> offset snap preserves exact ROS Z-up [-0.03, 0, 0]!
+    const altCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: closePos,
+      draggedRigLabel: 'mid360',
+      draggedRootFrameName: 'mid360_base',
+      sourceMountPath: null,
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 0.4,
+      flushSnapRadiusMeters: 0.065,
+      altKey: true,
+    });
+    expect(altCandidate!.snapMode).toBe('offset');
+    const offsetTf = computeMountedTransformFromWorld(
+      altCandidate!.hostNode.worldMatrix,
+      new THREE.Matrix4().compose(
+        closePos,
+        altCandidate!.hostNode.worldQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      ),
+      altCandidate!.snapMode,
+    );
+    expect(offsetTf.xyz[0]).toBeCloseTo(-0.03, 5);
+    expect(offsetTf.xyz[1]).toBeCloseTo(0, 5);
+    expect(offsetTf.xyz[2]).toBeCloseTo(0, 5);
+
+    // Tethered outside flush radius (108mm away from top_rail in -X/+Z) -> offset snap
+    const farPos = topRailNode.worldPosition.clone().add(rosPosToThree([-0.08, -0.04, 0.06]));
+    const tetheredCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: farPos,
+      draggedRigLabel: 'rear_cam',
+      draggedRootFrameName: 'cam_base',
+      sourceMountPath: ['rear_cam'],
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 0.4,
+      flushSnapRadiusMeters: 0.065,
+      altKey: false,
+    });
+    expect(tetheredCandidate!.hostNode.frameName).toBe('top_rail');
+    expect(tetheredCandidate!.snapMode).toBe('offset');
+    const tetheredTf = computeMountedTransformFromWorld(
+      tetheredCandidate!.hostNode.worldMatrix,
+      new THREE.Matrix4().compose(
+        farPos,
+        tetheredCandidate!.hostNode.worldQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      ),
+      tetheredCandidate!.snapMode,
+    );
+    expect(tetheredTf.xyz[0]).toBeCloseTo(-0.08, 4);
+    expect(tetheredTf.xyz[1]).toBeCloseTo(-0.04, 4);
+    expect(tetheredTf.xyz[2]).toBeCloseTo(0.06, 4);
+
+    // Cycle prevention: dragging `arm` right on top of its own child `wrist_lidar` must skip `arm` & `arm/wrist_lidar`
+    const wristLidarNode = graph.nodeById.get(makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_base'))!;
+    const cycleSafeCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: wristLidarNode.worldPosition.clone(),
+      draggedRigLabel: 'arm',
+      draggedRootFrameName: 'arm_base',
+      sourceMountPath: ['arm'],
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 1.0,
+      flushSnapRadiusMeters: 0.065,
+      altKey: false,
+    });
+    expect(cycleSafeCandidate).not.toBeNull();
+    expect(wouldCreateMountCycle(['arm'], cycleSafeCandidate!.hostNode.rigPath)).toBe(false);
+    expect(cycleSafeCandidate!.hostNode.rigKey).not.toBe('arm');
+    expect(cycleSafeCandidate!.hostNode.rigKey).not.toBe('arm/wrist_lidar');
+  });
+});
+
+describe('Precision frame-to-frame wire reparenting (depth >= 2) & state mutations', () => {
+  it('resolves cross-rig wire connections, supports depth >= 2 mounts, and blocks cycles', () => {
+    const spec = makeDepth2RigSpec();
+    const graph = buildTfTreeGraph(spec);
+
+    // 1. Wire `rear_cam::cam_base` onto `arm::wrist_mount` -> creates a depth-2 mount under `arm`!
+    const wireToDepth2 = resolveWireConnection(
+      spec,
+      graph,
+      makeTfFrameId(['rear_cam'], 'cam_base'),
+      makeTfFrameId(['arm'], 'wrist_mount'),
+    );
+    expect(wireToDepth2.kind).toBe('reparent-mount');
+    if (wireToDepth2.kind === 'reparent-mount') {
+      expect(wireToDepth2.sourceMountPath).toEqual(['rear_cam']);
+      expect(wireToDepth2.targetRigPath).toEqual(['arm']);
+      expect(wireToDepth2.targetParentFrame).toBe('wrist_mount');
+      expect(wireToDepth2.xyz).toEqual([0, 0, 0]);
+      expect(wireToDepth2.rpy_deg).toEqual([0, 0, 0]);
+
+      const moved = reparentMount(
+        spec,
+        wireToDepth2.sourceMountPath,
+        wireToDepth2.targetRigPath,
+        wireToDepth2.targetParentFrame,
+        { xyz: wireToDepth2.xyz, rpy_deg: wireToDepth2.rpy_deg },
+      );
+      expect(moved.mountPath).toEqual(['arm', 'rear_cam']);
+      expect(moved.spec.mounts.map((m) => m.name)).toEqual(['arm']);
+      expect(moved.spec.mounts[0]!.rig.mounts.map((m) => m.name)).toEqual([
+        'wrist_lidar',
+        'rear_cam',
+      ]);
+    }
+
+    // 2. Wire non-root child frame `arm/wrist_lidar::mid360_link` onto root `front_camera` -> computes inverse local offset!
+    const wireNonRoot = resolveWireConnection(
+      spec,
+      graph,
+      makeTfFrameId(['arm', 'wrist_lidar'], 'mid360_link'),
+      makeTfFrameId([], 'front_camera'),
+    );
+    expect(wireNonRoot.kind).toBe('reparent-mount');
+    if (wireNonRoot.kind === 'reparent-mount') {
+      expect(wireNonRoot.sourceMountPath).toEqual(['arm', 'wrist_lidar']);
+      expect(wireNonRoot.targetRigPath).toEqual([]);
+      expect(wireNonRoot.targetParentFrame).toBe('front_camera');
+      // mid360_link is at +0.04m Z in mid360_base, so inverse mount transform is z = -0.04m
+      expect(wireNonRoot.xyz[2]).toBeCloseTo(-0.04, 5);
+    }
+
+    // 3. Cycle blocked: cannot mount `arm` onto its descendant `arm/wrist_lidar`
+    expect(() => reparentMount(spec, ['arm'], ['arm', 'wrist_lidar'], 'mid360_base')).toThrow(
+      /cycle/i,
+    );
+    expect(wouldCreateMountCycle(['arm'], ['arm'])).toBe(true);
+    expect(wouldCreateMountCycle(['arm'], ['arm', 'wrist_lidar'])).toBe(true);
+    expect(wouldCreateMountCycle(['arm', 'wrist_lidar'], ['arm'])).toBe(false);
+
+    // 4. Adding a custom TF frame on a mounted sub-rig (depth >= 1) and attaching a depth-2 mount to it
+    const subFrameRes = addCustomFrameAtPath(spec, ['rear_cam'], {
+      name: 'cam_hood',
+      parent: 'cam_base',
+      xyz: [0.05, 0, 0.02],
+      rpy_deg: [0, 0, 0],
+    });
+    const rearCamRig = subFrameRes.spec.mounts.find((m) => m.name === 'rear_cam')!.rig;
+    expect(rearCamRig.frames.map((f) => f.name)).toContain('cam_hood');
+
+    const childRig = loadCatalogSpec('mid360.rig.json');
+    const nestedAttach = attachSubRigAtPath(subFrameRes.spec, ['rear_cam'], childRig, {
+      name: 'aux_lidar',
+      parent: 'cam_hood',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
+    expect(nestedAttach.mountPath).toEqual(['rear_cam', 'aux_lidar']);
+  });
+});
+
+describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge picking', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('toggles TF: Auto | All | Off, renders inline + pill with focusable name input, and picks cross-rig mount edge', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const onSelect = vi.fn();
+    const onAddChildFrame = vi.fn();
+    const onRenameCustomFrame = vi.fn();
+    const onDeleteCustomFrame = vi.fn();
+    const onTfModeChange = vi.fn();
+
+    const viewport = new StudioViewport(host, {
+      callbacks: {
+        onSelect,
+        onAddChildFrame,
+        onRenameCustomFrame,
+        onDeleteCustomFrame,
+        onTfModeChange,
+      },
+    });
+
+    // Mock bounding rects in JSDOM so screen projection & pill clamping run cleanly
+    const mockRect = {
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(mockRect);
+    const canvas = host.querySelector('canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    const spec = makeDepth2RigSpec();
+    await viewport.setSpec(spec, { selection: { kind: 'frame', name: 'top_rail' } });
+
+    // 1. TF toggle defaults to Auto and switches cleanly to All and Off
+    expect(viewport.getTfMode()).toBe('auto');
+    const allBtn = host.querySelector<HTMLButtonElement>('[data-tf-mode="all"]')!;
+    const offBtn = host.querySelector<HTMLButtonElement>('[data-tf-mode="off"]')!;
+    expect(allBtn).not.toBeNull();
+    allBtn.click();
+    expect(viewport.getTfMode()).toBe('all');
+    expect(onTfModeChange).toHaveBeenCalledWith('all');
+    offBtn.click();
+    expect(viewport.getTfMode()).toBe('off');
+    host.querySelector<HTMLButtonElement>('[data-tf-mode="auto"]')!.click();
+    expect(viewport.getTfMode()).toBe('auto');
+
+    // 2. Inline `+` pill is visible for selected frame `top_rail` and triggers child frame creation
+    const pill = host.querySelector<HTMLElement>('[data-frame-pill="true"]')!;
+    expect(pill.style.display).toBe('inline-flex');
+    expect(pill.textContent).toContain('top_rail');
+
+    const addBtn = pill.querySelector<HTMLButtonElement>('[data-pill-add="true"]')!;
+    addBtn.click();
+    expect(onAddChildFrame).toHaveBeenCalledWith([], 'top_rail');
+
+    // Focusing inline name input renders `<input>` and commits rename on Enter
+    viewport.focusInlineFrameNameInput();
+    const nameInput = pill.querySelector<HTMLInputElement>('[data-pill-name-input="true"]')!;
+    expect(nameInput).not.toBeNull();
+    nameInput.value = 'lidar_rail_v2';
+    nameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(onRenameCustomFrame).toHaveBeenCalledWith([], 'top_rail', 'lidar_rail_v2');
+
+    // Delete button fires delete callback for custom frames
+    const delBtn = pill.querySelector<HTMLButtonElement>('[data-pill-delete="true"]')!;
+    delBtn.click();
+    expect(onDeleteCustomFrame).toHaveBeenCalledWith([], 'top_rail');
+
+    // 3. Connect button activates wire-connect mode and Esc cancels cleanly
+    const connectBtn = pill.querySelector<HTMLButtonElement>('[data-pill-connect="true"]')!;
+    connectBtn.click();
+    expect(viewport.isWireConnectActive()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(viewport.isWireConnectActive()).toBe(false);
+
+    // 4. Clicking on a cross-rig mount edge selects that mount's editable transform
+    viewport.setTfMode('all');
+    const renderedEdges = (
+      viewport as unknown as {
+        renderedMountEdges: Array<{
+          mountPath: string[];
+          mountName: string;
+          startWorld: THREE.Vector3;
+          endWorld: THREE.Vector3;
+        }>;
+      }
+    ).renderedMountEdges;
+    expect(renderedEdges.length).toBeGreaterThan(0);
+
+    // Pick the midpoint of the `rear_cam` cross-rig mount edge (non-zero offset from `base`)
+    const rearCamEdge = renderedEdges.find((e) => e.mountName === 'rear_cam')!;
+    expect(rearCamEdge).toBeDefined();
+    const midWorld = rearCamEdge.startWorld.clone().lerp(rearCamEdge.endWorld, 0.5);
+    const proj = (
+      viewport as unknown as {
+        projectToStage: (w: THREE.Vector3, r: DOMRect) => { x: number; y: number } | null;
+      }
+    ).projectToStage(midWorld, mockRect)!;
+
+    onSelect.mockClear();
+    (
+      viewport as unknown as {
+        handleCanvasClick: (x: number, y: number) => void;
+      }
+    ).handleCanvasClick(proj.x, proj.y);
+
+    expect(onSelect).toHaveBeenCalledWith({
+      kind: 'mount',
+      name: 'rear_cam',
+      mountPath: ['rear_cam'],
+    });
+
+    // 5. Programmatic tether preview displays readout overlay with `↔` and mm distance
+    viewport.setTetherPreview({
+      hostFrameName: 'front_camera',
+      childRigLabel: 'mid360',
+      childRootFrameName: 'mid360_base',
+      offsetRos: [0.05, 0, 0.05],
+    });
+    const readout = host.querySelector<HTMLElement>('[data-tether-readout="true"]')!;
+    expect(readout.style.display).toBe('inline-flex');
+    expect(readout.textContent).toContain('front_camera ↔ mid360.mid360_base');
+    expect(readout.textContent).toContain('71mm');
+
+    // Also verify exact ROS Z-up transform roundtrip helper
+    const m = rosTransformToThreeMatrix([0.1, -0.2, 0.3], [0, 0, 0]);
+    expect(m.elements[12]).toBeCloseTo(0.1, 6);
+
+    viewport.destroy();
+  });
+});

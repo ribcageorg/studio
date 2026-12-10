@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+
+export type FrameSquareEmphasis =
+  | 'auxiliary'
+  | 'normal'
+  | 'custom'
+  | 'ancestor'
+  | 'selected'
+  | 'target';
+
+export interface OrientedFrameSquareOptions {
+  halfSize: number;
+  colorHex: number;
+  frontOpacity: number;
+  ghostOpacity: number;
+  emphasis: FrameSquareEmphasis;
+}
+
+/**
+ * Builds an oriented 3D wireframe square lying in the frame's ROS XY plane (Three.js XZ plane),
+ * with a `+Z` normal stem (Three.js +Y) and `+X` forward tick (Three.js +X) using two-pass
+ * depth-ghosted rendering (crisp `depthTest: true` pass + faint `depthTest: false` ghost pass).
+ * Strictly sharp 0px geometry (zero circles/spheres).
+ */
+export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): THREE.Group {
+  const { halfSize: h, colorHex, frontOpacity, ghostOpacity, emphasis } = options;
+  const group = new THREE.Group();
+
+  const pts: number[] = [];
+  const pushSeg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+    pts.push(ax, ay, az, bx, by, bz);
+  };
+
+  // Outer wireframe square in ROS XY plane (Three.js y = 0)
+  pushSeg(-h, 0, -h, h, 0, -h);
+  pushSeg(h, 0, -h, h, 0, h);
+  pushSeg(h, 0, h, -h, 0, h);
+  pushSeg(-h, 0, h, -h, 0, -h);
+
+  // Double-frame crisp inner square for selected, target, or custom frames
+  if (emphasis === 'selected' || emphasis === 'target' || emphasis === 'custom') {
+    const hi = h * 0.56;
+    pushSeg(-hi, 0, -hi, hi, 0, -hi);
+    pushSeg(hi, 0, -hi, hi, 0, hi);
+    pushSeg(hi, 0, hi, -hi, 0, hi);
+    pushSeg(-hi, 0, hi, -hi, 0, -hi);
+  }
+
+  // +X forward tick (ROS +X -> Three +X) so yaw/roll/pitch are readable at a glance
+  const tickLen = emphasis === 'auxiliary' ? h * 0.48 : h * 0.7;
+  pushSeg(h, 0, 0, h + tickLen, 0, 0);
+  if (emphasis !== 'auxiliary') {
+    pushSeg(h * 0.32, 0, 0, h, 0, 0);
+  }
+
+  // +Z normal stem (ROS +Z -> Three +Y)
+  const stemLen = emphasis === 'auxiliary' ? h * 0.72 : h * 1.15;
+  pushSeg(0, 0, 0, 0, stemLen, 0);
+  if (emphasis !== 'auxiliary') {
+    // Crisp 0px top tick pointing +X at tip of +Z stem
+    pushSeg(0, stemLen, 0, h * 0.28, stemLen, 0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+
+  // Ghost pass (behind geometry)
+  const ghostMat = new THREE.LineBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: ghostOpacity,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const ghostLines = new THREE.LineSegments(geo, ghostMat);
+  ghostLines.renderOrder = emphasis === 'selected' || emphasis === 'target' ? 14 : 10;
+  group.add(ghostLines);
+
+  // Front pass (crisp in front of geometry)
+  const frontMat = new THREE.LineBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: frontOpacity,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const frontLines = new THREE.LineSegments(geo, frontMat);
+  frontLines.renderOrder = emphasis === 'selected' || emphasis === 'target' ? 16 : 12;
+  group.add(frontLines);
+
+  // Sharp 0px square center anchor cube for primary/emphasized frames
+  if (emphasis !== 'auxiliary') {
+    const core =
+      emphasis === 'selected' || emphasis === 'target'
+        ? Math.max(0.0045, h * 0.28)
+        : Math.max(0.0032, h * 0.2);
+    const coreGeo = new THREE.BoxGeometry(core, core, core);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: Math.min(1, frontOpacity + 0.08),
+      depthTest: emphasis === 'normal',
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.renderOrder = 17;
+    group.add(coreMesh);
+  }
+
+  return group;
+}
+
+export interface DashedEdgeBatchOptions {
+  colorHex: number;
+  frontOpacity: number;
+  ghostOpacity: number;
+  dashSize: number;
+  gapSize: number;
+  renderOrderBase?: number;
+}
+
+/**
+ * Builds batched two-pass depth-ghosted dashed 3D line segments (`parent -> child` TF edges).
+ */
+export function buildTwoPassDashedEdges(
+  segments: ReadonlyArray<{ start: THREE.Vector3; end: THREE.Vector3 }>,
+  options: DashedEdgeBatchOptions,
+): THREE.Group {
+  const group = new THREE.Group();
+  if (segments.length === 0) return group;
+
+  const pts: number[] = [];
+  for (const seg of segments) {
+    if (seg.start.distanceToSquared(seg.end) < 1e-10) continue;
+    pts.push(seg.start.x, seg.start.y, seg.start.z, seg.end.x, seg.end.y, seg.end.z);
+  }
+  if (pts.length === 0) return group;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+
+  const baseOrder = options.renderOrderBase ?? 9;
+
+  const ghostMat = new THREE.LineDashedMaterial({
+    color: options.colorHex,
+    dashSize: options.dashSize,
+    gapSize: options.gapSize,
+    transparent: true,
+    opacity: options.ghostOpacity,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const ghostSegs = new THREE.LineSegments(geo, ghostMat);
+  ghostSegs.computeLineDistances();
+  ghostSegs.renderOrder = baseOrder;
+  group.add(ghostSegs);
+
+  const frontMat = new THREE.LineDashedMaterial({
+    color: options.colorHex,
+    dashSize: options.dashSize,
+    gapSize: options.gapSize,
+    transparent: true,
+    opacity: options.frontOpacity,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const frontSegs = new THREE.LineSegments(geo, frontMat);
+  frontSegs.computeLineDistances();
+  frontSegs.renderOrder = baseOrder + 2;
+  group.add(frontSegs);
+
+  return group;
+}
+
+/**
+ * Builds crisp 0px 3D ROS REP-103 coordinate axes triad (+X forward red, +Y left green, +Z up blue)
+ * in Three.js Y-up conjugated basis: +X_ros -> (+1,0,0), +Y_ros -> (0,0,-1), +Z_ros -> (0,+1,0).
+ */
+export function buildRosTriadGroup(
+  axisLength = 0.13,
+  options?: { opacity?: number; tipSize?: number; name?: string },
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = options?.name ?? 'studio:ros_axes';
+  const opacity = options?.opacity ?? 0.95;
+  const tipSize = options?.tipSize ?? Math.max(0.006, axisLength * 0.068);
+
+  const axes: Array<{ dir: THREE.Vector3; color: number; name: string }> = [
+    { dir: new THREE.Vector3(1, 0, 0), color: 0xef4444, name: 'ros_x' }, // +X forward (Red)
+    { dir: new THREE.Vector3(0, 0, -1), color: 0x22c55e, name: 'ros_y' }, // +Y left (Green)
+    { dir: new THREE.Vector3(0, 1, 0), color: 0x3b82f6, name: 'ros_z' }, // +Z up (Blue)
+  ];
+
+  for (const ax of axes) {
+    const end = ax.dir.clone().multiplyScalar(axisLength);
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), end]);
+    const mat = new THREE.LineBasicMaterial({
+      color: ax.color,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      opacity,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.name = ax.name;
+    line.renderOrder = 22;
+    group.add(line);
+
+    const tipGeo = new THREE.BoxGeometry(tipSize, tipSize, tipSize);
+    const tipMat = new THREE.MeshBasicMaterial({
+      color: ax.color,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      opacity,
+    });
+    const tip = new THREE.Mesh(tipGeo, tipMat);
+    tip.position.copy(end);
+    tip.renderOrder = 23;
+    group.add(tip);
+  }
+
+  return group;
+}
+
+export function disposeObjectTree(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh | THREE.Line;
+    if (mesh.geometry) {
+      geometries.add(mesh.geometry);
+    }
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => materials.add(m));
+      } else {
+        materials.add(mesh.material);
+      }
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+}

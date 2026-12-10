@@ -14,14 +14,22 @@ import { aggregateComposedContract } from './contract';
 import { generateRigPythonCode } from './pythonCodegen';
 import {
   addCustomFrame,
+  addCustomFrameAtPath,
   attachSubRig,
+  attachSubRigAtPath,
   getAllConnectionPoints,
   getBaseLinks,
+  getMountAtPath,
+  getRigSpecAtPath,
+  getSelectionMountPath,
+  getSelectionRigPath,
   getValidParentsForFrame,
-  removeCustomFrame,
-  removeMount,
-  updateCustomFrame,
-  updateMount,
+  removeCustomFrameAtPath,
+  removeMountAtPath,
+  reparentMount,
+  selectionsEqual,
+  updateCustomFrameAtPath,
+  updateMountAtPath,
   type StudioSelection,
 } from './state';
 import {
@@ -29,6 +37,11 @@ import {
   StudioViewport,
   type GizmoMode,
 } from './StudioViewport';
+import {
+  computeAncestorChain,
+  makeTfFrameId,
+  type TfVisibilityMode,
+} from './tfTree';
 
 type LeftTab = 'catalog' | 'hierarchy';
 type ModalMode = 'import' | 'export' | 'python' | null;
@@ -43,6 +56,8 @@ export interface StudioAppOptions {
   initialGizmo?: GizmoMode;
   initialSelect?: string | null;
   initialSnapPreview?: boolean;
+  initialTfMode?: TfVisibilityMode;
+  initialTetherPreview?: boolean;
 }
 
 const WORLD_LABELS: Record<string, string> = {
@@ -68,6 +83,7 @@ export class RibcageStudioApp {
   private selection: StudioSelection | null = null;
   private treeFilter = '';
   private activeDragCatalogId: string | null = null;
+  private catalogSpecCache = new Map<string, RigSpec>();
   private inspectorError: string | null = null;
   private toastTimer: number | null = null;
 
@@ -220,16 +236,37 @@ export class RibcageStudioApp {
       exploded: this.exploded,
       gizmoMode: this.gizmoMode,
       snapEnabled: this.snapEnabled,
+      tfMode: this.options.initialTfMode ?? 'auto',
       callbacks: {
         onSelect: (sel) => this.select(sel),
         onLiveTransformChange: (sel, xyz, rpyDeg) =>
           this.handleLiveViewportTransform(sel, xyz, rpyDeg),
         onTransformCommit: (sel, xyz, rpyDeg) =>
           this.handleCommitViewportTransform(sel, xyz, rpyDeg),
-        onDropCatalogItem: (catalogId, parentFrame) => {
-          void this.attachCatalogEntryById(catalogId, parentFrame);
+        onDropCatalogItem: (catalogId, parentFrame, dropOpts) => {
+          void this.attachCatalogEntryById(catalogId, parentFrame, dropOpts);
+        },
+        onAddChildFrame: (rigPath, parentFrame) => {
+          this.handleAddCustomFrame(parentFrame, rigPath, { focusInlineName: true });
+        },
+        onRenameCustomFrame: (rigPath, currentName, nextName) => {
+          this.handleRenameCustomFrame(rigPath, currentName, nextName);
+        },
+        onDeleteCustomFrame: (rigPath, frameName) => {
+          this.handleDeleteCustomFrame(frameName, rigPath);
+        },
+        onReparentMount: (sourceMountPath, targetRigPath, targetParentFrame, transform) => {
+          void this.handleReparentMount(sourceMountPath, targetRigPath, targetParentFrame, transform);
+        },
+        onReparentCustomFrame: (rigPath, frameName, targetParentFrame) => {
+          this.handleReparentCustomFrame(rigPath, frameName, targetParentFrame);
+        },
+        onConnectError: (message) => {
+          this.showToast(message);
         },
         getActiveDragCatalogId: () => this.activeDragCatalogId,
+        getActiveDragCatalogSpec: () =>
+          this.activeDragCatalogId ? (this.catalogSpecCache.get(this.activeDragCatalogId) ?? null) : null,
       },
     });
 
@@ -278,6 +315,10 @@ export class RibcageStudioApp {
         this.setSnapEnabled(!this.snapEnabled);
       } else if (lower === 'e') {
         this.setExploded(!this.exploded);
+      } else if (lower === 't') {
+        const cur = this.viewport.getTfMode();
+        const next: TfVisibilityMode = cur === 'auto' ? 'all' : cur === 'all' ? 'off' : 'auto';
+        this.viewport.setTfMode(next);
       } else if (lower === '0') {
         this.viewport.resetView();
       }
@@ -327,6 +368,20 @@ export class RibcageStudioApp {
         this.spec?.frames[0]?.name ??
         (this.spec?.links?.includes('front_camera') ? 'front_camera' : this.spec?.root_link);
       this.viewport.setSnapPreviewActive(true, target);
+    }
+
+    if (this.options.initialTetherPreview && this.spec) {
+      const hostFrameName =
+        this.spec.frames[0]?.name ??
+        (this.spec.links?.includes('front_camera') ? 'front_camera' : this.spec.root_link);
+      this.viewport.setTetherPreview({
+        hostFrameName,
+        hostRigPath: [],
+        childRigLabel: 'mid360',
+        childRootFrameName: 'mid360_base',
+        offsetRos: [0.09, -0.075, 0.135],
+        altKey: false,
+      });
     }
 
     if (this.options.initialModal) {
@@ -406,35 +461,53 @@ export class RibcageStudioApp {
   private async attachCatalogEntryById(
     catalogId: string,
     parentFrame?: string,
+    dropOptions?: { targetRigPath?: string[]; xyz?: Vec3; rpy_deg?: Vec3 },
   ): Promise<void> {
     if (!this.catalog || !this.spec) return;
     const entry = this.catalog.entries.find((e) => e.id === catalogId);
     if (!entry) return;
 
     try {
-      const childSpec = await loadCatalogEntrySpec(this.catalog, entry);
+      const childSpec =
+        this.catalogSpecCache.get(entry.id) ?? (await loadCatalogEntrySpec(this.catalog, entry));
+      this.catalogSpecCache.set(entry.id, childSpec);
+
+      const targetRigPath =
+        dropOptions?.targetRigPath ??
+        (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
+          ? [...(this.selection.rigPath ?? [])]
+          : []);
+      const targetRig = getRigSpecAtPath(this.spec, targetRigPath) ?? this.spec;
       const targetParent =
         parentFrame ??
         (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
           ? this.selection.name
-          : this.spec.root_link);
+          : targetRig.root_link);
 
-      // Default ergonomic offset when attaching Mid-360 directly onto front_camera
       const defaultXyz: Vec3 =
-        entry.id === 'mid360' && targetParent === 'front_camera'
+        dropOptions?.xyz ??
+        (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
           ? [-0.072, 0, 0.095]
-          : [0, 0, 0.02];
+          : [0, 0, 0.02]);
       const defaultRpy: Vec3 =
-        entry.id === 'mid360' && targetParent === 'front_camera' ? [0, 60, 0] : [0, 0, 0];
+        dropOptions?.rpy_deg ??
+        (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
+          ? [0, 60, 0]
+          : [0, 0, 0]);
 
-      const { spec: nextSpec, mount } = attachSubRig(this.spec, childSpec, {
-        parent: targetParent,
-        xyz: defaultXyz,
-        rpy_deg: defaultRpy,
-      });
+      const { spec: nextSpec, mount, mountPath } = attachSubRigAtPath(
+        this.spec,
+        targetRigPath,
+        childSpec,
+        {
+          parent: targetParent,
+          xyz: defaultXyz,
+          rpy_deg: defaultRpy,
+        },
+      );
 
       this.spec = nextSpec;
-      this.selection = { kind: 'mount', name: mount.name };
+      this.selection = { kind: 'mount', name: mount.name, mountPath };
       this.inspectorError = null;
       this.updateRigBadge();
       await this.viewport.setSpec(this.spec, {
@@ -443,42 +516,120 @@ export class RibcageStudioApp {
       });
       this.renderLeftPane();
       this.renderRightPane();
-      this.showToast(`Attached ${mount.name} → ${mount.parent}`);
+      const targetQualified =
+        targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
+      this.showToast(`Attached ${mount.name} → ${targetQualified}`);
     } catch (err) {
       this.showToast(`Attach failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  private handleAddCustomFrame(parentName?: string): void {
+  private handleAddCustomFrame(
+    parentName?: string,
+    rigPath?: string[],
+    opts?: { focusInlineName?: boolean },
+  ): void {
     if (!this.spec) return;
+    const resolvedRigPath =
+      rigPath ??
+      (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
+        ? [...(this.selection.rigPath ?? [])]
+        : []);
+    const ownerRig = getRigSpecAtPath(this.spec, resolvedRigPath) ?? this.spec;
     const targetParent =
       parentName ??
       (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
         ? this.selection.name
-        : this.spec.root_link);
+        : ownerRig.root_link);
 
-    const { spec: nextSpec, frame } = addCustomFrame(this.spec, {
+    const { spec: nextSpec, frame } = addCustomFrameAtPath(this.spec, resolvedRigPath, {
       name: `${targetParent}_mount`,
       parent: targetParent,
       xyz: [0, 0, 0.06],
       rpy_deg: [0, 0, 0],
     });
     this.spec = nextSpec;
-    this.selection = { kind: 'frame', name: frame.name };
+    this.selection = {
+      kind: 'frame',
+      name: frame.name,
+      ...(resolvedRigPath.length > 0 ? { rigPath: resolvedRigPath } : {}),
+    };
     this.inspectorError = null;
     this.updateRigBadge();
     this.viewport.updateTransformsFromSpec(this.spec, this.selection);
     this.renderLeftPane();
     this.renderRightPane();
+    if (opts?.focusInlineName) {
+      this.viewport.focusInlineFrameNameInput();
+    }
     this.showToast(`Added TF frame ${frame.name} on ${frame.parent}`);
   }
 
-  private handleDeleteCustomFrame(frameName: string): void {
+  private handleRenameCustomFrame(
+    rigPath: string[],
+    currentName: string,
+    nextName: string,
+  ): void {
     if (!this.spec) return;
-    const prev = this.spec.frames.find((f) => f.name === frameName);
-    this.spec = removeCustomFrame(this.spec, frameName);
-    if (this.selection?.kind === 'frame' && this.selection.name === frameName) {
-      this.selection = { kind: 'link', name: prev?.parent ?? this.spec.root_link };
+    try {
+      const res = updateCustomFrameAtPath(this.spec, rigPath, currentName, { name: nextName });
+      this.spec = res.spec;
+      this.selection = {
+        kind: 'frame',
+        name: res.frame.name,
+        ...(rigPath.length > 0 ? { rigPath: [...rigPath] } : {}),
+      };
+      this.inspectorError = null;
+      this.updateRigBadge();
+      this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.showToast(`Renamed TF frame → ${res.frame.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.inspectorError = msg;
+      this.showToast(msg);
+      this.renderRightPane();
+    }
+  }
+
+  private handleReparentCustomFrame(
+    rigPath: string[],
+    frameName: string,
+    targetParentFrame: string,
+  ): void {
+    if (!this.spec) return;
+    try {
+      const res = updateCustomFrameAtPath(this.spec, rigPath, frameName, {
+        parent: targetParentFrame,
+      });
+      this.spec = res.spec;
+      this.inspectorError = null;
+      this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.showToast(`Reparented ${frameName} → ${targetParentFrame}`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private handleDeleteCustomFrame(frameName: string, rigPath: string[] = []): void {
+    if (!this.spec) return;
+    const ownerRig = getRigSpecAtPath(this.spec, rigPath);
+    const prev = ownerRig?.frames.find((f) => f.name === frameName);
+    this.spec = removeCustomFrameAtPath(this.spec, rigPath, frameName);
+    if (
+      this.selection?.kind === 'frame' &&
+      this.selection.name === frameName &&
+      (this.selection.rigPath ?? []).join('/') === rigPath.join('/')
+    ) {
+      const nextOwner = getRigSpecAtPath(this.spec, rigPath);
+      this.selection = {
+        kind: 'link',
+        name: prev?.parent ?? nextOwner?.root_link ?? this.spec.root_link,
+        ...(rigPath.length > 0 ? { rigPath: [...rigPath] } : {}),
+      };
     }
     this.inspectorError = null;
     this.updateRigBadge();
@@ -488,10 +639,47 @@ export class RibcageStudioApp {
     this.showToast(`Removed TF frame ${frameName}`);
   }
 
-  private async handleDeleteMount(mountName: string): Promise<void> {
+  private async handleReparentMount(
+    sourceMountPath: string[],
+    targetRigPath: string[],
+    targetParentFrame: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ): Promise<void> {
     if (!this.spec) return;
-    this.spec = removeMount(this.spec, mountName);
-    if (this.selection?.kind === 'mount' && this.selection.name === mountName) {
+    try {
+      const { spec: nextSpec, mount, mountPath } = reparentMount(
+        this.spec,
+        sourceMountPath,
+        targetRigPath,
+        targetParentFrame,
+        transform,
+      );
+      this.spec = nextSpec;
+      this.selection = { kind: 'mount', name: mount.name, mountPath };
+      this.inspectorError = null;
+      this.updateRigBadge();
+      await this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: false,
+      });
+      this.renderLeftPane();
+      this.renderRightPane();
+      const targetQualified =
+        targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
+      this.showToast(`Mounted ${mount.name} → ${targetQualified}`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private async handleDeleteMount(mountName: string, mountPath?: string[]): Promise<void> {
+    if (!this.spec) return;
+    const resolvedPath = mountPath && mountPath.length > 0 ? mountPath : [mountName];
+    this.spec = removeMountAtPath(this.spec, resolvedPath);
+    if (
+      this.selection?.kind === 'mount' &&
+      getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')
+    ) {
       this.selection = { kind: 'link', name: this.spec.root_link };
     }
     this.inspectorError = null;
@@ -516,16 +704,22 @@ export class RibcageStudioApp {
   }
 
   private handleLiveViewportTransform(
-    sel: { kind: 'frame' | 'mount'; name: string },
+    sel: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
     xyz: Vec3,
     rpyDeg: Vec3,
   ): void {
     if (!this.spec) return;
     try {
       if (sel.kind === 'frame') {
-        this.spec = updateCustomFrame(this.spec, sel.name, { xyz, rpy_deg: rpyDeg }).spec;
+        this.spec = updateCustomFrameAtPath(this.spec, sel.rigPath ?? [], sel.name, {
+          xyz,
+          rpy_deg: rpyDeg,
+        }).spec;
       } else {
-        this.spec = updateMount(this.spec, sel.name, { xyz, rpy_deg: rpyDeg }).spec;
+        this.spec = updateMountAtPath(this.spec, getSelectionMountPath(sel), {
+          xyz,
+          rpy_deg: rpyDeg,
+        }).spec;
       }
     } catch {
       return;
@@ -541,7 +735,7 @@ export class RibcageStudioApp {
   }
 
   private handleCommitViewportTransform(
-    sel: { kind: 'frame' | 'mount'; name: string },
+    sel: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
     xyz: Vec3,
     rpyDeg: Vec3,
   ): void {
@@ -664,6 +858,11 @@ export class RibcageStudioApp {
 
     card.addEventListener('dragstart', (e) => {
       this.activeDragCatalogId = entry.id;
+      if (this.catalog && !this.catalogSpecCache.has(entry.id)) {
+        void loadCatalogEntrySpec(this.catalog, entry)
+          .then((loaded) => this.catalogSpecCache.set(entry.id, loaded))
+          .catch(() => {});
+      }
       if (e.dataTransfer) {
         e.dataTransfer.setData(STUDIO_CATALOG_MIME, entry.id);
         e.dataTransfer.setData('text/plain', entry.id);
@@ -750,149 +949,172 @@ export class RibcageStudioApp {
     if (!this.spec) return;
 
     const q = this.treeFilter.trim().toLowerCase();
-    const baseLinks = getBaseLinks(this.spec);
 
-    // Group frames & mounts by parent so children nest visually under their parent link/frame
-    const framesByParent = new Map<string, typeof this.spec.frames>();
-    for (const f of this.spec.frames) {
-      const list = framesByParent.get(f.parent) ?? [];
-      list.push(f);
-      framesByParent.set(f.parent, list);
-    }
+    const renderRigTree = (rigSpec: RigSpec, rigPath: string[], baseDepth: number) => {
+      const baseLinks = getBaseLinks(rigSpec);
 
-    const mountsByParent = new Map<string, typeof this.spec.mounts>();
-    for (const m of this.spec.mounts) {
-      const list = mountsByParent.get(m.parent) ?? [];
-      list.push(m);
-      mountsByParent.set(m.parent, list);
-    }
+      const framesByParent = new Map<string, typeof rigSpec.frames>();
+      for (const f of rigSpec.frames) {
+        const list = framesByParent.get(f.parent) ?? [];
+        list.push(f);
+        framesByParent.set(f.parent, list);
+      }
 
-    const renderSubtree = (parentName: string, depth: number, visited: Set<string>) => {
-      const childFrames = framesByParent.get(parentName) ?? [];
-      for (const frame of childFrames) {
-        if (visited.has(`frame:${frame.name}`)) continue;
-        visited.add(`frame:${frame.name}`);
-        if (!q || frame.name.toLowerCase().includes(q) || frame.parent.toLowerCase().includes(q)) {
+      const mountsByParent = new Map<string, typeof rigSpec.mounts>();
+      for (const m of rigSpec.mounts) {
+        const list = mountsByParent.get(m.parent) ?? [];
+        list.push(m);
+        mountsByParent.set(m.parent, list);
+      }
+
+      const renderSubtree = (parentName: string, depth: number, visited: Set<string>) => {
+        const childFrames = framesByParent.get(parentName) ?? [];
+        for (const frame of childFrames) {
+          if (visited.has(`frame:${frame.name}`)) continue;
+          visited.add(`frame:${frame.name}`);
+          if (!q || frame.name.toLowerCase().includes(q) || frame.parent.toLowerCase().includes(q)) {
+            container.appendChild(
+              this.buildTreeRow({
+                kind: 'frame',
+                name: frame.name,
+                rigPath,
+                tag: 'TF',
+                depth,
+                onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
+              }),
+            );
+          }
+          renderSubtree(frame.name, depth + 1, visited);
+        }
+
+        const childMounts = mountsByParent.get(parentName) ?? [];
+        for (const mount of childMounts) {
+          if (visited.has(`mount:${mount.name}`)) continue;
+          visited.add(`mount:${mount.name}`);
+          const nextMountPath = [...rigPath, mount.name];
+          if (
+            !q ||
+            mount.name.toLowerCase().includes(q) ||
+            mount.rig.name.toLowerCase().includes(q) ||
+            mount.parent.toLowerCase().includes(q)
+          ) {
+            container.appendChild(
+              this.buildTreeRow({
+                kind: 'mount',
+                name: mount.name,
+                mountPath: nextMountPath,
+                displayLabel: `${mount.name} (${mount.rig.name})`,
+                tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
+                depth,
+                onDelete: () => {
+                  void this.handleDeleteMount(mount.name, nextMountPath);
+                },
+              }),
+            );
+          }
+          renderRigTree(mount.rig, nextMountPath, depth + 1);
+        }
+      };
+
+      const visited = new Set<string>();
+      const linksWithChildren = new Set<string>([
+        ...framesByParent.keys(),
+        ...mountsByParent.keys(),
+      ]);
+
+      const sortedLinks = [...baseLinks].sort((a, b) => {
+        const score = (n: string) => {
+          if (n === rigSpec.root_link) return 0;
+          if (linksWithChildren.has(n)) return 1;
+          if (/front_camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(n)) return 2;
+          return 3;
+        };
+        return score(a) - score(b);
+      });
+
+      for (const link of sortedLinks) {
+        const hasNested = linksWithChildren.has(link);
+        const matchesLink = !q || link.toLowerCase().includes(q);
+        if (matchesLink || hasNested) {
+          if (matchesLink || q) {
+            container.appendChild(
+              this.buildTreeRow({
+                kind: 'link',
+                name: link,
+                rigPath,
+                tag: link === rigSpec.root_link ? 'ROOT' : 'LINK',
+                depth: baseDepth,
+              }),
+            );
+          }
+          renderSubtree(link, baseDepth + 1, visited);
+        }
+      }
+
+      for (const frame of rigSpec.frames) {
+        if (!visited.has(`frame:${frame.name}`)) {
+          visited.add(`frame:${frame.name}`);
           container.appendChild(
             this.buildTreeRow({
               kind: 'frame',
               name: frame.name,
+              rigPath,
               tag: 'TF',
-              depth,
-              onDelete: () => this.handleDeleteCustomFrame(frame.name),
+              depth: baseDepth,
+              onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
             }),
           );
+          renderSubtree(frame.name, baseDepth + 1, visited);
         }
-        renderSubtree(frame.name, depth + 1, visited);
       }
-
-      const childMounts = mountsByParent.get(parentName) ?? [];
-      for (const mount of childMounts) {
-        if (visited.has(`mount:${mount.name}`)) continue;
-        visited.add(`mount:${mount.name}`);
-        if (
-          !q ||
-          mount.name.toLowerCase().includes(q) ||
-          mount.rig.name.toLowerCase().includes(q) ||
-          mount.parent.toLowerCase().includes(q)
-        ) {
+      for (const mount of rigSpec.mounts) {
+        if (!visited.has(`mount:${mount.name}`)) {
+          visited.add(`mount:${mount.name}`);
+          const nextMountPath = [...rigPath, mount.name];
           container.appendChild(
             this.buildTreeRow({
               kind: 'mount',
               name: mount.name,
+              mountPath: nextMountPath,
               displayLabel: `${mount.name} (${mount.rig.name})`,
-              tag: 'MOUNT',
-              depth,
+              tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
+              depth: baseDepth,
               onDelete: () => {
-                void this.handleDeleteMount(mount.name);
+                void this.handleDeleteMount(mount.name, nextMountPath);
               },
             }),
           );
+          renderRigTree(mount.rig, nextMountPath, baseDepth + 1);
         }
       }
     };
 
-    const visited = new Set<string>();
-
-    // Show base links that have children or are root first, or in order
-    const linksWithChildren = new Set<string>([
-      ...framesByParent.keys(),
-      ...mountsByParent.keys(),
-    ]);
-
-    const sortedLinks = [...baseLinks].sort((a, b) => {
-      const score = (n: string) => {
-        if (n === this.spec!.root_link) return 0;
-        if (linksWithChildren.has(n)) return 1;
-        if (/front_camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(n)) return 2;
-        return 3;
-      };
-      return score(a) - score(b);
-    });
-
-    for (const link of sortedLinks) {
-      const hasNested = linksWithChildren.has(link);
-      const matchesLink = !q || link.toLowerCase().includes(q);
-      if (matchesLink || hasNested) {
-        if (matchesLink || q) {
-          container.appendChild(
-            this.buildTreeRow({
-              kind: 'link',
-              name: link,
-              tag: link === this.spec.root_link ? 'ROOT' : 'LINK',
-              depth: 0,
-            }),
-          );
-        }
-        renderSubtree(link, 1, visited);
-      }
-    }
-
-    // Any orphaned frames/mounts whose parent wasn't in baseLinks
-    for (const frame of this.spec.frames) {
-      if (!visited.has(`frame:${frame.name}`)) {
-        visited.add(`frame:${frame.name}`);
-        container.appendChild(
-          this.buildTreeRow({
-            kind: 'frame',
-            name: frame.name,
-            tag: 'TF',
-            depth: 0,
-            onDelete: () => this.handleDeleteCustomFrame(frame.name),
-          }),
-        );
-        renderSubtree(frame.name, 1, visited);
-      }
-    }
-    for (const mount of this.spec.mounts) {
-      if (!visited.has(`mount:${mount.name}`)) {
-        visited.add(`mount:${mount.name}`);
-        container.appendChild(
-          this.buildTreeRow({
-            kind: 'mount',
-            name: mount.name,
-            displayLabel: `${mount.name} (${mount.rig.name})`,
-            tag: 'MOUNT',
-            depth: 0,
-            onDelete: () => {
-              void this.handleDeleteMount(mount.name);
-            },
-          }),
-        );
-      }
-    }
+    renderRigTree(this.spec, [], 0);
   }
 
   private buildTreeRow(params: {
     kind: 'link' | 'frame' | 'mount';
     name: string;
+    rigPath?: string[];
+    mountPath?: string[];
     displayLabel?: string;
     tag: string;
     depth: number;
     onDelete?: () => void;
   }): HTMLElement {
-    const isSelected =
-      this.selection?.kind === params.kind && this.selection.name === params.name;
+    const rowSel: StudioSelection =
+      params.kind === 'mount'
+        ? {
+            kind: 'mount',
+            name: params.name,
+            ...(params.mountPath ? { mountPath: [...params.mountPath] } : {}),
+          }
+        : {
+            kind: params.kind,
+            name: params.name,
+            ...(params.rigPath && params.rigPath.length > 0 ? { rigPath: [...params.rigPath] } : {}),
+          };
+    const isSelected = selectionsEqual(this.selection, rowSel);
     const row = createEl(
       'div',
       `studio-tree-row is-${params.kind}${isSelected ? ' is-selected' : ''}`,
@@ -902,7 +1124,7 @@ export class RibcageStudioApp {
     row.setAttribute('data-tree-name', params.name);
 
     row.addEventListener('click', () => {
-      this.select({ kind: params.kind, name: params.name });
+      this.select(rowSel);
     });
 
     const main = createEl('div', 'studio-tree-row-main');
@@ -959,33 +1181,70 @@ export class RibcageStudioApp {
       card.appendChild(createEl('div', 'studio-error-note', this.inspectorError));
     }
 
+    // Show TF Ancestor Chain breadcrumb for the active selection
+    const tfGraph = this.viewport.getTfGraph();
+    const selRigPath = getSelectionRigPath(sel);
+    const selFrameId =
+      sel.kind === 'mount'
+        ? (() => {
+            const subSpec = getRigSpecAtPath(this.spec!, selRigPath);
+            return subSpec ? makeTfFrameId(selRigPath, subSpec.root_link) : null;
+          })()
+        : makeTfFrameId(sel.rigPath ?? [], sel.name);
+    if (tfGraph && selFrameId) {
+      const chain = computeAncestorChain(tfGraph, selFrameId);
+      if (chain.labels.length > 0) {
+        const chainRow = createEl('div', 'studio-field-row');
+        chainRow.appendChild(createEl('span', 'studio-field-label', 'TF Ancestor Chain'));
+        const chainBox = createEl('div', 'studio-ancestor-chain', chain.labels.join(' → '));
+        chainRow.appendChild(chainBox);
+        card.appendChild(chainRow);
+      }
+    }
+
     if (sel.kind === 'link') {
+      const rigPath = sel.rigPath ?? [];
       const nameField = createEl('div', 'studio-field-row');
-      nameField.appendChild(createEl('label', 'studio-field-label', 'Link Name (URDF / GLB)'));
+      nameField.appendChild(
+        createEl(
+          'label',
+          'studio-field-label',
+          rigPath.length > 0 ? `Link Name (${rigPath.join('/')})` : 'Link Name (URDF / GLB)',
+        ),
+      );
       const input = createEl('input', 'studio-input');
       input.value = sel.name;
       input.readOnly = true;
       nameField.appendChild(input);
       card.appendChild(nameField);
 
-      const linkMat = this.viewport.getLinkTransform(sel.name);
+      const linkMat = this.viewport.getLinkTransform(sel.name, rigPath);
       if (linkMat) {
         const tf = threeMatrixToRosTransform(linkMat);
-        card.appendChild(this.buildReadOnlyVec3Row('Position in Root (m)', tf.xyz, 4));
+        card.appendChild(this.buildReadOnlyVec3Row('Position in Rig Root (m)', tf.xyz, 4));
         card.appendChild(this.buildReadOnlyVec3Row('Orientation RPY (deg)', tf.rpy_deg, 1));
       }
 
       const actions = createEl('div', 'studio-inline-actions');
       const addTfBtn = createEl('button', 'st-btn is-amber', '+ Add TF Frame');
       addTfBtn.type = 'button';
-      addTfBtn.addEventListener('click', () => this.handleAddCustomFrame(sel.name));
+      addTfBtn.addEventListener('click', () =>
+        this.handleAddCustomFrame(sel.name, rigPath, { focusInlineName: true }),
+      );
       actions.appendChild(addTfBtn);
+
+      if (selFrameId) {
+        const wireBtn = createEl('button', 'st-btn', 'Connect Wire');
+        wireBtn.type = 'button';
+        wireBtn.addEventListener('click', () => this.viewport.startWireConnect(selFrameId, 'click'));
+        actions.appendChild(wireBtn);
+      }
 
       if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
         const attachMidBtn = createEl('button', 'st-btn is-accent', '+ Attach Mid-360');
         attachMidBtn.type = 'button';
         attachMidBtn.addEventListener('click', () => {
-          void this.attachCatalogEntryById('mid360', sel.name);
+          void this.attachCatalogEntryById('mid360', sel.name, { targetRigPath: rigPath });
         });
         actions.appendChild(attachMidBtn);
       }
@@ -994,13 +1253,18 @@ export class RibcageStudioApp {
       return card;
     }
 
-    // Editable custom TF Frame or Mount
+    // Editable custom TF Frame or Mount (at arbitrary depth >= 0)
     const isFrame = sel.kind === 'frame';
-    const item = isFrame
-      ? this.spec!.frames.find((f) => f.name === sel.name)
-      : this.spec!.mounts.find((m) => m.name === sel.name);
+    const frameRigPath = isFrame ? (sel.rigPath ?? []) : [];
+    const mountPath = !isFrame ? getSelectionMountPath(sel) : [];
+    const ownerRigPath = isFrame ? frameRigPath : mountPath.slice(0, -1);
+    const ownerRigSpec = getRigSpecAtPath(this.spec!, ownerRigPath);
 
-    if (!item) {
+    const item = isFrame
+      ? ownerRigSpec?.frames.find((f) => f.name === sel.name)
+      : getMountAtPath(this.spec!, mountPath);
+
+    if (!item || !ownerRigSpec) {
       card.appendChild(createEl('div', 'studio-section-meta', 'Selected item no longer exists.'));
       return card;
     }
@@ -1021,14 +1285,20 @@ export class RibcageStudioApp {
       }
       try {
         if (isFrame) {
-          const res = updateCustomFrame(this.spec, item.name, { name: nextName });
+          const res = updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
+            name: nextName,
+          });
           this.spec = res.spec;
-          this.selection = { kind: 'frame', name: res.frame.name };
+          this.selection = {
+            kind: 'frame',
+            name: res.frame.name,
+            ...(frameRigPath.length > 0 ? { rigPath: [...frameRigPath] } : {}),
+          };
           this.viewport.updateTransformsFromSpec(this.spec, this.selection);
         } else {
-          const res = updateMount(this.spec, item.name, { name: nextName });
+          const res = updateMountAtPath(this.spec, mountPath, { name: nextName });
           this.spec = res.spec;
-          this.selection = { kind: 'mount', name: res.mount.name };
+          this.selection = { kind: 'mount', name: res.mount.name, mountPath: res.mountPath };
           void this.viewport.setSpec(this.spec, {
             selection: this.selection,
             resetCamera: false,
@@ -1052,8 +1322,8 @@ export class RibcageStudioApp {
     parentRow.appendChild(createEl('label', 'studio-field-label', 'Parent Link / TF Frame'));
     const parentSelect = createEl('select', 'studio-select');
     const validParents = isFrame
-      ? getValidParentsForFrame(this.spec!, item.name)
-      : getAllConnectionPoints(this.spec!);
+      ? getValidParentsForFrame(ownerRigSpec, item.name)
+      : getAllConnectionPoints(ownerRigSpec);
     for (const p of validParents) {
       const opt = createEl('option', undefined, p);
       opt.value = p;
@@ -1064,13 +1334,18 @@ export class RibcageStudioApp {
       if (!this.spec) return;
       try {
         if (isFrame) {
-          this.spec = updateCustomFrame(this.spec, item.name, { parent: parentSelect.value }).spec;
+          this.spec = updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
+            parent: parentSelect.value,
+          }).spec;
         } else {
-          this.spec = updateMount(this.spec, item.name, { parent: parentSelect.value }).spec;
+          this.spec = updateMountAtPath(this.spec, mountPath, {
+            parent: parentSelect.value,
+          }).spec;
         }
         this.inspectorError = null;
         this.viewport.updateTransformsFromSpec(this.spec, this.selection);
         this.renderLeftPane();
+        this.renderRightPane();
       } catch (err) {
         this.inspectorError = err instanceof Error ? err.message : String(err);
         this.renderRightPane();
@@ -1093,9 +1368,12 @@ export class RibcageStudioApp {
         parseFloat(this.numericInputs.yaw?.value ?? '0') || 0,
       ];
       if (isFrame) {
-        this.spec = updateCustomFrame(this.spec, item.name, { xyz, rpy_deg }).spec;
+        this.spec = updateCustomFrameAtPath(this.spec, frameRigPath, item.name, {
+          xyz,
+          rpy_deg,
+        }).spec;
       } else {
-        this.spec = updateMount(this.spec, item.name, { xyz, rpy_deg }).spec;
+        this.spec = updateMountAtPath(this.spec, mountPath, { xyz, rpy_deg }).spec;
       }
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
     };
@@ -1133,18 +1411,33 @@ export class RibcageStudioApp {
     if (isFrame) {
       const addChildBtn = createEl('button', 'st-btn is-amber', '+ Child TF Frame');
       addChildBtn.type = 'button';
-      addChildBtn.addEventListener('click', () => this.handleAddCustomFrame(item.name));
+      addChildBtn.addEventListener('click', () =>
+        this.handleAddCustomFrame(item.name, frameRigPath, { focusInlineName: true }),
+      );
       actions.appendChild(addChildBtn);
+
+      if (selFrameId) {
+        const wireBtn = createEl('button', 'st-btn', 'Connect Wire');
+        wireBtn.type = 'button';
+        wireBtn.addEventListener('click', () => this.viewport.startWireConnect(selFrameId, 'click'));
+        actions.appendChild(wireBtn);
+      }
 
       const delBtn = createEl('button', 'st-btn is-danger', 'Delete Frame');
       delBtn.type = 'button';
-      delBtn.addEventListener('click', () => this.handleDeleteCustomFrame(item.name));
+      delBtn.addEventListener('click', () => this.handleDeleteCustomFrame(item.name, frameRigPath));
       actions.appendChild(delBtn);
     } else {
+      if (selFrameId) {
+        const wireBtn = createEl('button', 'st-btn is-accent', 'Re-Connect Wire');
+        wireBtn.type = 'button';
+        wireBtn.addEventListener('click', () => this.viewport.startWireConnect(selFrameId, 'click'));
+        actions.appendChild(wireBtn);
+      }
       const delBtn = createEl('button', 'st-btn is-danger', 'Detach Mount');
       delBtn.type = 'button';
       delBtn.addEventListener('click', () => {
-        void this.handleDeleteMount(item.name);
+        void this.handleDeleteMount(item.name, mountPath);
       });
       actions.appendChild(delBtn);
     }
@@ -1501,6 +1794,10 @@ export class RibcageStudioApp {
 
   public getSpec(): RigSpec | null {
     return this.spec;
+  }
+
+  public getViewport(): StudioViewport {
+    return this.viewport;
   }
 
   public destroy(): void {

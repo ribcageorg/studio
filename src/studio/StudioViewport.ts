@@ -12,7 +12,38 @@ import { createEl } from '../shared/dom';
 import { getThemePalette } from '../shared/theme';
 import { computeExplodeOffset, stepExplodeFactor } from '../viewer/explode';
 import { buildLineArtRigVisual, type LineArtRigVisual } from '../viewer/lineArt';
-import { getAllConnectionPoints, type StudioSelection } from './state';
+import {
+  getAllConnectionPoints,
+  getRigSpecAtPath,
+  getSelectionMountPath,
+  getSelectionRigPath,
+  rigPathKey,
+  wouldCreateMountCycle,
+  type StudioSelection,
+} from './state';
+import {
+  buildTfTreeGraph,
+  computeAncestorChain,
+  computeMountedTransformFromWorld,
+  computeVisibleTfRigKeys,
+  findMagneticTetherCandidate,
+  formatQualifiedFrameLabel,
+  makeTfFrameId,
+  resolveWireConnection,
+  type MagneticTetherCandidate,
+  type RigRuntimeTfData,
+  type TfFrameId,
+  type TfFrameNode,
+  type TfTreeGraph,
+  type TfVisibilityMode,
+} from './tfTree';
+import {
+  buildOrientedFrameSquare,
+  buildRosTriadGroup,
+  buildTwoPassDashedEdges,
+  disposeObjectTree,
+  type FrameSquareEmphasis,
+} from './tfVisuals';
 
 export type GizmoMode = 'translate' | 'rotate';
 
@@ -21,17 +52,38 @@ export const STUDIO_CATALOG_MIME = 'application/x-ribcage-catalog-id';
 export interface StudioViewportCallbacks {
   onSelect?: (selection: StudioSelection) => void;
   onLiveTransformChange?: (
-    selection: { kind: 'frame' | 'mount'; name: string },
+    selection: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
     xyz: Vec3,
     rpyDeg: Vec3,
   ) => void;
   onTransformCommit?: (
-    selection: { kind: 'frame' | 'mount'; name: string },
+    selection: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
     xyz: Vec3,
     rpyDeg: Vec3,
   ) => void;
-  onDropCatalogItem?: (catalogId: string, parentFrame: string) => void;
+  onDropCatalogItem?: (
+    catalogId: string,
+    parentFrame: string,
+    options?: { targetRigPath?: string[]; xyz?: Vec3; rpy_deg?: Vec3 },
+  ) => void;
+  onAddChildFrame?: (rigPath: string[], parentFrame: string) => void;
+  onRenameCustomFrame?: (rigPath: string[], currentName: string, nextName: string) => void;
+  onDeleteCustomFrame?: (rigPath: string[], frameName: string) => void;
+  onReparentMount?: (
+    sourceMountPath: string[],
+    targetRigPath: string[],
+    targetParentFrame: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ) => void;
+  onReparentCustomFrame?: (
+    rigPath: string[],
+    frameName: string,
+    targetParentFrame: string,
+  ) => void;
+  onTfModeChange?: (mode: TfVisibilityMode) => void;
+  onConnectError?: (message: string) => void;
   getActiveDragCatalogId?: () => string | null;
+  getActiveDragCatalogSpec?: () => RigSpec | null;
 }
 
 export interface StudioViewportOptions {
@@ -39,7 +91,20 @@ export interface StudioViewportOptions {
   exploded?: boolean;
   gizmoMode?: GizmoMode;
   snapEnabled?: boolean;
+  tfMode?: TfVisibilityMode;
   callbacks?: StudioViewportCallbacks;
+}
+
+export interface TetherPreviewOptions {
+  hostFrameId?: TfFrameId;
+  hostFrameName?: string;
+  hostRigPath?: string[];
+  childRigLabel: string;
+  childRootFrameName: string;
+  /** World offset from host frame in ROS meters (default e.g. [0.04, -0.02, 0.06]). */
+  offsetRos?: Vec3;
+  childWorldPos?: THREE.Vector3;
+  altKey?: boolean;
 }
 
 interface MountedSubRigVisual {
@@ -58,10 +123,43 @@ interface MountedSubRigVisual {
   guideMat: THREE.LineDashedMaterial;
 }
 
-interface CustomFrameMarker {
-  frameName: string;
-  group: THREE.Group;
-  mesh: THREE.Mesh;
+interface RenderedMountEdgeHit {
+  mountPath: string[];
+  mountName: string;
+  startWorld: THREE.Vector3;
+  endWorld: THREE.Vector3;
+}
+
+interface ActiveMountDrag {
+  subRig: MountedSubRigVisual;
+  descendants: MountedSubRigVisual[];
+  dragPlane: THREE.Plane;
+  grabOffset: THREE.Vector3;
+  initialPositions: Map<MountedSubRigVisual, THREE.Vector3>;
+  currentRootWorldPos: THREE.Vector3;
+  currentQuaternion: THREE.Quaternion;
+  altKey: boolean;
+  tether: MagneticTetherCandidate | null;
+}
+
+interface ActiveCatalogDrag {
+  catalogId: string;
+  childRigLabel: string;
+  childRootFrameName: string;
+  childWorldPos: THREE.Vector3;
+  childQuaternion: THREE.Quaternion;
+  altKey: boolean;
+  tether: MagneticTetherCandidate | null;
+}
+
+interface ActiveWireConnect {
+  sourceFrameId: TfFrameId;
+  mode: 'click' | 'drag';
+  pointerStageX: number;
+  pointerStageY: number;
+  hoveredTargetFrameId: TfFrameId | null;
+  hoveredTargetValid: boolean;
+  hoveredTargetReason?: string;
 }
 
 const DEFAULT_AZIMUTH = Math.PI * 0.25;
@@ -73,65 +171,7 @@ const MAX_ZOOM = 5.0;
 const SNAP_TRANSLATE_METERS = 0.005; // 5mm
 const SNAP_ROTATE_RADIANS = (5 * Math.PI) / 180; // 5 deg
 
-/**
- * Builds crisp 3D ROS REP-103 coordinate axes (+X forward red, +Y left green, +Z up blue)
- * in Three.js Y-up coordinates: +X_ros -> (+1,0,0), +Y_ros -> (0,0,-1), +Z_ros -> (0,+1,0).
- */
-function buildRosAxesGroup(axisLength = 0.14): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'studio:ros_axes';
-
-  const axes: Array<{ dir: THREE.Vector3; color: number; name: string }> = [
-    { dir: new THREE.Vector3(1, 0, 0), color: 0xef4444, name: 'ros_x' }, // +X forward (Red)
-    { dir: new THREE.Vector3(0, 0, -1), color: 0x22c55e, name: 'ros_y' }, // +Y left (Green)
-    { dir: new THREE.Vector3(0, 1, 0), color: 0x3b82f6, name: 'ros_z' }, // +Z up (Blue)
-  ];
-
-  for (const ax of axes) {
-    const end = ax.dir.clone().multiplyScalar(axisLength);
-    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), end]);
-    const mat = new THREE.LineBasicMaterial({
-      color: ax.color,
-      depthTest: false,
-      transparent: true,
-      opacity: 0.95,
-    });
-    const line = new THREE.Line(geo, mat);
-    line.name = ax.name;
-    line.renderOrder = 20;
-    group.add(line);
-
-    const tipGeo = new THREE.BoxGeometry(0.009, 0.009, 0.009);
-    const tipMat = new THREE.MeshBasicMaterial({
-      color: ax.color,
-      depthTest: false,
-      transparent: true,
-      opacity: 0.95,
-    });
-    const tip = new THREE.Mesh(tipGeo, tipMat);
-    tip.position.copy(end);
-    tip.renderOrder = 21;
-    group.add(tip);
-  }
-
-  return group;
-}
-
-function disposeObjectTree(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh | THREE.Line;
-    if (mesh.geometry) {
-      mesh.geometry.dispose();
-    }
-    if (mesh.material) {
-      if (Array.isArray(mesh.material)) {
-        mesh.material.forEach((m) => m.dispose());
-      } else {
-        mesh.material.dispose();
-      }
-    }
-  });
-}
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export class StudioViewport {
   private readonly container: HTMLElement;
@@ -140,6 +180,7 @@ export class StudioViewport {
   private theme: ThemeMode;
   private gizmoMode: GizmoMode;
   private snapEnabled: boolean;
+  private tfMode: TfVisibilityMode;
   private explodedTarget = 0;
   private explodeFactor = 0;
 
@@ -151,8 +192,18 @@ export class StudioViewport {
   // DOM
   private canvasEl!: HTMLCanvasElement;
   private snapOverlayEl!: HTMLElement;
+  private wireSvgEl!: SVGSVGElement;
+  private framePillEl!: HTMLElement;
+  private tetherReadoutEl!: HTMLElement;
+  private tfToggleEl!: HTMLElement;
+  private tfModeButtons = new Map<TfVisibilityMode, HTMLButtonElement>();
   private hudStatusEl!: HTMLElement;
   private hudAxisLegendEl!: HTMLElement;
+
+  // Inline pill state
+  private pillRenderedKey: string | null = null;
+  private pillEditingName = false;
+  private pillNameInputEl: HTMLInputElement | null = null;
 
   // Three.js
   private renderer: THREE.WebGLRenderer | null = null;
@@ -160,16 +211,23 @@ export class StudioViewport {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
   private assemblyGroup = new THREE.Group();
   private guidesGroup = new THREE.Group();
-  private frameMarkersGroup = new THREE.Group();
+  private tfTreeGroup = new THREE.Group();
+  private tetherGroup = new THREE.Group();
   private gizmoAnchor = new THREE.Group();
-  private rosAxesGroup = buildRosAxesGroup(0.13);
+  private rosAxesGroup = buildRosTriadGroup(0.13, { name: 'studio:ros_axes' });
+  private hoverRosAxesGroup = buildRosTriadGroup(0.11, {
+    opacity: 0.92,
+    name: 'studio:hover_ros_axes',
+  });
   private transformControls: TransformControls | null = null;
 
   private glbCache = new Map<string, Promise<THREE.Object3D>>();
   private rootVisual: LineArtRigVisual | null = null;
   private subRigs: MountedSubRigVisual[] = [];
-  private frameMarkers: CustomFrameMarker[] = [];
   private frameTransforms = new Map<string, THREE.Matrix4>();
+  private tfGraph: TfTreeGraph | null = null;
+  private renderedTfNodes: TfFrameNode[] = [];
+  private renderedMountEdges: RenderedMountEdgeHit[] = [];
   private allPickMeshes: THREE.Mesh[] = [];
 
   // Camera framing & interaction
@@ -183,8 +241,9 @@ export class StudioViewport {
   private rootRadius = 0.4;
   private hasFramedOnce = false;
 
-  // Pointer interaction state
-  private pointerMode: 'none' | 'orbit' | 'pan' = 'none';
+  // Pointer & hover state
+  private pointerMode: 'none' | 'orbit' | 'pan' | 'pending-mount-drag' | 'drag-mount' | 'drag-wire' =
+    'none';
   private dragPointerId: number | null = null;
   private downX = 0;
   private downY = 0;
@@ -193,11 +252,17 @@ export class StudioViewport {
   private isGizmoDragging = false;
   private gizmoSyncGuard = false;
   private gizmoLastTransform: { xyz: Vec3; rpy_deg: Vec3 } | null = null;
+  private hoveredFrameId: TfFrameId | null = null;
+  private hoveredMountEdgeKey: string | null = null;
 
-  // Drag-and-drop snap state
+  // Drag-and-drop, mount reparent drag, wire-connect, and preview states
   private isDragOverActive = false;
   private activeSnapTarget: string | null = null;
   private dragDepth = 0;
+  private catalogDrag: ActiveCatalogDrag | null = null;
+  private mountDrag: ActiveMountDrag | null = null;
+  private wireConnect: ActiveWireConnect | null = null;
+  private tetherPreview: ActiveCatalogDrag | null = null;
 
   // Loop & observers
   private rafId: number | null = null;
@@ -212,6 +277,7 @@ export class StudioViewport {
     this.theme = options.theme ?? 'dark';
     this.gizmoMode = options.gizmoMode ?? 'translate';
     this.snapEnabled = options.snapEnabled ?? false;
+    this.tfMode = options.tfMode ?? 'auto';
     this.explodedTarget = options.exploded ? 1 : 0;
     this.explodeFactor = this.explodedTarget;
 
@@ -227,8 +293,21 @@ export class StudioViewport {
 
     this.canvasEl = createEl('canvas', 'studio-viewport-canvas');
     this.canvasEl.setAttribute('aria-label', 'Interactive 3D Rig Studio Viewport');
+
     this.snapOverlayEl = createEl('div', 'studio-snap-overlay');
     this.snapOverlayEl.setAttribute('aria-hidden', 'true');
+
+    this.wireSvgEl = document.createElementNS(SVG_NS, 'svg');
+    this.wireSvgEl.setAttribute('class', 'studio-wire-overlay');
+    this.wireSvgEl.setAttribute('aria-hidden', 'true');
+
+    this.framePillEl = createEl('div', 'studio-frame-pill');
+    this.framePillEl.setAttribute('data-frame-pill', 'true');
+    this.framePillEl.style.display = 'none';
+
+    this.tetherReadoutEl = createEl('div', 'studio-tether-readout');
+    this.tetherReadoutEl.setAttribute('data-tether-readout', 'true');
+    this.tetherReadoutEl.style.display = 'none';
 
     this.hudAxisLegendEl = createEl('div', 'studio-viewport-axes-legend');
     this.hudAxisLegendEl.innerHTML =
@@ -236,18 +315,53 @@ export class StudioViewport {
       '<span class="axis-tag is-y">+Y LEFT</span>' +
       '<span class="axis-tag is-z">+Z UP</span>';
 
+    // Compact 0px TF visibility toggle in top-right of viewport
+    this.tfToggleEl = createEl('div', 'studio-viewport-tf-toggle');
+    this.tfToggleEl.setAttribute('role', 'group');
+    this.tfToggleEl.setAttribute('aria-label', '3D TF Tree visibility');
+    this.tfToggleEl.appendChild(createEl('span', 'studio-tf-toggle-label', 'TF'));
+    const modes: Array<{ mode: TfVisibilityMode; label: string }> = [
+      { mode: 'auto', label: 'Auto' },
+      { mode: 'all', label: 'All' },
+      { mode: 'off', label: 'Off' },
+    ];
+    for (const item of modes) {
+      const btn = createEl('button', 'studio-tf-toggle-btn', item.label);
+      btn.type = 'button';
+      btn.setAttribute('data-tf-mode', item.mode);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setTfMode(item.mode);
+      });
+      this.tfModeButtons.set(item.mode, btn);
+      this.tfToggleEl.appendChild(btn);
+    }
+    this.syncTfModeButtons();
+
     this.hudStatusEl = createEl(
       'div',
       'studio-viewport-hud',
-      'L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM · G TRANSLATE · R ROTATE',
+      'L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM · CLICK TF SQUARE · G/R GIZMO · T TF MODE',
     );
 
     this.container.append(
       this.canvasEl,
       this.snapOverlayEl,
+      this.wireSvgEl,
+      this.tetherReadoutEl,
+      this.framePillEl,
       this.hudAxisLegendEl,
+      this.tfToggleEl,
       this.hudStatusEl,
     );
+  }
+
+  private syncTfModeButtons(): void {
+    for (const [mode, btn] of this.tfModeButtons) {
+      const active = mode === this.tfMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
   }
 
   private initThree(): void {
@@ -255,12 +369,15 @@ export class StudioViewport {
     this.scene.background = new THREE.Color(palette.bgHex);
     this.scene.add(this.assemblyGroup);
     this.scene.add(this.guidesGroup);
-    this.scene.add(this.frameMarkersGroup);
+    this.scene.add(this.tfTreeGroup);
+    this.scene.add(this.tetherGroup);
     this.gizmoAnchor.name = 'studio:gizmo_anchor';
     this.scene.add(this.gizmoAnchor);
 
     this.rosAxesGroup.visible = false;
     this.scene.add(this.rosAxesGroup);
+    this.hoverRosAxesGroup.visible = false;
+    this.scene.add(this.hoverRosAxesGroup);
 
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -276,7 +393,6 @@ export class StudioViewport {
       this.renderer = null;
     }
 
-    // Set up TransformControls (Three 0.174 uses getHelper() to add to scene)
     try {
       this.transformControls = new TransformControls(this.camera, this.canvasEl);
       this.transformControls.setMode(this.gizmoMode);
@@ -330,8 +446,10 @@ export class StudioViewport {
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
+    window.addEventListener('keydown', this.handleKeyDown);
     this.canvasEl.addEventListener('wheel', this.handleWheel, { passive: false });
     this.canvasEl.addEventListener('contextmenu', this.handleContextMenu);
+    this.canvasEl.addEventListener('pointerleave', this.handleCanvasPointerLeave);
 
     this.container.addEventListener('dragenter', this.handleDragEnter);
     this.container.addEventListener('dragover', this.handleDragOver);
@@ -339,7 +457,10 @@ export class StudioViewport {
     this.container.addEventListener('drop', this.handleDrop);
 
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.resizeViewport());
+      this.resizeObserver = new ResizeObserver(() => {
+        this.resizeViewport();
+        this.updateOverlayPositions();
+      });
       this.resizeObserver.observe(this.container);
     }
   }
@@ -349,8 +470,10 @@ export class StudioViewport {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);
+    window.removeEventListener('keydown', this.handleKeyDown);
     this.canvasEl.removeEventListener('wheel', this.handleWheel);
     this.canvasEl.removeEventListener('contextmenu', this.handleContextMenu);
+    this.canvasEl.removeEventListener('pointerleave', this.handleCanvasPointerLeave);
 
     this.container.removeEventListener('dragenter', this.handleDragEnter);
     this.container.removeEventListener('dragover', this.handleDragOver);
@@ -361,12 +484,58 @@ export class StudioViewport {
     this.resizeObserver = null;
   }
 
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      if (this.wireConnect) {
+        e.preventDefault();
+        this.cancelWireConnect();
+        return;
+      }
+      if (this.mountDrag) {
+        e.preventDefault();
+        this.cancelMountDrag();
+        return;
+      }
+      if (this.tetherPreview) {
+        e.preventDefault();
+        this.setTetherPreview(null);
+        return;
+      }
+    }
+  };
+
   private readonly handleContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
+    if (this.wireConnect) {
+      this.cancelWireConnect();
+    }
+  };
+
+  private readonly handleCanvasPointerLeave = (): void => {
+    if (this.hoveredFrameId !== null || this.hoveredMountEdgeKey !== null) {
+      this.hoveredFrameId = null;
+      this.hoveredMountEdgeKey = null;
+      this.rebuildTfTreeVisuals();
+    }
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
-    // If TransformControls is grabbing an axis or dragging, do not orbit/pan
+    // Active click-to-connect wire mode: clicking selects target or cancels
+    if (this.wireConnect && this.wireConnect.mode === 'click') {
+      if (e.button === 0) {
+        e.preventDefault();
+        this.updateWireConnectHover(e.clientX, e.clientY);
+        if (this.wireConnect.hoveredTargetFrameId) {
+          this.commitWireConnect(this.wireConnect.sourceFrameId, this.wireConnect.hoveredTargetFrameId);
+        } else {
+          this.cancelWireConnect();
+        }
+      } else {
+        this.cancelWireConnect();
+      }
+      return;
+    }
+
     if (this.isGizmoDragging || (this.transformControls && this.transformControls.axis !== null)) {
       return;
     }
@@ -374,7 +543,15 @@ export class StudioViewport {
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
       this.pointerMode = 'pan';
     } else if (e.button === 0) {
-      this.pointerMode = 'orbit';
+      // If a mounted sub-rig is selected and user pointer-downs directly on its mesh body
+      // (and not on a TF frame square), prepare for free-drag reparenting with magnetic tether!
+      const draggableSubRig = this.pickSelectedSubRigForDrag(e.clientX, e.clientY);
+      if (draggableSubRig && this.explodedTarget === 0) {
+        this.prepareMountDrag(draggableSubRig, e);
+        this.pointerMode = 'pending-mount-drag';
+      } else {
+        this.pointerMode = 'orbit';
+      }
     } else {
       return;
     }
@@ -389,12 +566,42 @@ export class StudioViewport {
   };
 
   private readonly handlePointerMove = (e: PointerEvent): void => {
-    if (this.pointerMode === 'none' || this.dragPointerId !== e.pointerId) return;
+    // Wire-connect live preview (both click-to-connect and drag-wire modes)
+    if (this.wireConnect) {
+      this.updateWireConnectHover(e.clientX, e.clientY);
+      return;
+    }
+
+    // Hover feedback when idle
+    if (this.pointerMode === 'none') {
+      if (!this.isGizmoDragging && !this.catalogDrag && !this.tetherPreview) {
+        this.updateHoverState(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (this.dragPointerId !== e.pointerId) return;
 
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+
+    if (this.pointerMode === 'pending-mount-drag') {
+      const dist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
+      if (dist >= 5 && this.mountDrag) {
+        this.pointerMode = 'drag-mount';
+        this.transformControls?.detach();
+        this.container.classList.add('is-drag-target');
+        this.updateMountDrag(e.clientX, e.clientY, e.altKey);
+      }
+      return;
+    }
+
+    if (this.pointerMode === 'drag-mount') {
+      this.updateMountDrag(e.clientX, e.clientY, e.altKey);
+      return;
+    }
 
     if (this.pointerMode === 'orbit') {
       this.azimuth -= dx * 0.0085;
@@ -404,6 +611,7 @@ export class StudioViewport {
         MAX_ELEVATION,
       );
       this.updateCameraTransform();
+      this.updateOverlayPositions();
     } else if (this.pointerMode === 'pan') {
       const rect = this.canvasEl.getBoundingClientRect();
       const viewHeight = Math.max(1, rect.height);
@@ -416,13 +624,28 @@ export class StudioViewport {
       this.orbitTarget.addScaledVector(right, -dx * worldPerPixel);
       this.orbitTarget.addScaledVector(up, dy * worldPerPixel);
       this.updateCameraTransform();
+      this.updateOverlayPositions();
     }
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
+    if (this.wireConnect && this.wireConnect.mode === 'drag' && this.dragPointerId === e.pointerId) {
+      this.dragPointerId = null;
+      this.pointerMode = 'none';
+      this.updateWireConnectHover(e.clientX, e.clientY);
+      const src = this.wireConnect.sourceFrameId;
+      const dst = this.wireConnect.hoveredTargetFrameId;
+      if (dst) {
+        this.commitWireConnect(src, dst);
+      } else {
+        this.cancelWireConnect();
+      }
+      return;
+    }
+
     if (this.pointerMode === 'none' || this.dragPointerId !== e.pointerId) return;
 
-    const wasOrbit = this.pointerMode === 'orbit';
+    const prevMode = this.pointerMode;
     const moveDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
 
     this.pointerMode = 'none';
@@ -430,8 +653,20 @@ export class StudioViewport {
     this.canvasEl.releasePointerCapture?.(e.pointerId);
     this.canvasEl.classList.remove('is-dragging');
 
-    // Clean click -> pick link, custom TF frame, or mount in 3D
-    if (wasOrbit && moveDist < 4 && !this.isGizmoDragging) {
+    if (prevMode === 'drag-mount') {
+      this.finishMountDrag(e.altKey);
+      return;
+    }
+
+    if (prevMode === 'pending-mount-drag') {
+      this.mountDrag = null;
+      if (moveDist < 5 && !this.isGizmoDragging) {
+        this.handleCanvasClick(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (prevMode === 'orbit' && moveDist < 4 && !this.isGizmoDragging) {
       this.handleCanvasClick(e.clientX, e.clientY);
     }
   };
@@ -442,42 +677,129 @@ export class StudioViewport {
     this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
     this.camera.updateProjectionMatrix();
     this.updateOutlineWidths();
+    this.updateOverlayPositions();
   };
+
+  private updateHoverState(clientX: number, clientY: number): void {
+    if (!this.spec) return;
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    if (lx < 0 || ly < 0 || lx > rect.width || ly > rect.height) {
+      if (this.hoveredFrameId !== null || this.hoveredMountEdgeKey !== null) {
+        this.hoveredFrameId = null;
+        this.hoveredMountEdgeKey = null;
+        this.rebuildTfTreeVisuals();
+      }
+      return;
+    }
+
+    const hitNode = this.pickTfFrameAtStagePoint(lx, ly, rect, 16);
+    const nextFrameId = hitNode?.id ?? null;
+    const hitEdge = nextFrameId ? null : this.pickMountEdgeAtStagePoint(lx, ly, rect, 8);
+    const nextEdgeKey = hitEdge ? rigPathKey(hitEdge.mountPath) : null;
+
+    if (nextFrameId !== this.hoveredFrameId || nextEdgeKey !== this.hoveredMountEdgeKey) {
+      this.hoveredFrameId = nextFrameId;
+      this.hoveredMountEdgeKey = nextEdgeKey;
+      this.canvasEl.style.cursor = nextFrameId || nextEdgeKey ? 'pointer' : '';
+      this.rebuildTfTreeVisuals();
+    }
+  }
+
+  private pickTfFrameAtStagePoint(
+    localX: number,
+    localY: number,
+    rect: DOMRect,
+    radiusPx = 16,
+  ): TfFrameNode | null {
+    let best: { node: TfFrameNode; score: number } | null = null;
+    for (const node of this.renderedTfNodes) {
+      const proj = this.projectToStage(node.worldPosition, rect);
+      if (!proj) continue;
+      const d = Math.hypot(proj.x - localX, proj.y - localY);
+      if (d > radiusPx) continue;
+      // Prefer custom frames & primary frames slightly over auxiliary when overlapping
+      const bonus = node.kind === 'custom' ? -3 : node.prominence === 'primary' ? -1.5 : 0;
+      const score = d + bonus;
+      if (!best || score < best.score) {
+        best = { node, score };
+      }
+    }
+    return best?.node ?? null;
+  }
+
+  private pickMountEdgeAtStagePoint(
+    localX: number,
+    localY: number,
+    rect: DOMRect,
+    thresholdPx = 8,
+  ): RenderedMountEdgeHit | null {
+    let best: { hit: RenderedMountEdgeHit; dist: number } | null = null;
+    for (const edge of this.renderedMountEdges) {
+      const p0 = this.projectToStage(edge.startWorld, rect);
+      const p1 = this.projectToStage(edge.endWorld, rect);
+      if (!p0 || !p1) continue;
+      const dist = pointToSegmentDistance2D(localX, localY, p0.x, p0.y, p1.x, p1.y);
+      if (dist <= thresholdPx && (!best || dist < best.dist)) {
+        best = { hit: edge, dist };
+      }
+    }
+    return best?.hit ?? null;
+  }
 
   private handleCanvasClick(clientX: number, clientY: number): void {
     if (!this.spec) return;
     const rect = this.canvasEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    // 1. Check proximity to custom TF frame markers in screen space first
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
-    let bestFrame: { name: string; dist: number } | null = null;
-    for (const marker of this.frameMarkers) {
-      const worldPos = new THREE.Vector3();
-      marker.group.getWorldPosition(worldPos);
-      const proj = this.projectToStage(worldPos, rect);
-      if (!proj) continue;
-      const d = Math.hypot(proj.x - localX, proj.y - localY);
-      if (d <= 16 && (!bestFrame || d < bestFrame.dist)) {
-        bestFrame = { name: marker.frameName, dist: d };
-      }
-    }
-    if (bestFrame) {
-      this.callbacks.onSelect?.({ kind: 'frame', name: bestFrame.name });
+
+    // 1. Check TF frame squares in screen space first
+    const hitNode = this.pickTfFrameAtStagePoint(localX, localY, rect, 16);
+    if (hitNode) {
+      const sel: StudioSelection =
+        hitNode.kind === 'custom'
+          ? {
+              kind: 'frame',
+              name: hitNode.frameName,
+              ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+            }
+          : {
+              kind: 'link',
+              name: hitNode.frameName,
+              ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+            };
+      this.callbacks.onSelect?.(sel);
       return;
     }
 
-    // 2. Raycast 3D pick meshes (mounts & base links)
+    // 2. Check cross-rig mount dashed link edges
+    const hitEdge = this.pickMountEdgeAtStagePoint(localX, localY, rect, 8);
+    if (hitEdge) {
+      this.callbacks.onSelect?.({
+        kind: 'mount',
+        name: hitEdge.mountName,
+        mountPath: [...hitEdge.mountPath],
+      });
+      return;
+    }
+
+    // 3. Raycast 3D pick meshes (mounts & base links)
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.allPickMeshes, false);
     if (hits.length > 0) {
       const hitMesh = hits[0]!.object as THREE.Mesh;
-      const mountName = hitMesh.userData.mountName as string | undefined;
-      if (mountName) {
-        this.callbacks.onSelect?.({ kind: 'mount', name: mountName });
+      const mountPathStr = hitMesh.userData.mountPath as string | undefined;
+      if (mountPathStr) {
+        const mountPath = mountPathStr.split('/').filter(Boolean);
+        const mountName = mountPath[mountPath.length - 1] ?? (hitMesh.userData.mountName as string);
+        this.callbacks.onSelect?.({ kind: 'mount', name: mountName, mountPath });
         return;
       }
       const linkName = hitMesh.userData.linkName as string | undefined;
@@ -487,6 +809,162 @@ export class StudioViewport {
       }
     }
   }
+
+  // ==================== MOUNT FREE-DRAG + MAGNETIC TETHER ====================
+
+  private pickSelectedSubRigForDrag(
+    clientX: number,
+    clientY: number,
+  ): MountedSubRigVisual | null {
+    if (!this.spec || !this.selection || this.selection.kind !== 'mount') return null;
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    // Don't hijack clicks meant for a TF frame square
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    if (this.pickTfFrameAtStagePoint(localX, localY, rect, 14)) return null;
+
+    const selMountKey = rigPathKey(getSelectionMountPath(this.selection));
+    const subRig = this.subRigs.find((s) => rigPathKey(s.mountPath) === selMountKey);
+    if (!subRig) return null;
+
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(subRig.visual.pickMeshes, false);
+    return hits.length > 0 ? subRig : null;
+  }
+
+  private prepareMountDrag(subRig: MountedSubRigVisual, e: PointerEvent): void {
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    const originPos = subRig.wrapper.position.clone();
+    const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, originPos);
+
+    const hitPt = this.intersectClientPointWithPlane(e.clientX, e.clientY, dragPlane);
+    const grabOffset = hitPt ? originPos.clone().sub(hitPt) : new THREE.Vector3();
+
+    const descendants = this.subRigs.filter(
+      (s) =>
+        s !== subRig &&
+        wouldCreateMountCycle(subRig.mountPath, s.mountPath),
+    );
+    const initialPositions = new Map<MountedSubRigVisual, THREE.Vector3>();
+    initialPositions.set(subRig, originPos.clone());
+    for (const desc of descendants) {
+      initialPositions.set(desc, desc.wrapper.position.clone());
+    }
+
+    this.mountDrag = {
+      subRig,
+      descendants,
+      dragPlane,
+      grabOffset,
+      initialPositions,
+      currentRootWorldPos: originPos.clone(),
+      currentQuaternion: subRig.wrapper.quaternion.clone(),
+      altKey: e.altKey,
+      tether: null,
+    };
+  }
+
+  private updateMountDrag(clientX: number, clientY: number, altKey: boolean): void {
+    if (!this.mountDrag || !this.tfGraph) return;
+    const hitPt = this.intersectClientPointWithPlane(clientX, clientY, this.mountDrag.dragPlane);
+    if (!hitPt) return;
+
+    const nextPos = hitPt.add(this.mountDrag.grabOffset);
+    const initPos = this.mountDrag.initialPositions.get(this.mountDrag.subRig)!;
+    const delta = nextPos.clone().sub(initPos);
+
+    this.mountDrag.currentRootWorldPos.copy(nextPos);
+    this.mountDrag.altKey = altKey;
+    this.mountDrag.subRig.wrapper.position.copy(nextPos);
+    this.mountDrag.subRig.wrapper.updateMatrix();
+    for (const desc of this.mountDrag.descendants) {
+      const descInit = this.mountDrag.initialPositions.get(desc)!;
+      desc.wrapper.position.copy(descInit).add(delta);
+      desc.wrapper.updateMatrix();
+    }
+
+    // Rebuild TF graph so dragged sub-rig's TF frames follow live!
+    this.rebuildTfGraphFromCurrentWrappers();
+
+    this.mountDrag.tether = findMagneticTetherCandidate({
+      draggedRootWorldPos: this.mountDrag.currentRootWorldPos,
+      draggedRigLabel: this.mountDrag.subRig.mountName,
+      draggedRootFrameName: this.mountDrag.subRig.spec.root_link,
+      sourceMountPath: this.mountDrag.subRig.mountPath,
+      candidateNodes: this.tfGraph.nodes,
+      tetherRadiusMeters: Math.max(0.4, this.fitRadius * 1.0),
+      flushSnapRadiusMeters: Math.max(0.065, this.fitRadius * 0.14),
+      altKey,
+    });
+
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
+    this.updateOverlayPositions();
+  }
+
+  private finishMountDrag(altKey: boolean): void {
+    const drag = this.mountDrag;
+    this.mountDrag = null;
+    this.container.classList.remove('is-drag-target');
+    this.clearTetherVisuals();
+
+    if (!drag) return;
+
+    // Recompute candidate with final altKey state
+    const candidate =
+      drag.tether && drag.altKey === altKey
+        ? drag.tether
+        : this.tfGraph
+          ? findMagneticTetherCandidate({
+              draggedRootWorldPos: drag.currentRootWorldPos,
+              draggedRigLabel: drag.subRig.mountName,
+              draggedRootFrameName: drag.subRig.spec.root_link,
+              sourceMountPath: drag.subRig.mountPath,
+              candidateNodes: this.tfGraph.nodes,
+              tetherRadiusMeters: Math.max(0.4, this.fitRadius * 1.0),
+              flushSnapRadiusMeters: Math.max(0.065, this.fitRadius * 0.14),
+              altKey,
+            })
+          : null;
+
+    if (candidate) {
+      const childWorldMatrix = new THREE.Matrix4().compose(
+        drag.currentRootWorldPos,
+        drag.currentQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      );
+      const transform = computeMountedTransformFromWorld(
+        candidate.hostNode.worldMatrix,
+        childWorldMatrix,
+        candidate.snapMode,
+      );
+      this.callbacks.onReparentMount?.(
+        [...drag.subRig.mountPath],
+        [...candidate.hostNode.rigPath],
+        candidate.hostNode.frameName,
+        transform,
+      );
+    } else {
+      // Restore original placement cleanly
+      this.refreshTransformsOnly({ syncGizmo: true });
+    }
+  }
+
+  private cancelMountDrag(): void {
+    this.mountDrag = null;
+    this.pointerMode = 'none';
+    this.dragPointerId = null;
+    this.container.classList.remove('is-drag-target');
+    this.clearTetherVisuals();
+    this.refreshTransformsOnly({ syncGizmo: true });
+  }
+
+  // ==================== CATALOG DRAG-AND-DROP + MAGNETIC TETHER ====================
 
   private readonly handleDragEnter = (e: DragEvent): void => {
     const hasCatalog =
@@ -498,7 +976,7 @@ export class StudioViewport {
     if (!this.isDragOverActive) {
       this.isDragOverActive = true;
       this.container.classList.add('is-drag-target');
-      this.renderSnapTargets(e.clientX, e.clientY);
+      this.updateCatalogDrag(e);
     }
   };
 
@@ -513,13 +991,13 @@ export class StudioViewport {
     }
     this.isDragOverActive = true;
     this.container.classList.add('is-drag-target');
-    this.renderSnapTargets(e.clientX, e.clientY);
+    this.updateCatalogDrag(e);
   };
 
   private readonly handleDragLeave = (): void => {
     this.dragDepth = Math.max(0, this.dragDepth - 1);
     if (this.dragDepth === 0) {
-      this.clearSnapOverlay();
+      this.clearCatalogDragState();
     }
   };
 
@@ -528,16 +1006,370 @@ export class StudioViewport {
     const catalogId =
       e.dataTransfer?.getData(STUDIO_CATALOG_MIME) ||
       this.callbacks.getActiveDragCatalogId?.() ||
+      this.catalogDrag?.catalogId ||
       null;
-    const targetParent =
-      this.activeSnapTarget ??
-      this.pickDropTargetAtClientPoint(e.clientX, e.clientY) ??
-      this.getDefaultAttachParent();
-    this.clearSnapOverlay();
+
+    this.updateCatalogDrag(e);
+    const activeDrag = this.catalogDrag;
+    const tether = activeDrag?.tether ?? null;
+
+    let targetParent = this.activeSnapTarget;
+    let targetRigPath: string[] | undefined;
+    let dropTransform: { xyz: Vec3; rpy_deg: Vec3 } | undefined;
+
+    if (tether && activeDrag) {
+      targetParent = tether.hostNode.frameName;
+      targetRigPath = [...tether.hostNode.rigPath];
+      const childWorldMat = new THREE.Matrix4().compose(
+        activeDrag.childWorldPos,
+        tether.hostNode.worldQuaternion.clone(),
+        new THREE.Vector3(1, 1, 1),
+      );
+      dropTransform = computeMountedTransformFromWorld(
+        tether.hostNode.worldMatrix,
+        childWorldMat,
+        tether.snapMode,
+      );
+    } else {
+      targetParent =
+        targetParent ??
+        this.pickDropTargetAtClientPoint(e.clientX, e.clientY) ??
+        this.getDefaultAttachParent();
+    }
+
+    this.clearCatalogDragState();
+
     if (catalogId && targetParent) {
-      this.callbacks.onDropCatalogItem?.(catalogId, targetParent);
+      this.callbacks.onDropCatalogItem?.(catalogId, targetParent, {
+        targetRigPath,
+        ...(dropTransform ? { xyz: dropTransform.xyz, rpy_deg: dropTransform.rpy_deg } : {}),
+      });
     }
   };
+
+  private updateCatalogDrag(e: DragEvent): void {
+    if (!this.spec || !this.tfGraph) return;
+    const catalogId =
+      this.callbacks.getActiveDragCatalogId?.() ||
+      e.dataTransfer?.getData(STUDIO_CATALOG_MIME) ||
+      'sub_rig';
+    const previewSpec = this.callbacks.getActiveDragCatalogSpec?.() ?? null;
+    const childRigLabel = previewSpec?.name ?? catalogId;
+    const childRootFrameName = previewSpec?.root_link ?? 'root';
+
+    const worldPos = this.computeCursorWorldPointForDrag(e.clientX, e.clientY);
+    if (!worldPos) return;
+
+    const tether = findMagneticTetherCandidate({
+      draggedRootWorldPos: worldPos,
+      draggedRigLabel: childRigLabel,
+      draggedRootFrameName: childRootFrameName,
+      sourceMountPath: null,
+      candidateNodes: this.tfGraph.nodes,
+      tetherRadiusMeters: Math.max(0.42, this.fitRadius * 1.05),
+      flushSnapRadiusMeters: Math.max(0.065, this.fitRadius * 0.14),
+      altKey: e.altKey,
+    });
+
+    this.catalogDrag = {
+      catalogId,
+      childRigLabel,
+      childRootFrameName,
+      childWorldPos: worldPos,
+      childQuaternion: tether
+        ? tether.hostNode.worldQuaternion.clone()
+        : new THREE.Quaternion(),
+      altKey: e.altKey,
+      tether,
+    };
+    this.activeSnapTarget = tether?.hostNode.frameName ?? null;
+
+    this.renderSnapTargets(e.clientX, e.clientY, this.activeSnapTarget ?? undefined);
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
+    this.updateOverlayPositions();
+  }
+
+  private clearCatalogDragState(): void {
+    this.catalogDrag = null;
+    this.clearSnapOverlay();
+    this.clearTetherVisuals();
+    this.rebuildTfTreeVisuals();
+    this.updateOverlayPositions();
+  }
+
+  private computeCursorWorldPointForDrag(clientX: number, clientY: number): THREE.Vector3 | null {
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    // Prefer a camera-facing plane passing through the closest screen-space TF frame or orbitTarget
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    let anchorWorld = this.orbitTarget.clone();
+    if (this.tfGraph) {
+      let bestDist = Infinity;
+      for (const node of this.tfGraph.nodes) {
+        const proj = this.projectToStage(node.worldPosition, rect);
+        if (!proj) continue;
+        const d = Math.hypot(proj.x - lx, proj.y - ly);
+        if (d < bestDist) {
+          bestDist = d;
+          anchorWorld = node.worldPosition.clone();
+        }
+      }
+    }
+
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, anchorWorld);
+    return this.intersectClientPointWithPlane(clientX, clientY, dragPlane);
+  }
+
+  private intersectClientPointWithPlane(
+    clientX: number,
+    clientY: number,
+    plane: THREE.Plane,
+  ): THREE.Vector3 | null {
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hit = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(plane, hit) ? hit : null;
+  }
+
+  // ==================== PRECISION FRAME-TO-FRAME WIRE CONNECT ====================
+
+  public startWireConnect(sourceFrameId: TfFrameId, mode: 'click' | 'drag' = 'click'): void {
+    if (!this.tfGraph || !this.tfGraph.nodeById.has(sourceFrameId)) return;
+    const rect = this.canvasEl.getBoundingClientRect();
+    const srcNode = this.tfGraph.nodeById.get(sourceFrameId)!;
+    const proj = this.projectToStage(srcNode.worldPosition, rect) ?? { x: rect.width / 2, y: rect.height / 2 };
+
+    this.wireConnect = {
+      sourceFrameId,
+      mode,
+      pointerStageX: proj.x,
+      pointerStageY: proj.y,
+      hoveredTargetFrameId: null,
+      hoveredTargetValid: false,
+    };
+    this.container.classList.add('is-wire-connecting');
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
+    this.updateOverlayPositions();
+  }
+
+  public cancelWireConnect(): void {
+    if (!this.wireConnect) return;
+    this.wireConnect = null;
+    this.container.classList.remove('is-wire-connecting');
+    this.wireSvgEl.innerHTML = '';
+    this.clearTetherVisuals();
+    this.rebuildTfTreeVisuals();
+    this.updateOverlayPositions();
+  }
+
+  public isWireConnectActive(): boolean {
+    return this.wireConnect !== null;
+  }
+
+  private updateWireConnectHover(clientX: number, clientY: number): void {
+    if (!this.wireConnect || !this.spec || !this.tfGraph) return;
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    this.wireConnect.pointerStageX = lx;
+    this.wireConnect.pointerStageY = ly;
+
+    const hitNode = this.pickTfFrameAtStagePoint(lx, ly, rect, 22);
+    const nextTargetId =
+      hitNode && hitNode.id !== this.wireConnect.sourceFrameId ? hitNode.id : null;
+
+    let valid = false;
+    let reason: string | undefined;
+    if (nextTargetId) {
+      const res = resolveWireConnection(
+        this.spec,
+        this.tfGraph,
+        this.wireConnect.sourceFrameId,
+        nextTargetId,
+      );
+      valid = res.kind !== 'invalid';
+      if (res.kind === 'invalid') {
+        reason = res.reason;
+      }
+    }
+
+    const targetChanged =
+      nextTargetId !== this.wireConnect.hoveredTargetFrameId ||
+      valid !== this.wireConnect.hoveredTargetValid;
+    this.wireConnect.hoveredTargetFrameId = nextTargetId;
+    this.wireConnect.hoveredTargetValid = valid;
+    this.wireConnect.hoveredTargetReason = reason;
+
+    if (targetChanged) {
+      this.rebuildTfTreeVisuals();
+      this.rebuildTetherVisuals();
+    }
+    this.renderWireSvgOverlay(rect);
+    this.updateTetherReadoutPosition(rect);
+  }
+
+  private commitWireConnect(sourceFrameId: TfFrameId, targetFrameId: TfFrameId): void {
+    if (!this.spec || !this.tfGraph) {
+      this.cancelWireConnect();
+      return;
+    }
+    const resolution = resolveWireConnection(this.spec, this.tfGraph, sourceFrameId, targetFrameId);
+    this.cancelWireConnect();
+
+    if (resolution.kind === 'invalid') {
+      this.callbacks.onConnectError?.(resolution.reason);
+      return;
+    }
+    if (resolution.kind === 'reparent-frame') {
+      this.callbacks.onReparentCustomFrame?.(
+        resolution.rigPath,
+        resolution.frameName,
+        resolution.targetParentFrame,
+      );
+      return;
+    }
+    this.callbacks.onReparentMount?.(
+      resolution.sourceMountPath,
+      resolution.targetRigPath,
+      resolution.targetParentFrame,
+      { xyz: resolution.xyz, rpy_deg: resolution.rpy_deg },
+    );
+  }
+
+  private renderWireSvgOverlay(rect: DOMRect): void {
+    this.wireSvgEl.innerHTML = '';
+    if (!this.wireConnect || !this.tfGraph) return;
+
+    const srcNode = this.tfGraph.nodeById.get(this.wireConnect.sourceFrameId);
+    if (!srcNode) return;
+    const p0 = this.projectToStage(srcNode.worldPosition, rect);
+    if (!p0) return;
+
+    let endX = this.wireConnect.pointerStageX;
+    let endY = this.wireConnect.pointerStageY;
+    if (this.wireConnect.hoveredTargetFrameId) {
+      const dstNode = this.tfGraph.nodeById.get(this.wireConnect.hoveredTargetFrameId);
+      const p1 = dstNode ? this.projectToStage(dstNode.worldPosition, rect) : null;
+      if (p1) {
+        endX = p1.x;
+        endY = p1.y;
+      }
+    }
+
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', p0.x.toFixed(1));
+    line.setAttribute('y1', p0.y.toFixed(1));
+    line.setAttribute('x2', endX.toFixed(1));
+    line.setAttribute('y2', endY.toFixed(1));
+    line.setAttribute(
+      'class',
+      `studio-wire-line${
+        this.wireConnect.hoveredTargetFrameId
+          ? this.wireConnect.hoveredTargetValid
+            ? ' is-valid'
+            : ' is-invalid'
+          : ''
+      }`,
+    );
+    this.wireSvgEl.appendChild(line);
+
+    // Crisp 5x5 square endpoint anchors (strictly 0px)
+    for (const [cx, cy] of [
+      [p0.x, p0.y],
+      [endX, endY],
+    ]) {
+      const sq = document.createElementNS(SVG_NS, 'rect');
+      sq.setAttribute('x', (cx! - 3).toFixed(1));
+      sq.setAttribute('y', (cy! - 3).toFixed(1));
+      sq.setAttribute('width', '6');
+      sq.setAttribute('height', '6');
+      sq.setAttribute(
+        'class',
+        `studio-wire-anchor${
+          this.wireConnect.hoveredTargetFrameId && !this.wireConnect.hoveredTargetValid
+            ? ' is-invalid'
+            : ''
+        }`,
+      );
+      this.wireSvgEl.appendChild(sq);
+    }
+  }
+
+  // ==================== PROGRAMMATIC TETHER PREVIEW (DEMO / TEST) ====================
+
+  public setTetherPreview(options: TetherPreviewOptions | null): void {
+    if (!options || !this.tfGraph) {
+      this.tetherPreview = null;
+      this.clearTetherVisuals();
+      this.rebuildTfTreeVisuals();
+      this.updateOverlayPositions();
+      return;
+    }
+
+    let hostNode: TfFrameNode | undefined;
+    if (options.hostFrameId) {
+      hostNode = this.tfGraph.nodeById.get(options.hostFrameId);
+    } else if (options.hostFrameName) {
+      hostNode = this.tfGraph.nodeById.get(
+        makeTfFrameId(options.hostRigPath ?? [], options.hostFrameName),
+      );
+    }
+    if (!hostNode) {
+      hostNode =
+        this.tfGraph.nodes.find((n) => n.kind === 'custom') ??
+        this.tfGraph.nodes.find((n) => /front_camera|head|wrist|hand/i.test(n.frameName)) ??
+        this.tfGraph.nodes[0];
+    }
+    if (!hostNode) return;
+
+    let childWorldPos: THREE.Vector3;
+    if (options.childWorldPos) {
+      childWorldPos = options.childWorldPos.clone();
+    } else {
+      const offsetRos = options.offsetRos ?? [0.09, -0.04, 0.08];
+      const offsetThree = new THREE.Vector3(offsetRos[0], offsetRos[2], -offsetRos[1]);
+      childWorldPos = hostNode.worldPosition.clone().add(offsetThree);
+    }
+
+    const tether = findMagneticTetherCandidate({
+      draggedRootWorldPos: childWorldPos,
+      draggedRigLabel: options.childRigLabel,
+      draggedRootFrameName: options.childRootFrameName,
+      sourceMountPath: null,
+      candidateNodes: [hostNode],
+      tetherRadiusMeters: 2.0,
+      flushSnapRadiusMeters: Math.max(0.065, this.fitRadius * 0.14),
+      altKey: Boolean(options.altKey),
+    });
+
+    this.tetherPreview = {
+      catalogId: options.childRigLabel,
+      childRigLabel: options.childRigLabel,
+      childRootFrameName: options.childRootFrameName,
+      childWorldPos,
+      childQuaternion: hostNode.worldQuaternion.clone(),
+      altKey: Boolean(options.altKey),
+      tether,
+    };
+
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
+    this.updateOverlayPositions();
+    this.renderOnce();
+  }
+
+  // ==================== SNAP OVERLAY HELPERS ====================
 
   private getDefaultAttachParent(): string {
     if (!this.spec) return 'base';
@@ -552,7 +1384,6 @@ export class StudioViewport {
     const rect = this.container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
 
-    // 1. Closest projected connection point within snap radius
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
     const candidates = this.computeProjectedConnectionPoints(rect);
@@ -565,7 +1396,6 @@ export class StudioViewport {
     }
     if (best) return best.name;
 
-    // 2. Raycast mesh hit link
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
@@ -587,7 +1417,6 @@ export class StudioViewport {
     const customFrameSet = new Set(this.spec.frames.map((f) => f.name));
     const allNames = getAllConnectionPoints(this.spec);
 
-    // Prioritize custom frames, root_link, and non-rotor structural links when clustering
     const prioritized = [...allNames].sort((a, b) => {
       const score = (n: string) => {
         if (customFrameSet.has(n)) return 0;
@@ -607,7 +1436,6 @@ export class StudioViewport {
       const pt = this.projectToStage(pos, rect);
       if (!pt) continue;
       if (pt.x < 12 || pt.x > rect.width - 12 || pt.y < 12 || pt.y > rect.height - 12) continue;
-      // Avoid unreadable overlapping markers unless it's a custom frame
       const isCustomFrame = customFrameSet.has(name);
       if (
         !isCustomFrame &&
@@ -676,52 +1504,70 @@ export class StudioViewport {
     this.snapOverlayEl.innerHTML = '';
   }
 
+  // ==================== GIZMO HANDLING (DEPTH >= 0 FRAMES & MOUNTS) ====================
+
   private handleGizmoObjectChange(): void {
     if (this.gizmoSyncGuard || !this.spec || !this.selection) return;
     if (this.selection.kind !== 'frame' && this.selection.kind !== 'mount') return;
 
-    // gizmoAnchor carries local ROS Z-up basis (worldMat * R_x(-90 deg)) so TransformControls
-    // X=Red (+X fwd), Y=Green (+Y left), Z=Blue (+Z up) match ROS REP-103 directly.
-    // Right-multiply by R_x(+90 deg) to recover the Three.js Y-up frame matrix.
     this.gizmoAnchor.updateMatrix();
     const worldMat = this.gizmoAnchor.matrix.clone().multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
 
-    let parentName = this.spec.root_link;
+    let parentWorldMat = new THREE.Matrix4().identity();
+
     if (this.selection.kind === 'frame') {
-      const frame = this.spec.frames.find((f) => f.name === this.selection!.name);
-      if (!frame) return;
-      parentName = frame.parent;
-    } else {
-      const mount = this.spec.mounts.find((m) => m.name === this.selection!.name);
-      if (!mount) return;
-      parentName = mount.parent;
+      const rigPath = this.selection.rigPath ?? [];
+      const ownerSpec = getRigSpecAtPath(this.spec, rigPath);
+      const frame = ownerSpec?.frames.find((f) => f.name === this.selection!.name);
+      if (!ownerSpec || !frame) return;
+
+      const parentNode = this.tfGraph?.nodeById.get(makeTfFrameId(rigPath, frame.parent));
+      if (parentNode) {
+        parentWorldMat = parentNode.worldMatrix.clone();
+      } else if (rigPath.length === 0) {
+        parentWorldMat =
+          this.frameTransforms.get(frame.parent)?.clone() ?? new THREE.Matrix4().identity();
+      }
+
+      const localThreeMat = parentWorldMat.invert().multiply(worldMat);
+      const { xyz, rpy_deg } = threeMatrixToRosTransform(localThreeMat);
+      const cleanXyz: Vec3 = [round5(xyz[0]), round5(xyz[1]), round5(xyz[2])];
+      const cleanRpy: Vec3 = [round5(rpy_deg[0]), round5(rpy_deg[1]), round5(rpy_deg[2])];
+
+      frame.xyz = cleanXyz;
+      frame.rpy_deg = cleanRpy;
+      this.gizmoLastTransform = { xyz: cleanXyz, rpy_deg: cleanRpy };
+      this.refreshTransformsOnly({ syncGizmo: false });
+      this.callbacks.onLiveTransformChange?.(this.selection, cleanXyz, cleanRpy);
+      return;
     }
 
-    const parentMat = this.frameTransforms.get(parentName)?.clone() ?? new THREE.Matrix4().identity();
-    const localThreeMat = parentMat.invert().multiply(worldMat);
+    // Mount at arbitrary depth >= 1
+    const mountPath = getSelectionMountPath(this.selection);
+    const mount = this.findMountByPath(mountPath);
+    if (!mount) return;
+    const ownerRigPath = mountPath.slice(0, -1);
+    const parentNode = this.tfGraph?.nodeById.get(makeTfFrameId(ownerRigPath, mount.parent));
+    if (parentNode) {
+      parentWorldMat = parentNode.worldMatrix.clone();
+    } else if (ownerRigPath.length === 0) {
+      parentWorldMat =
+        this.frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+    }
+
+    const localThreeMat = parentWorldMat.invert().multiply(worldMat);
     const { xyz, rpy_deg } = threeMatrixToRosTransform(localThreeMat);
     const cleanXyz: Vec3 = [round5(xyz[0]), round5(xyz[1]), round5(xyz[2])];
     const cleanRpy: Vec3 = [round5(rpy_deg[0]), round5(rpy_deg[1]), round5(rpy_deg[2])];
 
-    // Live-update local spec copy so dependent frames/sub-rigs track at 60fps
-    if (this.selection.kind === 'frame') {
-      const frame = this.spec.frames.find((f) => f.name === this.selection!.name);
-      if (frame) {
-        frame.xyz = cleanXyz;
-        frame.rpy_deg = cleanRpy;
-      }
-    } else {
-      const mount = this.spec.mounts.find((m) => m.name === this.selection!.name);
-      if (mount) {
-        mount.xyz = cleanXyz;
-        mount.rpy_deg = cleanRpy;
-      }
-    }
-
+    mount.xyz = cleanXyz;
+    mount.rpy_deg = cleanRpy;
     this.gizmoLastTransform = { xyz: cleanXyz, rpy_deg: cleanRpy };
     this.refreshTransformsOnly({ syncGizmo: false });
     this.callbacks.onLiveTransformChange?.(this.selection, cleanXyz, cleanRpy);
   }
+
+  // ==================== SCENE BUILD & REFRESH ====================
 
   private clearSceneContents(): void {
     this.transformControls?.detach();
@@ -739,55 +1585,718 @@ export class StudioViewport {
     }
     this.subRigs = [];
     this.allPickMeshes = [];
-    this.clearFrameMarkers();
+    this.clearTfTreeVisuals();
+    this.clearTetherVisuals();
     this.frameTransforms.clear();
+    this.tfGraph = null;
     this.rosAxesGroup.visible = false;
+    this.hoverRosAxesGroup.visible = false;
+    this.hideFramePill();
   }
 
-  private clearFrameMarkers(): void {
-    for (const m of this.frameMarkers) {
-      this.frameMarkersGroup.remove(m.group);
-      disposeObjectTree(m.group);
+  private clearTfTreeVisuals(): void {
+    while (this.tfTreeGroup.children.length > 0) {
+      const child = this.tfTreeGroup.children[0]!;
+      this.tfTreeGroup.remove(child);
+      disposeObjectTree(child);
     }
-    this.frameMarkers = [];
+    this.renderedTfNodes = [];
+    this.renderedMountEdges = [];
   }
 
-  private rebuildFrameMarkers(): void {
-    this.clearFrameMarkers();
-    if (!this.spec) return;
-    const palette = getThemePalette(this.theme);
+  private clearTetherVisuals(): void {
+    while (this.tetherGroup.children.length > 0) {
+      const child = this.tetherGroup.children[0]!;
+      this.tetherGroup.remove(child);
+      disposeObjectTree(child);
+    }
+    this.tetherReadoutEl.style.display = 'none';
+    this.tetherReadoutEl.textContent = '';
+  }
 
-    for (const frame of this.spec.frames) {
-      const group = new THREE.Group();
-      group.name = `tf_marker:${frame.name}`;
-      const isSelected =
-        this.selection?.kind === 'frame' && this.selection.name === frame.name;
+  private getSelectedFrameId(): TfFrameId | null {
+    if (!this.spec || !this.selection) return null;
+    if (this.selection.kind === 'link' || this.selection.kind === 'frame') {
+      return makeTfFrameId(this.selection.rigPath ?? [], this.selection.name);
+    }
+    const mountPath = getSelectionMountPath(this.selection);
+    const mountedRig = getRigSpecAtPath(this.spec, mountPath);
+    if (!mountedRig) return null;
+    return makeTfFrameId(mountPath, mountedRig.root_link);
+  }
 
-      // Crisp 0px square anchor marker (wireframe cube + amber core)
-      const coreSize = isSelected ? 0.022 : 0.016;
-      const coreGeo = new THREE.BoxGeometry(coreSize, coreSize, coreSize);
-      const coreMat = new THREE.MeshBasicMaterial({
-        color: isSelected ? palette.tealHex : palette.amberHex,
-        depthTest: false,
+  private rebuildTfGraphFromCurrentWrappers(): void {
+    if (!this.spec || !this.rootVisual) {
+      this.tfGraph = null;
+      return;
+    }
+    const runtimeMap = new Map<string, RigRuntimeTfData>();
+    runtimeMap.set('', {
+      linkTransforms: this.rootVisual.linkTransforms,
+      linkParents: this.rootVisual.linkParents,
+      worldMatrix: new THREE.Matrix4().identity(),
+    });
+    for (const sub of this.subRigs) {
+      sub.wrapper.updateMatrix();
+      runtimeMap.set(rigPathKey(sub.mountPath), {
+        linkTransforms: sub.visual.linkTransforms,
+        linkParents: sub.visual.linkParents,
+        worldMatrix: sub.wrapper.matrix.clone(),
       });
-      const mesh = new THREE.Mesh(coreGeo, coreMat);
-      mesh.renderOrder = 15;
-      group.add(mesh);
+    }
+    this.tfGraph = buildTfTreeGraph(this.spec, runtimeMap);
+  }
 
-      const frameMat = this.frameTransforms.get(frame.name);
-      if (frameMat) {
-        const pos = new THREE.Vector3();
-        const quat = new THREE.Quaternion();
-        const scale = new THREE.Vector3();
-        frameMat.decompose(pos, quat, scale);
-        group.position.copy(pos);
-        group.quaternion.copy(quat);
+  private isConnectingGestureActive(): boolean {
+    return Boolean(this.catalogDrag || this.mountDrag || this.wireConnect || this.tetherPreview);
+  }
+
+  private rebuildTfTreeVisuals(): void {
+    this.clearTfTreeVisuals();
+    if (!this.spec || !this.tfGraph) {
+      this.hoverRosAxesGroup.visible = false;
+      return;
+    }
+
+    const palette = getThemePalette(this.theme);
+    const selectedFrameId = this.getSelectedFrameId();
+    const activeRigKey = rigPathKey(getSelectionRigPath(this.selection));
+    const connectingActive = this.isConnectingGestureActive();
+    const connectingRigKeys = connectingActive ? this.tfGraph.rigKeys : undefined;
+
+    const visibleRigKeys = computeVisibleTfRigKeys(
+      this.tfMode,
+      activeRigKey,
+      this.tfGraph.rigKeys,
+      connectingRigKeys,
+    );
+
+    const ancestorChain = computeAncestorChain(this.tfGraph, selectedFrameId);
+    const activeTetherHostId =
+      this.mountDrag?.tether?.hostNode.id ??
+      this.catalogDrag?.tether?.hostNode.id ??
+      this.tetherPreview?.tether?.hostNode.id ??
+      null;
+    const wireSourceId = this.wireConnect?.sourceFrameId ?? null;
+    const wireTargetId = this.wireConnect?.hoveredTargetFrameId ?? null;
+
+    const baseHalf = THREE.MathUtils.clamp(this.fitRadius * 0.062, 0.02, 0.036);
+    const dashBase = THREE.MathUtils.clamp(this.fitRadius * 0.026, 0.01, 0.02);
+
+    const shownNodeIds = new Set<TfFrameId>();
+
+    // 1. Render oriented 3D wireframe squares in each frame's ROS XY plane
+    for (const node of this.tfGraph.nodes) {
+      const isSelected = node.id === selectedFrameId;
+      const isHovered = node.id === this.hoveredFrameId;
+      const isAncestor = ancestorChain.nodeIds.has(node.id);
+      const isTetherTarget = node.id === activeTetherHostId;
+      const isWireEndpoint = node.id === wireSourceId || node.id === wireTargetId;
+      const inVisibleRig = visibleRigKeys.has(node.rigKey);
+
+      if (!inVisibleRig && !isAncestor && !isSelected && !isHovered && !isTetherTarget && !isWireEndpoint) {
+        continue;
       }
 
-      this.frameMarkersGroup.add(group);
-      this.frameMarkers.push({ frameName: frame.name, group, mesh });
+      shownNodeIds.add(node.id);
+      this.renderedTfNodes.push(node);
+
+      let emphasis: FrameSquareEmphasis;
+      let colorHex: number;
+      let halfSize: number;
+      let frontOpacity: number;
+      let ghostOpacity: number;
+
+      if (isTetherTarget || (node.id === wireTargetId && this.wireConnect?.hoveredTargetValid)) {
+        emphasis = 'target';
+        colorHex = palette.tealHex;
+        halfSize = baseHalf * 1.24;
+        frontOpacity = 1.0;
+        ghostOpacity = 0.72;
+      } else if (node.id === wireTargetId && this.wireConnect && !this.wireConnect.hoveredTargetValid) {
+        emphasis = 'target';
+        colorHex = this.theme === 'light' ? 0xb91c1c : 0xf87171;
+        halfSize = baseHalf * 1.2;
+        frontOpacity = 1.0;
+        ghostOpacity = 0.72;
+      } else if (isSelected || node.id === wireSourceId) {
+        emphasis = 'selected';
+        colorHex = palette.tealHex;
+        halfSize = baseHalf * 1.22;
+        frontOpacity = 1.0;
+        ghostOpacity = 0.72;
+      } else if (isHovered) {
+        emphasis = 'target';
+        colorHex = palette.tealHex;
+        halfSize = baseHalf * 1.18;
+        frontOpacity = 0.98;
+        ghostOpacity = 0.65;
+      } else if (isAncestor) {
+        emphasis = 'ancestor';
+        colorHex = palette.tealHex;
+        halfSize = baseHalf * 1.06;
+        frontOpacity = 0.96;
+        ghostOpacity = 0.64;
+      } else if (node.kind === 'custom') {
+        emphasis = 'custom';
+        colorHex = palette.amberHex;
+        halfSize = baseHalf * 1.1;
+        frontOpacity = 0.98;
+        ghostOpacity = 0.62;
+      } else if (node.prominence === 'primary' || this.tfMode === 'all') {
+        emphasis = 'normal';
+        colorHex = node.rigPath.length > 0 ? palette.tealHex : palette.inkHex;
+        halfSize = baseHalf * (node.kind === 'root' ? 1.08 : 0.9);
+        frontOpacity = 0.88;
+        ghostOpacity = 0.42;
+      } else {
+        emphasis = 'auxiliary';
+        colorHex = palette.dimInkHex;
+        halfSize = baseHalf * 0.48;
+        frontOpacity = 0.34;
+        ghostOpacity = 0.12;
+      }
+
+      const sqGroup = buildOrientedFrameSquare({
+        halfSize,
+        colorHex,
+        frontOpacity,
+        ghostOpacity,
+        emphasis,
+      });
+      sqGroup.name = `tf_square:${node.id}`;
+      sqGroup.position.copy(node.worldPosition);
+      sqGroup.quaternion.copy(node.worldQuaternion);
+      this.tfTreeGroup.add(sqGroup);
+    }
+
+    // 2. Render intra-rig parent -> child dashed 3D TF edges (two-pass depth-ghosted)
+    const ancestorSegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
+    const primarySegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
+    const auxiliarySegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
+
+    for (const edge of this.tfGraph.edges) {
+      if (!shownNodeIds.has(edge.parentId) || !shownNodeIds.has(edge.childId)) continue;
+      const pNode = this.tfGraph.nodeById.get(edge.parentId);
+      const cNode = this.tfGraph.nodeById.get(edge.childId);
+      if (!pNode || !cNode) continue;
+
+      const seg = { start: pNode.worldPosition, end: cNode.worldPosition };
+      if (ancestorChain.edgeIds.has(edge.id)) {
+        ancestorSegments.push(seg);
+      } else if (edge.prominence === 'primary' || this.tfMode === 'all') {
+        primarySegments.push(seg);
+      } else {
+        auxiliarySegments.push(seg);
+      }
+    }
+
+    if (auxiliarySegments.length > 0) {
+      this.tfTreeGroup.add(
+        buildTwoPassDashedEdges(auxiliarySegments, {
+          colorHex: palette.dimInkHex,
+          frontOpacity: 0.22,
+          ghostOpacity: 0.06,
+          dashSize: dashBase * 0.85,
+          gapSize: dashBase * 0.9,
+          renderOrderBase: 8,
+        }),
+      );
+    }
+    if (primarySegments.length > 0) {
+      this.tfTreeGroup.add(
+        buildTwoPassDashedEdges(primarySegments, {
+          colorHex: palette.inkHex,
+          frontOpacity: 0.72,
+          ghostOpacity: 0.34,
+          dashSize: dashBase,
+          gapSize: dashBase * 0.68,
+          renderOrderBase: 10,
+        }),
+      );
+    }
+    if (ancestorSegments.length > 0) {
+      this.tfTreeGroup.add(
+        buildTwoPassDashedEdges(ancestorSegments, {
+          colorHex: palette.tealHex,
+          frontOpacity: 1.0,
+          ghostOpacity: 0.72,
+          dashSize: dashBase * 1.1,
+          gapSize: dashBase * 0.52,
+          renderOrderBase: 13,
+        }),
+      );
+    }
+
+    // 3. Render cross-rig mount dashed 3D edges (clickable to select mount transform)
+    const selectedMountKey =
+      this.selection?.kind === 'mount' ? rigPathKey(getSelectionMountPath(this.selection)) : null;
+
+    const mountAccentSegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
+    const mountSecondarySegments: Array<{ start: THREE.Vector3; end: THREE.Vector3 }> = [];
+
+    for (const mEdge of this.tfGraph.mountEdges) {
+      const pNode = this.tfGraph.nodeById.get(mEdge.parentId);
+      const cNode = this.tfGraph.nodeById.get(mEdge.childId);
+      if (!pNode || !cNode || !mEdge.mountPath) continue;
+
+      const mKey = rigPathKey(mEdge.mountPath);
+      const isSelectedMount = mKey === selectedMountKey || ancestorChain.edgeIds.has(mEdge.id);
+      const isHoveredMount = mKey === this.hoveredMountEdgeKey;
+      const showMountEdge =
+        isSelectedMount ||
+        isHoveredMount ||
+        this.explodeFactor > 0.015 ||
+        this.tfMode === 'all' ||
+        connectingActive ||
+        visibleRigKeys.has(pNode.rigKey) ||
+        visibleRigKeys.has(cNode.rigKey);
+
+      if (!showMountEdge) continue;
+
+      this.renderedMountEdges.push({
+        mountPath: [...mEdge.mountPath],
+        mountName: mEdge.mountPath[mEdge.mountPath.length - 1]!,
+        startWorld: pNode.worldPosition.clone(),
+        endWorld: cNode.worldPosition.clone(),
+      });
+
+      const seg = { start: pNode.worldPosition, end: cNode.worldPosition };
+      if (isSelectedMount || isHoveredMount) {
+        mountAccentSegments.push(seg);
+      } else {
+        mountSecondarySegments.push(seg);
+      }
+    }
+
+    if (mountSecondarySegments.length > 0) {
+      this.tfTreeGroup.add(
+        buildTwoPassDashedEdges(mountSecondarySegments, {
+          colorHex: palette.amberHex,
+          frontOpacity: 0.74,
+          ghostOpacity: 0.28,
+          dashSize: dashBase * 1.15,
+          gapSize: dashBase * 0.65,
+          renderOrderBase: 14,
+        }),
+      );
+    }
+    if (mountAccentSegments.length > 0) {
+      this.tfTreeGroup.add(
+        buildTwoPassDashedEdges(mountAccentSegments, {
+          colorHex: palette.tealHex,
+          frontOpacity: 0.98,
+          ghostOpacity: 0.48,
+          dashSize: dashBase * 1.25,
+          gapSize: dashBase * 0.55,
+          renderOrderBase: 15,
+        }),
+      );
+    }
+
+    // 4. Hover RGB XYZ triad (expands hovered TF frame into full RGB triad)
+    if (this.hoveredFrameId && this.hoveredFrameId !== selectedFrameId) {
+      const hoveredNode = this.tfGraph.nodeById.get(this.hoveredFrameId);
+      if (hoveredNode) {
+        this.hoverRosAxesGroup.visible = true;
+        this.hoverRosAxesGroup.position.copy(hoveredNode.worldPosition);
+        this.hoverRosAxesGroup.quaternion.copy(hoveredNode.worldQuaternion);
+      } else {
+        this.hoverRosAxesGroup.visible = false;
+      }
+    } else {
+      this.hoverRosAxesGroup.visible = false;
     }
   }
+
+  private rebuildTetherVisuals(): void {
+    this.clearTetherVisuals();
+    const palette = getThemePalette(this.theme);
+    const dashBase = THREE.MathUtils.clamp(this.fitRadius * 0.026, 0.01, 0.02);
+    const baseHalf = THREE.MathUtils.clamp(this.fitRadius * 0.062, 0.02, 0.036);
+
+    const activeDrag = this.catalogDrag ?? this.tetherPreview;
+    const activeMount = this.mountDrag;
+
+    if (activeDrag) {
+      // Draw ghost oriented TF square for the dragged catalog rig's root frame
+      const ghostSq = buildOrientedFrameSquare({
+        halfSize: baseHalf * 1.2,
+        colorHex: activeDrag.tether?.snapMode === 'flush' ? palette.tealHex : palette.amberHex,
+        frontOpacity: 0.98,
+        ghostOpacity: 0.5,
+        emphasis: 'target',
+      });
+      ghostSq.position.copy(activeDrag.childWorldPos);
+      ghostSq.quaternion.copy(activeDrag.childQuaternion);
+      this.tetherGroup.add(ghostSq);
+
+      // Draw ghost triad on dragged rig root so orientation is crystal clear
+      const ghostTriad = buildRosTriadGroup(baseHalf * 2.4, { opacity: 0.88, name: 'drag_triad' });
+      ghostTriad.position.copy(activeDrag.childWorldPos);
+      ghostTriad.quaternion.copy(activeDrag.childQuaternion);
+      this.tetherGroup.add(ghostTriad);
+
+      if (activeDrag.tether) {
+        const tetherColor =
+          activeDrag.tether.snapMode === 'flush' ? palette.tealHex : palette.amberHex;
+        this.tetherGroup.add(
+          buildTwoPassDashedEdges(
+            [{ start: activeDrag.tether.hostNode.worldPosition, end: activeDrag.childWorldPos }],
+            {
+              colorHex: tetherColor,
+              frontOpacity: 1.0,
+              ghostOpacity: 0.55,
+              dashSize: dashBase * 1.1,
+              gapSize: dashBase * 0.55,
+              renderOrderBase: 18,
+            },
+          ),
+        );
+      }
+    } else if (activeMount?.tether) {
+      const tetherColor =
+        activeMount.tether.snapMode === 'flush' ? palette.tealHex : palette.amberHex;
+      this.tetherGroup.add(
+        buildTwoPassDashedEdges(
+          [
+            {
+              start: activeMount.tether.hostNode.worldPosition,
+              end: activeMount.currentRootWorldPos,
+            },
+          ],
+          {
+            colorHex: tetherColor,
+            frontOpacity: 1.0,
+            ghostOpacity: 0.55,
+            dashSize: dashBase * 1.1,
+            gapSize: dashBase * 0.55,
+            renderOrderBase: 18,
+          },
+        ),
+      );
+    } else if (
+      this.wireConnect &&
+      this.wireConnect.hoveredTargetFrameId &&
+      this.tfGraph
+    ) {
+      const src = this.tfGraph.nodeById.get(this.wireConnect.sourceFrameId);
+      const dst = this.tfGraph.nodeById.get(this.wireConnect.hoveredTargetFrameId);
+      if (src && dst) {
+        const wireColor = this.wireConnect.hoveredTargetValid
+          ? palette.tealHex
+          : this.theme === 'light'
+            ? 0xb91c1c
+            : 0xf87171;
+        this.tetherGroup.add(
+          buildTwoPassDashedEdges([{ start: src.worldPosition, end: dst.worldPosition }], {
+            colorHex: wireColor,
+            frontOpacity: 1.0,
+            ghostOpacity: 0.55,
+            dashSize: dashBase * 1.1,
+            gapSize: dashBase * 0.55,
+            renderOrderBase: 18,
+          }),
+        );
+      }
+    }
+  }
+
+  // ==================== INLINE `+` FLOATING PILL & TETHER READOUT ====================
+
+  public focusInlineFrameNameInput(): void {
+    if (!this.selection || this.selection.kind !== 'frame') return;
+    this.pillEditingName = true;
+    this.pillRenderedKey = null;
+    this.updateOverlayPositions();
+    if (this.pillNameInputEl) {
+      this.pillNameInputEl.focus();
+      this.pillNameInputEl.select();
+    }
+  }
+
+  private hideFramePill(): void {
+    this.framePillEl.style.display = 'none';
+    this.pillRenderedKey = null;
+    this.pillEditingName = false;
+    this.pillNameInputEl = null;
+  }
+
+  private updateOverlayPositions(): void {
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    this.updateFramePillOverlay(rect);
+    this.updateTetherReadoutPosition(rect);
+    if (this.wireConnect) {
+      this.renderWireSvgOverlay(rect);
+    }
+  }
+
+  private updateFramePillOverlay(rect: DOMRect): void {
+    if (
+      !this.spec ||
+      !this.tfGraph ||
+      !this.selection ||
+      (this.selection.kind !== 'link' && this.selection.kind !== 'frame') ||
+      this.catalogDrag ||
+      this.mountDrag ||
+      this.tetherPreview
+    ) {
+      this.hideFramePill();
+      return;
+    }
+
+    const rigPath = this.selection.rigPath ?? [];
+    const frameId = makeTfFrameId(rigPath, this.selection.name);
+    const node = this.tfGraph.nodeById.get(frameId);
+    if (!node) {
+      this.hideFramePill();
+      return;
+    }
+
+    const proj = this.projectToStage(node.worldPosition, rect);
+    if (!proj) {
+      this.hideFramePill();
+      return;
+    }
+
+    // Rebuild pill DOM only when selected frame identity or edit state changes
+    const renderKey = `${node.id}|${node.kind}|${this.pillEditingName ? 'edit' : 'view'}|${this.wireConnect?.sourceFrameId === node.id ? 'wire' : ''}`;
+    if (this.pillRenderedKey !== renderKey) {
+      this.pillRenderedKey = renderKey;
+      this.pillNameInputEl = null;
+      this.framePillEl.innerHTML = '';
+      this.framePillEl.className = `studio-frame-pill${node.kind === 'custom' ? ' is-custom' : ''}${
+        this.wireConnect?.sourceFrameId === node.id ? ' is-connecting' : ''
+      }`;
+      this.framePillEl.setAttribute('data-frame-id', node.id);
+
+      // Left crisp 5x5 drag-wire connector handle
+      const wireHandle = createEl('button', 'studio-pill-wire-handle');
+      wireHandle.type = 'button';
+      wireHandle.title = 'Drag to another rig frame to connect (or click Connect)';
+      wireHandle.setAttribute('aria-label', 'Drag wire to connect frame');
+      wireHandle.setAttribute('data-wire-handle', 'true');
+      wireHandle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.dragPointerId = e.pointerId;
+        this.pointerMode = 'drag-wire';
+        this.startWireConnect(node.id, 'drag');
+      });
+      this.framePillEl.appendChild(wireHandle);
+
+      // Frame name (inline editable input for custom frames when editing)
+      if (this.pillEditingName && node.kind === 'custom') {
+        const input = createEl('input', 'studio-frame-pill-input');
+        input.type = 'text';
+        input.value = node.frameName;
+        input.setAttribute('aria-label', 'Custom TF frame name');
+        input.setAttribute('data-pill-name-input', 'true');
+
+        let committed = false;
+        const commitRename = () => {
+          if (committed) return;
+          committed = true;
+          const nextName = input.value.trim();
+          this.pillEditingName = false;
+          this.pillRenderedKey = null;
+          if (nextName && nextName !== node.frameName) {
+            this.callbacks.onRenameCustomFrame?.([...node.rigPath], node.frameName, nextName);
+          } else {
+            this.updateOverlayPositions();
+          }
+        };
+
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commitRename();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            committed = true;
+            this.pillEditingName = false;
+            this.pillRenderedKey = null;
+            this.updateOverlayPositions();
+          }
+        });
+        input.addEventListener('blur', commitRename);
+        this.pillNameInputEl = input;
+        this.framePillEl.appendChild(input);
+      } else {
+        const nameEl = createEl(
+          'span',
+          'studio-frame-pill-name',
+          formatQualifiedFrameLabel(node.rigPath, node.frameName),
+        );
+        if (node.kind === 'custom') {
+          nameEl.title = 'Double-click to rename TF frame';
+          nameEl.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            this.focusInlineFrameNameInput();
+          });
+        }
+        this.framePillEl.appendChild(nameEl);
+      }
+
+      // Inline `+` button to create a child custom TF frame right in 3D
+      const addBtn = createEl('button', 'studio-pill-btn is-add', '+');
+      addBtn.type = 'button';
+      addBtn.title = `Add child TF frame parented to "${node.frameName}"`;
+      addBtn.setAttribute('aria-label', `Add child TF frame on ${node.frameName}`);
+      addBtn.setAttribute('data-pill-add', 'true');
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.callbacks.onAddChildFrame?.([...node.rigPath], node.frameName);
+      });
+      this.framePillEl.appendChild(addBtn);
+
+      // Quick `Connect` button (click-to-connect or cancel)
+      const isWireSource = this.wireConnect?.sourceFrameId === node.id;
+      const connectBtn = createEl(
+        'button',
+        `studio-pill-btn is-connect${isWireSource ? ' is-active' : ''}`,
+        isWireSource ? 'Esc' : 'Connect',
+      );
+      connectBtn.type = 'button';
+      connectBtn.title = isWireSource
+        ? 'Cancel wire connection (Esc)'
+        : 'Click another rig TF frame to connect/reparent';
+      connectBtn.setAttribute('data-pill-connect', 'true');
+      connectBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.wireConnect?.sourceFrameId === node.id) {
+          this.cancelWireConnect();
+        } else {
+          this.startWireConnect(node.id, 'click');
+        }
+      });
+      this.framePillEl.appendChild(connectBtn);
+
+      // Delete button for custom TF frames
+      if (node.kind === 'custom') {
+        const delBtn = createEl('button', 'studio-pill-btn is-danger', '×');
+        delBtn.type = 'button';
+        delBtn.title = `Delete custom TF frame "${node.frameName}"`;
+        delBtn.setAttribute('aria-label', `Delete custom TF frame ${node.frameName}`);
+        delBtn.setAttribute('data-pill-delete', 'true');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.callbacks.onDeleteCustomFrame?.([...node.rigPath], node.frameName);
+        });
+        this.framePillEl.appendChild(delBtn);
+      }
+    }
+
+    this.framePillEl.style.display = 'inline-flex';
+    const pillW = this.framePillEl.offsetWidth || 180;
+    const pillH = this.framePillEl.offsetHeight || 24;
+    const padX = 10;
+    const padTop = 44;
+    const padBottom = 38;
+
+    let left = proj.x + 18;
+    let top = proj.y - pillH - 12;
+    if (left + pillW > rect.width - padX) {
+      left = proj.x - pillW - 18;
+    }
+    if (top < padTop) {
+      top = proj.y + 14;
+    }
+
+    const clampedX = THREE.MathUtils.clamp(left, padX, Math.max(padX, rect.width - pillW - padX));
+    const clampedY = THREE.MathUtils.clamp(top, padTop, Math.max(padTop, rect.height - pillH - padBottom));
+    this.framePillEl.style.left = `${clampedX.toFixed(1)}px`;
+    this.framePillEl.style.top = `${clampedY.toFixed(1)}px`;
+  }
+
+  private updateTetherReadoutPosition(rect: DOMRect): void {
+    const activeDrag = this.catalogDrag ?? this.tetherPreview;
+    const activeMount = this.mountDrag;
+
+    if (activeDrag?.tether) {
+      const p0 = this.projectToStage(activeDrag.tether.hostNode.worldPosition, rect);
+      const p1 = this.projectToStage(activeDrag.childWorldPos, rect);
+      if (p0 && p1) {
+        this.showTetherReadoutAt(
+          rect,
+          (p0.x + p1.x) * 0.5,
+          Math.min(p0.y, p1.y) - 24,
+          activeDrag.tether.readout,
+          activeDrag.tether.snapMode === 'flush' ? 'is-flush' : 'is-offset',
+        );
+        return;
+      }
+    }
+
+    if (activeMount?.tether) {
+      const p0 = this.projectToStage(activeMount.tether.hostNode.worldPosition, rect);
+      const p1 = this.projectToStage(activeMount.currentRootWorldPos, rect);
+      if (p0 && p1) {
+        this.showTetherReadoutAt(
+          rect,
+          (p0.x + p1.x) * 0.5,
+          Math.min(p0.y, p1.y) - 24,
+          activeMount.tether.readout,
+          activeMount.tether.snapMode === 'flush' ? 'is-flush' : 'is-offset',
+        );
+        return;
+      }
+    }
+
+    if (this.wireConnect && this.tfGraph) {
+      const src = this.tfGraph.nodeById.get(this.wireConnect.sourceFrameId);
+      const srcLabel = src ? formatQualifiedFrameLabel(src.rigPath, src.frameName) : 'frame';
+      if (this.wireConnect.hoveredTargetFrameId) {
+        const dst = this.tfGraph.nodeById.get(this.wireConnect.hoveredTargetFrameId);
+        const dstLabel = dst ? formatQualifiedFrameLabel(dst.rigPath, dst.frameName) : 'target';
+        const text = this.wireConnect.hoveredTargetValid
+          ? `${srcLabel} ↔ ${dstLabel} · CONNECT`
+          : `${srcLabel} ✕ ${dstLabel} · CYCLE BLOCKED`;
+        this.showTetherReadoutAt(
+          rect,
+          this.wireConnect.pointerStageX,
+          this.wireConnect.pointerStageY - 22,
+          text,
+          this.wireConnect.hoveredTargetValid ? 'is-flush' : 'is-invalid',
+        );
+        return;
+      }
+      this.showTetherReadoutAt(
+        rect,
+        this.wireConnect.pointerStageX,
+        this.wireConnect.pointerStageY - 22,
+        `WIRE FROM ${srcLabel} · CLICK TARGET FRAME (ESC CANCEL)`,
+        'is-offset',
+      );
+      return;
+    }
+
+    this.tetherReadoutEl.style.display = 'none';
+  }
+
+  private showTetherReadoutAt(
+    rect: DOMRect,
+    centerX: number,
+    topY: number,
+    text: string,
+    variantClass: 'is-flush' | 'is-offset' | 'is-invalid',
+  ): void {
+    this.tetherReadoutEl.textContent = text;
+    this.tetherReadoutEl.className = `studio-tether-readout ${variantClass}`;
+    this.tetherReadoutEl.style.display = 'inline-flex';
+    const w = this.tetherReadoutEl.offsetWidth || 200;
+    const h = this.tetherReadoutEl.offsetHeight || 22;
+    const clampedX = THREE.MathUtils.clamp(centerX - w * 0.5, 10, Math.max(10, rect.width - w - 10));
+    const clampedY = THREE.MathUtils.clamp(topY - h * 0.5, 44, Math.max(44, rect.height - h - 38));
+    this.tetherReadoutEl.style.left = `${clampedX.toFixed(1)}px`;
+    this.tetherReadoutEl.style.top = `${clampedY.toFixed(1)}px`;
+  }
+
+  // ==================== SPEC LOADING & TRANSFORM SYNC ====================
 
   public async setSpec(
     spec: RigSpec,
@@ -824,7 +2333,6 @@ export class StudioViewport {
 
     this.frameTransforms = computeFrameTransformsThree(this.spec, rootVisual.linkTransforms);
 
-    // Recursively build all mounted sub-rigs (depth >= 1)
     const buildMountedSubRigsRecursive = async (
       parentSpec: RigSpec,
       parentMountPath: string[],
@@ -901,19 +2409,19 @@ export class StudioViewport {
 
     this.refreshTransformsOnly({ syncGizmo: true });
 
-    // Reframe camera on initial load or explicit resetCamera
     if (!this.hasFramedOnce || options?.resetCamera) {
       this.computeSceneFraming();
       this.resetView();
       this.hasFramedOnce = true;
+      // Rebuild TF visuals after framing so square/dash sizing uses updated fitRadius
+      this.rebuildTfTreeVisuals();
+      this.updateOverlayPositions();
     } else {
       this.updateOutlineWidths();
+      this.updateOverlayPositions();
     }
   }
 
-  /**
-   * Fast path when only frame/mount transforms or selection changed (no GLB reload!).
-   */
   public updateTransformsFromSpec(
     spec: RigSpec,
     selection?: StudioSelection | null,
@@ -967,11 +2475,11 @@ export class StudioViewport {
     const rigFrameTransforms = new Map<MountedSubRigVisual | null, Map<string, THREE.Matrix4>>();
     rigFrameTransforms.set(null, this.frameTransforms);
 
-    // Update each mount wrapper transform in topological parent-before-child order
     for (const sub of this.subRigs) {
       const mount = this.findMountByPath(sub.mountPath);
       if (!mount) continue;
       sub.parentFrame = mount.parent;
+      sub.spec = mount.rig;
       const parentWorldMat = sub.parentSubRig
         ? sub.parentSubRig.worldMatrix
         : new THREE.Matrix4().identity();
@@ -994,6 +2502,7 @@ export class StudioViewport {
       sub.wrapper.position.copy(pos);
       sub.wrapper.quaternion.copy(quat);
       sub.wrapper.scale.copy(scale);
+      sub.wrapper.updateMatrix();
 
       rigFrameTransforms.set(
         sub,
@@ -1002,8 +2511,10 @@ export class StudioViewport {
     }
 
     this.applyExplodePositions();
-    this.rebuildFrameMarkers();
+    this.rebuildTfGraphFromCurrentWrappers();
+    this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(options.syncGizmo);
+    this.updateOverlayPositions();
   }
 
   private computeSceneFraming(): void {
@@ -1029,6 +2540,7 @@ export class StudioViewport {
     for (const sub of this.subRigs) {
       const { parentOffset, totalOffset } = offsets.get(sub)!;
       sub.wrapper.position.copy(sub.baseWorldPosition).add(totalOffset);
+      sub.wrapper.updateMatrix();
 
       const showGuide = this.explodeFactor > 0.015;
       sub.guideLine.visible = showGuide;
@@ -1047,17 +2559,25 @@ export class StudioViewport {
   private getSelectionWorldMatrix(selection: StudioSelection | null): THREE.Matrix4 | null {
     if (!selection || !this.spec) return null;
     if (selection.kind === 'link' || selection.kind === 'frame') {
-      return this.frameTransforms.get(selection.name)?.clone() ?? null;
+      const rigPath = selection.rigPath ?? [];
+      const tfNode = this.tfGraph?.nodeById.get(makeTfFrameId(rigPath, selection.name));
+      if (tfNode) {
+        return tfNode.worldMatrix.clone();
+      }
+      if (rigPath.length === 0) {
+        return this.frameTransforms.get(selection.name)?.clone() ?? null;
+      }
+      return null;
     }
     if (selection.kind === 'mount') {
-      const sub = this.subRigs.find(
-        (s) => s.parentSubRig === null && s.mountName === selection.name,
-      );
+      const mountPath = getSelectionMountPath(selection);
+      const mountKey = rigPathKey(mountPath);
+      const sub = this.subRigs.find((s) => rigPathKey(s.mountPath) === mountKey);
       if (sub) {
         sub.wrapper.updateMatrix();
         return sub.wrapper.matrix.clone();
       }
-      const mount = this.spec.mounts.find((m) => m.name === selection.name);
+      const mount = this.findMountByPath(mountPath);
       if (!mount) return null;
       const parentMat =
         this.frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
@@ -1069,14 +2589,18 @@ export class StudioViewport {
   private syncSelectionVisuals(syncGizmo: boolean): void {
     const palette = getThemePalette(this.theme);
 
-    // Highlight selected sub-rig (including any nested child mounts) while keeping root crisp
-    const selectedMount = this.selection?.kind === 'mount' ? this.selection.name : null;
+    const selectedRigKey = rigPathKey(getSelectionRigPath(this.selection));
+    const selectedMountKey =
+      this.selection?.kind === 'mount' ? rigPathKey(getSelectionMountPath(this.selection)) : null;
+
     this.rootVisual?.applyStyle(palette, 'normal');
     for (const sub of this.subRigs) {
-      sub.visual.applyStyle(
-        palette,
-        sub.topLevelMountName === selectedMount ? 'highlighted' : 'normal',
-      );
+      const subKey = rigPathKey(sub.mountPath);
+      const isHighlighted =
+        (selectedMountKey !== null &&
+          (subKey === selectedMountKey || subKey.startsWith(`${selectedMountKey}/`))) ||
+        (selectedRigKey.length > 0 && subKey === selectedRigKey);
+      sub.visual.applyStyle(palette, isHighlighted ? 'highlighted' : 'normal');
     }
 
     const selMat = this.getSelectionWorldMatrix(this.selection);
@@ -1086,13 +2610,11 @@ export class StudioViewport {
       const scale = new THREE.Vector3();
       selMat.decompose(pos, quat, scale);
 
-      // Attach TransformControls gizmo to custom TF frames & mounts (when not exploded)
       const isEditable =
         (this.selection?.kind === 'frame' || this.selection?.kind === 'mount') &&
         this.explodedTarget === 0;
 
-      // Show standalone ROS axes on read-only links (or when exploded); when TransformControls
-      // is attached in ROS-aligned local basis, its X/Y/Z arrows already display ROS REP-103 axes.
+      // Expand selected frame into crisp RGB XYZ triad (or ROS-aligned TransformControls RGB axes when editable)
       this.rosAxesGroup.visible = !isEditable;
       this.rosAxesGroup.position.copy(pos);
       this.rosAxesGroup.quaternion.copy(quat);
@@ -1123,10 +2645,33 @@ export class StudioViewport {
     }
   }
 
+  // ==================== PUBLIC CONTROLS ====================
+
   public setSelection(selection: StudioSelection | null): void {
     this.selection = selection;
-    this.rebuildFrameMarkers();
+    this.pillEditingName = false;
+    this.pillRenderedKey = null;
+    this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
+  }
+
+  public setTfMode(mode: TfVisibilityMode): void {
+    if (this.tfMode === mode) return;
+    this.tfMode = mode;
+    this.syncTfModeButtons();
+    this.rebuildTfTreeVisuals();
+    this.updateOverlayPositions();
+    this.callbacks.onTfModeChange?.(mode);
+    this.renderOnce();
+  }
+
+  public getTfMode(): TfVisibilityMode {
+    return this.tfMode;
+  }
+
+  public getTfGraph(): TfTreeGraph | null {
+    return this.tfGraph;
   }
 
   public setGizmoMode(mode: GizmoMode): void {
@@ -1152,8 +2697,11 @@ export class StudioViewport {
     if (options?.immediate) {
       this.explodeFactor = this.explodedTarget;
       this.applyExplodePositions();
+      this.rebuildTfGraphFromCurrentWrappers();
+      this.rebuildTfTreeVisuals();
     }
     this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
   }
 
   public isExploded(): boolean {
@@ -1168,7 +2716,8 @@ export class StudioViewport {
     for (const sub of this.subRigs) {
       sub.guideMat.color.setHex(palette.guideHex);
     }
-    this.rebuildFrameMarkers();
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
     this.syncSelectionVisuals(false);
     this.renderOnce();
   }
@@ -1180,9 +2729,14 @@ export class StudioViewport {
     this.camera.zoom = 1.0;
     this.resizeViewport();
     this.updateCameraTransform();
+    this.updateOverlayPositions();
   }
 
-  public getLinkTransform(name: string): THREE.Matrix4 | undefined {
+  public getLinkTransform(name: string, rigPath?: readonly string[]): THREE.Matrix4 | undefined {
+    if (rigPath && rigPath.length > 0) {
+      const node = this.tfGraph?.nodeById.get(makeTfFrameId(rigPath, name));
+      return node?.localMatrix.clone();
+    }
     return this.frameTransforms.get(name)?.clone();
   }
 
@@ -1256,9 +2810,12 @@ export class StudioViewport {
       if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
         this.explodeFactor = stepExplodeFactor(this.explodeFactor, this.explodedTarget, dt, 12);
         this.applyExplodePositions();
+        this.rebuildTfGraphFromCurrentWrappers();
+        this.rebuildTfTreeVisuals();
+        this.updateOverlayPositions();
       }
 
-      if (this.isDragOverActive) {
+      if (this.isDragOverActive && !this.catalogDrag) {
         this.renderSnapTargets(undefined, undefined, this.activeSnapTarget ?? undefined);
       }
 
@@ -1284,6 +2841,7 @@ export class StudioViewport {
     this.unbindEvents();
     this.clearSceneContents();
     disposeObjectTree(this.rosAxesGroup);
+    disposeObjectTree(this.hoverRosAxesGroup);
     if (this.transformControls) {
       this.scene.remove(this.transformControls.getHelper());
       this.transformControls.dispose();
@@ -1298,4 +2856,22 @@ export class StudioViewport {
 function round5(n: number): number {
   const r = Math.round(n * 1e5) / 1e5;
   return Math.abs(r) < 1e-9 ? 0 : r;
+}
+
+function pointToSegmentDistance2D(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) {
+    return Math.hypot(px - x1, py - y1);
+  }
+  const t = THREE.MathUtils.clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
