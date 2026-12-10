@@ -1040,4 +1040,182 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
 
     viewport.destroy();
   });
+
+  it('applies live magnetic coplanar/right-angle/world-flat snapping, Alt bypass, badge & 3D guides in StudioViewport (#364)', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onLiveTransformChange = vi.fn();
+    const onTransformCommit = vi.fn();
+
+    const viewport = new StudioViewport(host, {
+      theme: 'dark',
+      gizmoMode: 'translate',
+      callbacks: { onLiveTransformChange, onTransformCommit },
+    });
+
+    const canvas = host.querySelector('canvas')!;
+    const mockRect = {
+      left: 0,
+      top: 0,
+      width: 640,
+      height: 480,
+      right: 640,
+      bottom: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    // Build spec with a tilted +15° camera mount frame and a mounted lidar sub-rig on it
+    const spec = makeDepth2RigSpec();
+    spec.frames.push({
+      name: 'tilted_cam',
+      parent: 'base',
+      xyz: [0.2, 0, 0.1],
+      rpy_deg: [0, 15, 0],
+    });
+    spec.mounts.push({
+      name: 'front_lidar',
+      parent: 'tilted_cam',
+      xyz: [0.05, 0.04, 0.08],
+      rpy_deg: [0, 0, 0],
+      rig: {
+        schema_version: 'rig.spec.v1',
+        name: 'mid360',
+        root_link: 'lidar_base',
+        base: {
+          kind: 'primitives',
+          links: ['lidar_base'],
+          bodies: [
+            {
+              name: 'body',
+              link: 'lidar_base',
+              shape: { kind: 'box', size: [0.06, 0.06, 0.06] },
+            },
+          ],
+        },
+        frames: [],
+        mounts: [],
+      },
+    });
+
+    await viewport.setSpec(spec, {
+      selection: { kind: 'mount', name: 'front_lidar', mountPath: ['front_lidar'] },
+    });
+
+    const internal = viewport as unknown as {
+      gizmoAnchor: THREE.Group;
+      snapGuidesGroup: THREE.Group;
+      transformControls: {
+        dispatchEvent: (event: { type: string; value?: unknown }) => void;
+      } | null;
+      handleGizmoObjectChange: () => void;
+      getTfGraph: () => ReturnType<typeof buildTfTreeGraph> | null;
+    };
+
+    const snapBadge = host.querySelector<HTMLElement>('[data-snap-readout="true"]')!;
+    expect(snapBadge).not.toBeNull();
+    expect(snapBadge.style.display).toBe('none');
+    expect(internal.snapGuidesGroup.visible).toBe(false);
+
+    const parentNode = viewport
+      .getTfGraph()!
+      .nodeById.get(makeTfFrameId([], 'tilted_cam'))!;
+
+    const setGizmoLocalPose = (xyz: [number, number, number], rpy: [number, number, number]) => {
+      const worldMat = parentNode.worldMatrix
+        .clone()
+        .multiply(rosTransformToThreeMatrix(xyz, rpy));
+      const gizmoMat = worldMat.clone().multiply(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      gizmoMat.decompose(pos, quat, scale);
+      internal.gizmoAnchor.position.copy(pos);
+      internal.gizmoAnchor.quaternion.copy(quat);
+      internal.gizmoAnchor.updateMatrix();
+      internal.handleGizmoObjectChange();
+    };
+
+    // 1. Translate drag near parent Y = 0 centerline (5mm within ±8mm threshold)
+    internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: true });
+    setGizmoLocalPose([0.12, 0.005, 0.04], [0, 0, 0]);
+
+    expect(onLiveTransformChange).toHaveBeenLastCalledWith(
+      { kind: 'mount', name: 'front_lidar', mountPath: ['front_lidar'] },
+      [0.12, 0, 0.04],
+      [0, 0, 0],
+    );
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('Y = 0.000m');
+    expect(internal.snapGuidesGroup.visible).toBe(true);
+    const guideObj = internal.snapGuidesGroup.getObjectByName('snap_coplanar_guides')!;
+    expect(guideObj).toBeDefined();
+    expect(guideObj.userData.snappedAxes).toEqual(['y']);
+    const guideLine = guideObj.getObjectByName('snap_coplanar_guides_front') as THREE.LineSegments;
+    expect((guideLine.material as THREE.LineBasicMaterial).color.getHex()).toBe(
+      getThemePalette('dark').accent5Hex,
+    );
+
+    // 2. Live Alt keydown bypasses snap immediately, hides badge & 3D guides
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+    expect(onLiveTransformChange).toHaveBeenLastCalledWith(
+      { kind: 'mount', name: 'front_lidar', mountPath: ['front_lidar'] },
+      [0.12, 0.005, 0.04],
+      [0, 0, 0],
+    );
+    expect(snapBadge.style.display).toBe('none');
+    expect(internal.snapGuidesGroup.visible).toBe(false);
+
+    // 3. Releasing Alt mid-drag immediately re-engages coplanar snap, badge, & 3D guides
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false, bubbles: true }));
+    expect(onLiveTransformChange).toHaveBeenLastCalledWith(
+      { kind: 'mount', name: 'front_lidar', mountPath: ['front_lidar'] },
+      [0.12, 0, 0.04],
+      [0, 0, 0],
+    );
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('Y = 0.000m');
+    expect(internal.snapGuidesGroup.visible).toBe(true);
+
+    // 4. Ending drag commits once & cleans up badge and 3D guides
+    internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: false });
+    expect(onTransformCommit).toHaveBeenCalledTimes(1);
+    expect(onTransformCommit).toHaveBeenLastCalledWith(
+      { kind: 'mount', name: 'front_lidar', mountPath: ['front_lidar'] },
+      [0.12, 0, 0.04],
+      [0, 0, 0],
+    );
+    expect(snapBadge.style.display).toBe('none');
+    expect(internal.snapGuidesGroup.visible).toBe(false);
+
+    // 5. Switch to Rotate gizmo on tilted +15° front_camera: snap world-flat -> local pitch -15°
+    viewport.setGizmoMode('rotate');
+    internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: true });
+    setGizmoLocalPose([0.12, 0.04, 0.04], [0, -12, 0]);
+
+    const lastCall = onLiveTransformChange.mock.calls.at(-1)!;
+    expect(lastCall[2][0]).toBeCloseTo(0, 4);
+    expect(lastCall[2][1]).toBeCloseTo(-15, 4);
+    expect(lastCall[2][2]).toBeCloseTo(0, 4);
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('SNAP 0° WORLD FLAT');
+    expect(internal.snapGuidesGroup.visible).toBe(false);
+
+    // 6. Rotate near relative 90° yaw on tilted parent -> SNAP 90° REL
+    setGizmoLocalPose([0.12, 0.04, 0.04], [0, 2, 92]);
+    expect(onLiveTransformChange.mock.calls.at(-1)![2]).toEqual([0, 0, 90]);
+    expect(snapBadge.style.display).toBe('inline-flex');
+    expect(snapBadge.textContent).toBe('SNAP 90° REL');
+
+    // 7. Rotate outside ±6° -> unsnapped, badge hides immediately
+    setGizmoLocalPose([0.12, 0.04, 0.04], [0, 22, 35]);
+    expect(snapBadge.style.display).toBe('none');
+
+    internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: false });
+    expect(snapBadge.style.display).toBe('none');
+
+    viewport.destroy();
+  });
 });

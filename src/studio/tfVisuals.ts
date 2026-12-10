@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { rosPosToThree } from '../spec/coords';
+import type { Vec3 } from '../spec/types';
 import { getThemePalette } from '../shared/theme';
+import type { RosAxis } from './snapMath';
 
 export type FrameSquareEmphasis =
   | 'auxiliary'
@@ -262,6 +265,98 @@ export function buildRosTriadGroup(
     tip.renderOrder = 23;
     group.add(tip);
   }
+
+  return group;
+}
+
+export interface CoplanarSnapGuideOptions {
+  /** Local ROS axes magnetically locked to `0.000 m`. */
+  snappedAxes: readonly RosAxis[];
+  /** Current snapped child position in the parent TF frame's ROS coordinates (meters). */
+  localXyz: Readonly<Vec3>;
+  /** Half-length of each alignment guide line in meters. */
+  extent: number;
+  /** Semantic accent color hex (`palette.accent5Hex` emerald from `tokens.json`). */
+  colorHex: number;
+  frontOpacity?: number;
+  ghostOpacity?: number;
+}
+
+/**
+ * Builds crisp faint 3D coplanar / axis-zero alignment guide lines in the parent TF frame's
+ * Three.js conjugated coordinate space (`rosPosToThree`), highlighting locked parent planes
+ * (e.g. `Y = 0` XZ centerline, `Z = 0` XY flush plane, `X = 0` YZ plane).
+ */
+export function buildCoplanarSnapGuides(options: CoplanarSnapGuideOptions): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'snap_coplanar_guides';
+  group.userData.snappedAxes = [...options.snappedAxes];
+  if (options.snappedAxes.length === 0) return group;
+
+  const [lx, ly, lz] = options.localXyz;
+  const maxOffset = Math.max(Math.abs(lx), Math.abs(ly), Math.abs(lz));
+  const ext = Math.max(options.extent, maxOffset * 1.35 + 0.08);
+  const pts: number[] = [];
+
+  const pushRosSeg = (a: Vec3, b: Vec3) => {
+    const va = rosPosToThree(a);
+    const vb = rosPosToThree(b);
+    pts.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+  };
+
+  for (const axis of options.snappedAxes) {
+    if (axis === 'x') {
+      // X = 0 (parent YZ plane): cross-lines through snapped point + parent origin centerline
+      pushRosSeg([0, ly - ext, lz], [0, ly + ext, lz]);
+      pushRosSeg([0, ly, lz - ext], [0, ly, lz + ext]);
+      if (Math.abs(ly) > 1e-4 || Math.abs(lz) > 1e-4) {
+        pushRosSeg([0, 0, 0], [0, ly, lz]);
+      }
+    } else if (axis === 'y') {
+      // Y = 0 (parent XZ centerline plane): cross-lines through snapped point + origin link
+      pushRosSeg([lx - ext, 0, lz], [lx + ext, 0, lz]);
+      pushRosSeg([lx, 0, lz - ext], [lx, 0, lz + ext]);
+      if (Math.abs(lx) > 1e-4 || Math.abs(lz) > 1e-4) {
+        pushRosSeg([0, 0, 0], [lx, 0, lz]);
+      }
+    } else if (axis === 'z') {
+      // Z = 0 (parent XY flush plane): cross-lines through snapped point + origin link
+      pushRosSeg([lx - ext, ly, 0], [lx + ext, ly, 0]);
+      pushRosSeg([lx, ly - ext, 0], [lx, ly + ext, 0]);
+      if (Math.abs(lx) > 1e-4 || Math.abs(ly) > 1e-4) {
+        pushRosSeg([0, 0, 0], [lx, ly, 0]);
+      }
+    }
+  }
+
+  if (pts.length === 0) return group;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+
+  const ghostMat = new THREE.LineBasicMaterial({
+    color: options.colorHex,
+    transparent: true,
+    opacity: options.ghostOpacity ?? 0.28,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const ghostLines = new THREE.LineSegments(geo, ghostMat);
+  ghostLines.name = 'snap_coplanar_guides_ghost';
+  ghostLines.renderOrder = 19;
+  group.add(ghostLines);
+
+  const frontMat = new THREE.LineBasicMaterial({
+    color: options.colorHex,
+    transparent: true,
+    opacity: options.frontOpacity ?? 0.72,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const frontLines = new THREE.LineSegments(geo, frontMat);
+  frontLines.name = 'snap_coplanar_guides_front';
+  frontLines.renderOrder = 20;
+  group.add(frontLines);
 
   return group;
 }

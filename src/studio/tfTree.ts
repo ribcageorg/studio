@@ -12,6 +12,7 @@ import {
   wouldCreateFrameCycle,
   wouldCreateMountCycle,
 } from './state';
+import { snapDragConnectTransform } from './snapMath';
 
 export type TfVisibilityMode = 'auto' | 'all' | 'off';
 
@@ -574,23 +575,27 @@ function round5(n: number): number {
 /**
  * Computes canonical `rig.spec.v1` mount transform (`xyz`, `rpy_deg`) in the host parent frame's
  * ROS Z-up coordinate system from world Three.js matrices.
+ *
+ * - `snapMode === 'flush'`: snaps flush to `[0, 0, 0] / [0, 0, 0]`.
+ * - `snapMode === 'offset'`: preserves spatial offset `xyz` and (unless `bypassSnap` is true)
+ *   snaps orientation to the nearest right-angle relative to the host TF frame (or world-flat
+ *   when within ±6°).
  */
 export function computeMountedTransformFromWorld(
   hostFrameWorldMatrix: THREE.Matrix4,
   childWorldMatrix: THREE.Matrix4,
   snapMode: 'flush' | 'offset',
+  options?: { bypassSnap?: boolean },
 ): { xyz: Vec3; rpy_deg: Vec3 } {
-  if (snapMode === 'flush') {
-    return {
-      xyz: [0, 0, 0],
-      rpy_deg: [0, 0, 0],
-    };
-  }
-  const localThreeMat = hostFrameWorldMatrix.clone().invert().multiply(childWorldMatrix);
-  const tf = threeMatrixToRosTransform(localThreeMat);
+  const res = snapDragConnectTransform({
+    hostFrameWorldMatrix,
+    childWorldMatrix,
+    snapMode,
+    bypassSnap: options?.bypassSnap,
+  });
   return {
-    xyz: [round5(tf.xyz[0]), round5(tf.xyz[1]), round5(tf.xyz[2])],
-    rpy_deg: [round5(tf.rpy_deg[0]), round5(tf.rpy_deg[1]), round5(tf.rpy_deg[2])],
+    xyz: res.xyz,
+    rpy_deg: res.rpy_deg,
   };
 }
 

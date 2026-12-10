@@ -885,6 +885,12 @@ body {
   border-radius: 0;
 }
 
+.studio-tether-readout.is-flush {
+  border-color: var(--rc-accent5);
+  background: var(--rc-tint5);
+  color: var(--rc-accent5);
+}
+
 .studio-tether-readout.is-offset {
   border-color: var(--rc-tf);
   color: var(--rc-tf);
@@ -894,6 +900,25 @@ body {
   border-color: var(--rc-danger);
   color: var(--rc-danger);
   background: var(--rc-bg0);
+}
+
+.studio-snap-readout {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--rc-accent5);
+  background: var(--rc-tint5);
+  color: var(--rc-accent5);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 10;
+  border-radius: 0;
 }
 
 .studio-ancestor-chain {

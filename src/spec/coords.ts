@@ -42,22 +42,42 @@ export function rosRpyDegToRosQuat(rpyDeg: Readonly<Vec3>): THREE.Quaternion {
   return new THREE.Quaternion().setFromEuler(euler);
 }
 
-export function rosRpyDegToThreeQuat(rpyDeg: Readonly<Vec3>): THREE.Quaternion {
-  const qRos = rosRpyDegToRosQuat(rpyDeg);
+export function rosQuatToThreeQuat(qRos: THREE.Quaternion): THREE.Quaternion {
+  const qNorm = qRos.clone().normalize();
   // Conjugation q_three = q_C * q_ros * q_C^-1 maps axis u -> C * u = (x, z, -y)
-  return new THREE.Quaternion(qRos.x, qRos.z, -qRos.y, qRos.w).normalize();
+  return new THREE.Quaternion(qNorm.x, qNorm.z, -qNorm.y, qNorm.w).normalize();
 }
 
-export function threeQuatToRosRpyDeg(qThree: THREE.Quaternion): Vec3 {
+export function threeQuatToRosQuat(qThree: THREE.Quaternion): THREE.Quaternion {
   const qNorm = qThree.clone().normalize();
   // Inverse conjugation maps axis (x, y, z) -> (x, -z, y)
-  const qRos = new THREE.Quaternion(qNorm.x, -qNorm.z, qNorm.y, qNorm.w).normalize();
-  const euler = new THREE.Euler().setFromQuaternion(qRos, 'ZYX');
+  return new THREE.Quaternion(qNorm.x, -qNorm.z, qNorm.y, qNorm.w).normalize();
+}
+
+export function rosQuatToRosRpyDeg(qRos: THREE.Quaternion): Vec3 {
+  const qNorm = qRos.clone().normalize();
+  const euler = new THREE.Euler().setFromQuaternion(qNorm, 'ZYX');
   return [
     normalizeZero(euler.x * RAD2DEG),
     normalizeZero(euler.y * RAD2DEG),
     normalizeZero(euler.z * RAD2DEG),
   ];
+}
+
+export function rosRpyDegToThreeQuat(rpyDeg: Readonly<Vec3>): THREE.Quaternion {
+  return rosQuatToThreeQuat(rosRpyDegToRosQuat(rpyDeg));
+}
+
+export function threeQuatToRosRpyDeg(qThree: THREE.Quaternion): Vec3 {
+  return rosQuatToRosRpyDeg(threeQuatToRosQuat(qThree));
+}
+
+export function threeMatrixToRosWorldQuat(matrix: THREE.Matrix4): THREE.Quaternion {
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  matrix.decompose(pos, quat, scale);
+  return threeQuatToRosQuat(quat);
 }
 
 export function rosTransformToThreeMatrix(

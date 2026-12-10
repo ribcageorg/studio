@@ -6,6 +6,7 @@ import {
   ROS_Z_UP_TO_GLTF_Y_UP_MATRIX,
   rosTransformToThreeMatrix,
   threeMatrixToRosTransform,
+  threeMatrixToRosWorldQuat,
 } from '../spec/coords';
 import type { RigMount, RigSpec, ThemeMode, Vec3 } from '../spec/types';
 import { createEl } from '../shared/dom';
@@ -43,6 +44,13 @@ import {
   type TfVisibilityMode,
 } from './tfTree';
 import {
+  snapDragConnectTransform,
+  snapRotation,
+  snapTranslation,
+  type RosAxis,
+} from './snapMath';
+import {
+  buildCoplanarSnapGuides,
   buildOrientedFrameSquare,
   buildRosTriadGroup,
   buildTwoPassDashedEdges,
@@ -168,14 +176,21 @@ interface ActiveWireConnect {
   hoveredTargetReason?: string;
 }
 
+interface ActiveSnapFeedback {
+  kind: 'translation' | 'rotation' | 'drag-connect';
+  label: string;
+  worldPos: THREE.Vector3;
+  snappedAxes: RosAxis[];
+  parentWorldMat: THREE.Matrix4 | null;
+  localXyz: Vec3 | null;
+}
+
 const DEFAULT_AZIMUTH = Math.PI * 0.25;
 const DEFAULT_ELEVATION = 0.48;
 const MIN_ELEVATION = -Math.PI * 0.46;
 const MAX_ELEVATION = Math.PI * 0.46;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 5.0;
-const SNAP_TRANSLATE_METERS = 0.005; // 5mm
-const SNAP_ROTATE_RADIANS = (5 * Math.PI) / 180; // 5 deg
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -201,6 +216,7 @@ export class StudioViewport {
   private wireSvgEl!: SVGSVGElement;
   private framePillEl!: HTMLElement;
   private tetherReadoutEl!: HTMLElement;
+  private snapReadoutEl!: HTMLElement;
   private tfToggleEl!: HTMLElement;
   private tfModeButtons = new Map<TfVisibilityMode, HTMLButtonElement>();
   private hudStatusEl!: HTMLElement;
@@ -220,6 +236,7 @@ export class StudioViewport {
   private guidesGroup = new THREE.Group();
   private tfTreeGroup = new THREE.Group();
   private tetherGroup = new THREE.Group();
+  private snapGuidesGroup = new THREE.Group();
   private gizmoAnchor = new THREE.Group();
   private rosAxesGroup = buildRosTriadGroup(0.13, { name: 'studio:ros_axes' });
   private hoverRosAxesGroup = buildRosTriadGroup(0.11, {
@@ -260,6 +277,10 @@ export class StudioViewport {
   private isGizmoDragging = false;
   private gizmoSyncGuard = false;
   private gizmoLastTransform: { xyz: Vec3; rpy_deg: Vec3 } | null = null;
+  private gizmoRawWorldMat: THREE.Matrix4 | null = null;
+  private isAltKeyDown = false;
+  private isShiftKeyDown = false;
+  private activeSnapFeedback: ActiveSnapFeedback | null = null;
   private hoveredFrameId: TfFrameId | null = null;
   private hoveredMountEdgeKey: string | null = null;
   private hoveredRigKey: string | null = null;
@@ -318,6 +339,11 @@ export class StudioViewport {
     this.tetherReadoutEl.setAttribute('data-tether-readout', 'true');
     this.tetherReadoutEl.style.display = 'none';
 
+    this.snapReadoutEl = createEl('div', 'studio-snap-readout');
+    this.snapReadoutEl.setAttribute('data-snap-readout', 'true');
+    this.snapReadoutEl.setAttribute('aria-live', 'polite');
+    this.snapReadoutEl.style.display = 'none';
+
     this.hudAxisLegendEl = createEl('div', 'studio-viewport-axes-legend');
     this.hudAxisLegendEl.innerHTML =
       '<span class="axis-tag is-x">+X FWD</span>' +
@@ -369,6 +395,7 @@ export class StudioViewport {
       this.snapOverlayEl,
       this.wireSvgEl,
       this.tetherReadoutEl,
+      this.snapReadoutEl,
       this.framePillEl,
       this.hudAxisLegendEl,
       this.tfToggleEl,
@@ -423,6 +450,9 @@ export class StudioViewport {
     this.scene.add(this.guidesGroup);
     this.scene.add(this.tfTreeGroup);
     this.scene.add(this.tetherGroup);
+    this.snapGuidesGroup.name = 'studio:snap_guides';
+    this.snapGuidesGroup.visible = false;
+    this.scene.add(this.snapGuidesGroup);
     this.gizmoAnchor.name = 'studio:gizmo_anchor';
     this.scene.add(this.gizmoAnchor);
 
@@ -458,7 +488,13 @@ export class StudioViewport {
       this.transformControls.addEventListener('dragging-changed', (event) => {
         const dragging = Boolean(event.value);
         this.isGizmoDragging = dragging;
-        if (!dragging && this.gizmoLastTransform && this.selection) {
+        if (dragging) {
+          this.gizmoRawWorldMat = null;
+          return;
+        }
+        this.gizmoRawWorldMat = null;
+        this.clearActiveSnapFeedback();
+        if (this.gizmoLastTransform && this.selection) {
           if (this.selection.kind === 'frame' || this.selection.kind === 'mount') {
             this.callbacks.onTransformCommit?.(
               this.selection,
@@ -468,6 +504,7 @@ export class StudioViewport {
           }
           this.gizmoLastTransform = null;
         }
+        this.renderOnce();
       });
 
       this.transformControls.addEventListener('objectChange', () => {
@@ -483,13 +520,10 @@ export class StudioViewport {
 
   private applySnapSettings(): void {
     if (!this.transformControls) return;
-    if (this.snapEnabled) {
-      this.transformControls.setTranslationSnap(SNAP_TRANSLATE_METERS);
-      this.transformControls.setRotationSnap(SNAP_ROTATE_RADIANS);
-    } else {
-      this.transformControls.setTranslationSnap(null);
-      this.transformControls.setRotationSnap(null);
-    }
+    // Keep TransformControls unquantized so snapMath handles parent-TF magnetic right-angle,
+    // world-flat, coplanar axis-zero, 5mm/5° step quantization, and live Alt bypass cleanly.
+    this.transformControls.setTranslationSnap(null);
+    this.transformControls.setRotationSnap(null);
   }
 
   private bindEvents(): void {
@@ -498,6 +532,8 @@ export class StudioViewport {
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
     window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
     this.canvasEl.addEventListener('wheel', this.handleWheel, { passive: false });
     this.canvasEl.addEventListener('contextmenu', this.handleContextMenu);
     this.canvasEl.addEventListener('pointerleave', this.handleCanvasPointerLeave);
@@ -523,6 +559,8 @@ export class StudioViewport {
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);
     window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.canvasEl.removeEventListener('wheel', this.handleWheel);
     this.canvasEl.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvasEl.removeEventListener('pointerleave', this.handleCanvasPointerLeave);
@@ -537,7 +575,53 @@ export class StudioViewport {
     this.resizeObserver = null;
   }
 
+  private updateModifierSnapState(nextAlt: boolean, nextShift: boolean): void {
+    const altChanged = this.isAltKeyDown !== nextAlt;
+    const shiftChanged = this.isShiftKeyDown !== nextShift;
+    this.isAltKeyDown = nextAlt;
+    this.isShiftKeyDown = nextShift;
+
+    if (!altChanged && !shiftChanged) return;
+
+    if (this.gizmoRawWorldMat && this.spec && this.selection) {
+      this.applyGizmoTransformFromRawWorldMat(this.gizmoRawWorldMat);
+      this.renderOnce();
+    }
+
+    if (altChanged && this.mountDrag && this.tfGraph) {
+      this.mountDrag.altKey = this.isAltKeyDown;
+      this.mountDrag.tether = findMagneticTetherCandidate({
+        draggedRootWorldPos: this.mountDrag.currentRootWorldPos,
+        draggedRigLabel: this.mountDrag.subRig.mountName,
+        draggedRootFrameName: this.mountDrag.subRig.spec.root_link,
+        sourceMountPath: this.mountDrag.subRig.mountPath,
+        candidateNodes: this.tfGraph.nodes,
+        tetherRadiusMeters: Math.max(0.4, this.fitRadius * 1.0),
+        flushSnapRadiusMeters: Math.max(0.065, this.fitRadius * 0.14),
+        altKey: this.isAltKeyDown,
+      });
+      this.rebuildTfTreeVisuals();
+      this.rebuildTetherVisuals();
+      this.updateOverlayPositions();
+      this.renderOnce();
+    }
+  }
+
+  private readonly handleKeyUp = (e: KeyboardEvent): void => {
+    const nextAlt = e.key === 'Alt' ? false : e.altKey;
+    const nextShift = e.key === 'Shift' ? false : e.shiftKey;
+    this.updateModifierSnapState(nextAlt, nextShift);
+  };
+
+  private readonly handleWindowBlur = (): void => {
+    this.updateModifierSnapState(false, false);
+  };
+
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    const nextAlt = e.key === 'Alt' || e.altKey;
+    const nextShift = e.key === 'Shift' || e.shiftKey;
+    this.updateModifierSnapState(nextAlt, nextShift);
+
     if (e.key === 'Escape') {
       if (this.callbacks.isModalOpen?.()) {
         return;
@@ -617,6 +701,9 @@ export class StudioViewport {
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
+    this.isAltKeyDown = e.altKey;
+    this.isShiftKeyDown = e.shiftKey;
+
     // Active click-to-connect wire mode: clicking selects target or cancels
     if (this.wireConnect && this.wireConnect.mode === 'click') {
       if (e.button === 0) {
@@ -1094,6 +1181,7 @@ export class StudioViewport {
     this.mountDrag = null;
     this.container.classList.remove('is-drag-target');
     this.clearTetherVisuals();
+    this.updateOverlayPositions();
 
     if (!drag) return;
 
@@ -1124,6 +1212,7 @@ export class StudioViewport {
         candidate.hostNode.worldMatrix,
         childWorldMatrix,
         candidate.snapMode,
+        { bypassSnap: altKey },
       );
       this.callbacks.onReparentMount?.(
         [...drag.subRig.mountPath],
@@ -1211,6 +1300,7 @@ export class StudioViewport {
         tether.hostNode.worldMatrix,
         childWorldMat,
         tether.snapMode,
+        { bypassSnap: e.altKey },
       );
     } else {
       targetParent =
@@ -1698,9 +1788,17 @@ export class StudioViewport {
     if (this.selection.kind !== 'frame' && this.selection.kind !== 'mount') return;
 
     this.gizmoAnchor.updateMatrix();
-    const worldMat = this.gizmoAnchor.matrix.clone().multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
+    const rawWorldMat = this.gizmoAnchor.matrix.clone().multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
+    this.gizmoRawWorldMat = rawWorldMat.clone();
+    this.applyGizmoTransformFromRawWorldMat(rawWorldMat);
+  }
+
+  private applyGizmoTransformFromRawWorldMat(rawWorldMat: THREE.Matrix4): void {
+    if (!this.spec || !this.selection) return;
+    if (this.selection.kind !== 'frame' && this.selection.kind !== 'mount') return;
 
     let parentWorldMat = new THREE.Matrix4().identity();
+    let targetRecord: { xyz: Vec3; rpy_deg: Vec3 } | null = null;
 
     if (this.selection.kind === 'frame') {
       const rigPath = this.selection.rigPath ?? [];
@@ -1715,49 +1813,163 @@ export class StudioViewport {
         parentWorldMat =
           this.frameTransforms.get(frame.parent)?.clone() ?? new THREE.Matrix4().identity();
       }
+      targetRecord = frame;
+    } else {
+      const mountPath = getSelectionMountPath(this.selection);
+      const mount = this.findMountByPath(mountPath);
+      if (!mount) return;
+      const ownerRigPath = mountPath.slice(0, -1);
+      const parentNode = this.tfGraph?.nodeById.get(makeTfFrameId(ownerRigPath, mount.parent));
+      if (parentNode) {
+        parentWorldMat = parentNode.worldMatrix.clone();
+      } else if (ownerRigPath.length === 0) {
+        parentWorldMat =
+          this.frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+      }
+      targetRecord = mount;
+    }
 
-      const localThreeMat = parentWorldMat.invert().multiply(worldMat);
-      const { xyz, rpy_deg } = threeMatrixToRosTransform(localThreeMat);
-      const cleanXyz: Vec3 = [round5(xyz[0]), round5(xyz[1]), round5(xyz[2])];
-      const cleanRpy: Vec3 = [round5(rpy_deg[0]), round5(rpy_deg[1]), round5(rpy_deg[2])];
+    const localThreeMat = parentWorldMat.clone().invert().multiply(rawWorldMat);
+    const rawTf = threeMatrixToRosTransform(localThreeMat);
+    const rawXyz: Vec3 = [round5(rawTf.xyz[0]), round5(rawTf.xyz[1]), round5(rawTf.xyz[2])];
+    const rawRpy: Vec3 = [
+      round5(rawTf.rpy_deg[0]),
+      round5(rawTf.rpy_deg[1]),
+      round5(rawTf.rpy_deg[2]),
+    ];
 
-      frame.xyz = cleanXyz;
-      frame.rpy_deg = cleanRpy;
-      this.gizmoLastTransform = { xyz: cleanXyz, rpy_deg: cleanRpy };
-      this.refreshTransformsOnly({ syncGizmo: false });
-      this.callbacks.onLiveTransformChange?.(this.selection, cleanXyz, cleanRpy);
+    let finalXyz: Vec3 = rawXyz;
+    let finalRpy: Vec3 = rawRpy;
+    let nextSnapFeedback: ActiveSnapFeedback | null = null;
+
+    if (this.gizmoMode === 'translate') {
+      const transSnap = snapTranslation({
+        localXyz: rawXyz,
+        bypassSnap: this.isAltKeyDown,
+        stepSnapEnabled: this.snapEnabled,
+      });
+      finalXyz = transSnap.xyz;
+      if (transSnap.snapped && transSnap.label) {
+        nextSnapFeedback = {
+          kind: 'translation',
+          label: transSnap.label,
+          worldPos: new THREE.Vector3(),
+          snappedAxes: transSnap.snappedAxes,
+          parentWorldMat: parentWorldMat.clone(),
+          localXyz: finalXyz,
+        };
+      }
+    } else {
+      const parentWorldQuatRos = threeMatrixToRosWorldQuat(parentWorldMat);
+      const activeAxis = gizmoAxisToRosAxis(this.transformControls?.axis ?? null);
+      const rotSnap = snapRotation({
+        localRpyDeg: rawRpy,
+        parentWorldQuatRos,
+        bypassSnap: this.isAltKeyDown,
+        stepSnapEnabled: this.snapEnabled,
+        coarseSnapEnabled: this.isShiftKeyDown,
+        activeAxis,
+      });
+      finalRpy = rotSnap.rpyDeg;
+      if (rotSnap.snapped && rotSnap.label) {
+        nextSnapFeedback = {
+          kind: 'rotation',
+          label: rotSnap.label,
+          worldPos: new THREE.Vector3(),
+          snappedAxes: [],
+          parentWorldMat: null,
+          localXyz: null,
+        };
+      }
+    }
+
+    // Write the snapped local transform back onto the gizmo anchor so the 3D gizmo
+    // and rig visibly lock onto the snapped angle or coplanar plane in real time.
+    const snappedWorldMat = parentWorldMat
+      .clone()
+      .multiply(rosTransformToThreeMatrix(finalXyz, finalRpy));
+    const snappedGizmoMat = snappedWorldMat.clone().multiply(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
+    const gPos = new THREE.Vector3();
+    const gQuat = new THREE.Quaternion();
+    const gScale = new THREE.Vector3();
+    snappedGizmoMat.decompose(gPos, gQuat, gScale);
+
+    this.gizmoSyncGuard = true;
+    this.gizmoAnchor.position.copy(gPos);
+    this.gizmoAnchor.quaternion.copy(gQuat);
+    this.gizmoAnchor.scale.set(1, 1, 1);
+    this.gizmoAnchor.updateMatrix();
+    this.gizmoAnchor.updateMatrixWorld(true);
+    this.gizmoSyncGuard = false;
+
+    if (nextSnapFeedback) {
+      nextSnapFeedback.worldPos.copy(gPos);
+    }
+    this.activeSnapFeedback = nextSnapFeedback;
+    this.rebuildSnapGuides();
+
+    targetRecord.xyz = finalXyz;
+    targetRecord.rpy_deg = finalRpy;
+    this.gizmoLastTransform = { xyz: finalXyz, rpy_deg: finalRpy };
+    this.refreshTransformsOnly({ syncGizmo: false });
+    this.callbacks.onLiveTransformChange?.(this.selection, finalXyz, finalRpy);
+  }
+
+  private clearSnapGuides(): void {
+    while (this.snapGuidesGroup.children.length > 0) {
+      const child = this.snapGuidesGroup.children[0]!;
+      this.snapGuidesGroup.remove(child);
+      disposeObjectTree(child);
+    }
+    this.snapGuidesGroup.visible = false;
+  }
+
+  private rebuildSnapGuides(): void {
+    this.clearSnapGuides();
+    const fb = this.activeSnapFeedback;
+    if (
+      !fb ||
+      fb.kind !== 'translation' ||
+      fb.snappedAxes.length === 0 ||
+      !fb.parentWorldMat ||
+      !fb.localXyz
+    ) {
       return;
     }
 
-    // Mount at arbitrary depth >= 1
-    const mountPath = getSelectionMountPath(this.selection);
-    const mount = this.findMountByPath(mountPath);
-    if (!mount) return;
-    const ownerRigPath = mountPath.slice(0, -1);
-    const parentNode = this.tfGraph?.nodeById.get(makeTfFrameId(ownerRigPath, mount.parent));
-    if (parentNode) {
-      parentWorldMat = parentNode.worldMatrix.clone();
-    } else if (ownerRigPath.length === 0) {
-      parentWorldMat =
-        this.frameTransforms.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
-    }
+    const palette = getThemePalette(this.theme);
+    const extent = Math.max(0.24, this.fitRadius * 0.9);
+    const guides = buildCoplanarSnapGuides({
+      snappedAxes: fb.snappedAxes,
+      localXyz: fb.localXyz,
+      extent,
+      colorHex: palette.accent5Hex,
+    });
 
-    const localThreeMat = parentWorldMat.invert().multiply(worldMat);
-    const { xyz, rpy_deg } = threeMatrixToRosTransform(localThreeMat);
-    const cleanXyz: Vec3 = [round5(xyz[0]), round5(xyz[1]), round5(xyz[2])];
-    const cleanRpy: Vec3 = [round5(rpy_deg[0]), round5(rpy_deg[1]), round5(rpy_deg[2])];
+    const pPos = new THREE.Vector3();
+    const pQuat = new THREE.Quaternion();
+    const pScale = new THREE.Vector3();
+    fb.parentWorldMat.decompose(pPos, pQuat, pScale);
+    guides.position.copy(pPos);
+    guides.quaternion.copy(pQuat);
+    this.snapGuidesGroup.add(guides);
+    this.snapGuidesGroup.visible = true;
+  }
 
-    mount.xyz = cleanXyz;
-    mount.rpy_deg = cleanRpy;
-    this.gizmoLastTransform = { xyz: cleanXyz, rpy_deg: cleanRpy };
-    this.refreshTransformsOnly({ syncGizmo: false });
-    this.callbacks.onLiveTransformChange?.(this.selection, cleanXyz, cleanRpy);
+  private clearActiveSnapFeedback(): void {
+    this.activeSnapFeedback = null;
+    this.clearSnapGuides();
+    this.snapReadoutEl.style.display = 'none';
+    this.snapReadoutEl.textContent = '';
+    delete this.snapReadoutEl.dataset.snapKind;
   }
 
   // ==================== SCENE BUILD & REFRESH ====================
 
   private clearSceneContents(): void {
     this.transformControls?.detach();
+    this.gizmoRawWorldMat = null;
+    this.clearActiveSnapFeedback();
     if (this.rootVisual) {
       this.assemblyGroup.remove(this.rootVisual.group);
       this.rootVisual.dispose();
@@ -2257,6 +2469,7 @@ export class StudioViewport {
 
   private updateOverlayPositions(): void {
     const rect = this.canvasEl.getBoundingClientRect();
+    this.updateSnapReadoutOverlay(rect);
     if (rect.width <= 0 || rect.height <= 0) return;
 
     this.updateFramePillOverlay(rect);
@@ -2264,6 +2477,109 @@ export class StudioViewport {
     if (this.wireConnect) {
       this.renderWireSvgOverlay(rect);
     }
+  }
+
+  private updateSnapReadoutOverlay(rect: DOMRect): void {
+    let badgeLabel: string | null = null;
+    let badgeKind: ActiveSnapFeedback['kind'] | null = null;
+    let badgeWorldPos: THREE.Vector3 | null = null;
+
+    if (this.activeSnapFeedback) {
+      badgeLabel = this.activeSnapFeedback.label;
+      badgeKind = this.activeSnapFeedback.kind;
+      badgeWorldPos = this.activeSnapFeedback.worldPos;
+    } else {
+      const activeDrag = this.catalogDrag ?? this.tetherPreview;
+      const activeMount = this.mountDrag;
+      if (activeMount?.tether && !activeMount.altKey) {
+        const childMat = new THREE.Matrix4().compose(
+          activeMount.currentRootWorldPos,
+          activeMount.currentQuaternion,
+          new THREE.Vector3(1, 1, 1),
+        );
+        const snapRes = snapDragConnectTransform({
+          hostFrameWorldMatrix: activeMount.tether.hostNode.worldMatrix,
+          childWorldMatrix: childMat,
+          snapMode: activeMount.tether.snapMode,
+          bypassSnap: false,
+        });
+        if (snapRes.snapped && snapRes.label) {
+          badgeLabel = snapRes.label;
+          badgeKind = 'drag-connect';
+          badgeWorldPos = activeMount.currentRootWorldPos;
+        }
+      } else if (activeDrag?.tether && !activeDrag.altKey) {
+        const childMat = new THREE.Matrix4().compose(
+          activeDrag.childWorldPos,
+          activeDrag.childQuaternion,
+          new THREE.Vector3(1, 1, 1),
+        );
+        const snapRes = snapDragConnectTransform({
+          hostFrameWorldMatrix: activeDrag.tether.hostNode.worldMatrix,
+          childWorldMatrix: childMat,
+          snapMode: activeDrag.tether.snapMode,
+          bypassSnap: false,
+        });
+        if (snapRes.snapped && snapRes.label) {
+          badgeLabel = snapRes.label;
+          badgeKind = 'drag-connect';
+          badgeWorldPos = activeDrag.childWorldPos;
+        }
+      }
+    }
+
+    if (!badgeLabel || !badgeKind || !badgeWorldPos) {
+      this.snapReadoutEl.style.display = 'none';
+      this.snapReadoutEl.textContent = '';
+      delete this.snapReadoutEl.dataset.snapKind;
+      return;
+    }
+
+    const effRect: DOMRect =
+      rect.width > 0 && rect.height > 0
+        ? rect
+        : ({
+            left: 0,
+            top: 0,
+            right: this.container.clientWidth || 800,
+            bottom: this.container.clientHeight || 540,
+            width: this.container.clientWidth || 800,
+            height: this.container.clientHeight || 540,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          } as DOMRect);
+
+    const proj = this.projectToStage(badgeWorldPos, effRect);
+    if (!proj) {
+      this.snapReadoutEl.style.display = 'none';
+      return;
+    }
+
+    this.snapReadoutEl.textContent = badgeLabel;
+    this.snapReadoutEl.dataset.snapKind = badgeKind;
+    this.snapReadoutEl.style.display = 'inline-flex';
+
+    const w = this.snapReadoutEl.offsetWidth || 132;
+    const h = this.snapReadoutEl.offsetHeight || 22;
+    const padX = 10;
+    const padTop = 44;
+    const padBottom = 38;
+    const offsetY = badgeKind === 'drag-connect' ? 18 : -h - 16;
+
+    const rawLeft = proj.x + 16;
+    const left = rawLeft + w > effRect.width - padX ? proj.x - w - 16 : rawLeft;
+    const rawTop = proj.y + offsetY;
+    const top = rawTop < padTop ? proj.y + 18 : rawTop;
+
+    const clampedX = THREE.MathUtils.clamp(left, padX, Math.max(padX, effRect.width - w - padX));
+    const clampedY = THREE.MathUtils.clamp(
+      top,
+      padTop,
+      Math.max(padTop, effRect.height - h - padBottom),
+    );
+    this.snapReadoutEl.style.left = `${clampedX.toFixed(1)}px`;
+    this.snapReadoutEl.style.top = `${clampedY.toFixed(1)}px`;
   }
 
   private updateFramePillOverlay(rect: DOMRect): void {
@@ -2915,6 +3231,8 @@ export class StudioViewport {
 
   public setSelection(selection: StudioSelection | null): void {
     this.selection = selection;
+    this.gizmoRawWorldMat = null;
+    this.clearActiveSnapFeedback();
     this.pillEditingName = false;
     this.pillRenderedKey = null;
     this.rebuildTfTreeVisuals();
@@ -2957,6 +3275,10 @@ export class StudioViewport {
   }
 
   public setGizmoMode(mode: GizmoMode): void {
+    if (this.gizmoMode !== mode) {
+      this.gizmoRawWorldMat = null;
+      this.clearActiveSnapFeedback();
+    }
     this.gizmoMode = mode;
     this.transformControls?.setMode(mode);
   }
@@ -3001,6 +3323,7 @@ export class StudioViewport {
     }
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
+    this.rebuildSnapGuides();
     this.syncSelectionVisuals(false);
     this.renderOnce();
   }
@@ -3134,6 +3457,13 @@ export class StudioViewport {
     this.renderer = null;
     this.container.innerHTML = '';
   }
+}
+
+function gizmoAxisToRosAxis(axis: string | null | undefined): RosAxis | null {
+  if (axis === 'X') return 'x';
+  if (axis === 'Y') return 'y';
+  if (axis === 'Z') return 'z';
+  return null;
 }
 
 function round5(n: number): number {
