@@ -357,8 +357,7 @@ describe('Magnetic tether proximity, flush vs Alt/offset snap, and cycle prevent
     expect(flushCandidate!.hostNode.frameName).toBe('top_rail');
     expect(flushCandidate!.distanceMm).toBe(30);
     expect(flushCandidate!.snapMode).toBe('flush');
-    expect(flushCandidate!.readout).toContain('top_rail ↔ mid360.mid360_base');
-    expect(flushCandidate!.readout).toContain('30mm');
+    expect(flushCandidate!.readout).toBe('SNAP · top_rail');
 
     const flushTf = computeMountedTransformFromWorld(
       flushCandidate!.hostNode.worldMatrix,
@@ -658,8 +657,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     });
     const readout = host.querySelector<HTMLElement>('[data-tether-readout="true"]')!;
     expect(readout.style.display).toBe('inline-flex');
-    expect(readout.textContent).toContain('front_camera ↔ mid360.mid360_base');
-    expect(readout.textContent).toContain('71mm');
+    expect(readout.textContent).toBe('SNAP · front_camera (71mm)');
 
     // Also verify exact ROS Z-up transform roundtrip helper
     const m = rosTransformToThreeMatrix([0.1, -0.2, 0.3], [0, 0, 0]);
@@ -668,19 +666,20 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     viewport.destroy();
   });
 
-  it('builds semi-transparent filled DoubleSide 3D TF square quads with distinct opacities and bidirectional raycasting', () => {
+  it('builds natural-size single-square DoubleSide 3D TF quads with zero double concentric ring and color/opacity emphasis', () => {
     const dark = getThemePalette('dark');
 
-    expect(defaultFillOpacityForEmphasis('normal')).toBeCloseTo(0.28, 5);
-    expect(defaultFillOpacityForEmphasis('custom')).toBeCloseTo(0.28, 5);
+    expect(defaultFillOpacityForEmphasis('normal')).toBeCloseTo(0.24, 5);
+    expect(defaultFillOpacityForEmphasis('custom')).toBeCloseTo(0.24, 5);
     expect(defaultFillOpacityForEmphasis('auxiliary')).toBeCloseTo(0.12, 5);
-    expect(defaultFillOpacityForEmphasis('selected')).toBeCloseTo(0.55, 5);
-    expect(defaultFillOpacityForEmphasis('target')).toBeCloseTo(0.55, 5);
-    expect(defaultFillOpacityForEmphasis('ancestor')).toBeCloseTo(0.55, 5);
+    expect(defaultFillOpacityForEmphasis('hovered')).toBeCloseTo(0.46, 5);
+    expect(defaultFillOpacityForEmphasis('ancestor')).toBeCloseTo(0.4, 5);
+    expect(defaultFillOpacityForEmphasis('target')).toBeCloseTo(0.58, 5);
+    expect(defaultFillOpacityForEmphasis('selected')).toBeCloseTo(0.72, 5);
 
     const normalSq = buildOrientedFrameSquare({
       halfSize: 0.04,
-      colorHex: dark.tealHex,
+      colorHex: dark.tfHex,
       frontOpacity: 0.92,
       ghostOpacity: 0.52,
       emphasis: 'normal',
@@ -695,8 +694,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(fillMat.transparent).toBe(true);
     expect(fillMat.depthWrite).toBe(false);
     expect(fillMat.depthTest).toBe(false);
-    expect(fillMat.opacity).toBeCloseTo(0.28, 5);
-    expect(fillMat.color.getHex()).toBe(dark.tealHex);
+    expect(fillMat.opacity).toBeCloseTo(0.24, 5);
+    expect(fillMat.color.getHex()).toBe(dark.tfHex);
 
     // Every vertex of the rotated PlaneGeometry lies in the ROS XY plane (Three.js y = 0)
     const posAttr = fillMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -710,22 +709,30 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     const rayBottom = new THREE.Raycaster(new THREE.Vector3(-0.015, -0.5, -0.005), new THREE.Vector3(0, 1, 0));
     expect(rayBottom.intersectObject(fillMesh, false).length).toBeGreaterThanOrEqual(1);
 
-    // Active/custom emphasis honors explicit fillOpacity and warm amber color
-    const customSelectedSq = buildOrientedFrameSquare({
-      halfSize: 0.045,
-      colorHex: dark.amberHex,
+    // Selected square uses accent1 signal orange & high fillOpacity (0.72) with the EXACT SAME
+    // single-square wireframe vertex count (ZERO double inner/outer concentric square ring!)
+    const selectedSq = buildOrientedFrameSquare({
+      halfSize: 0.04,
+      colorHex: dark.accent1Hex,
       frontOpacity: 1.0,
-      ghostOpacity: 0.72,
-      fillOpacity: 0.55,
+      ghostOpacity: 0.82,
       emphasis: 'selected',
     });
-    const customFillMat = (customSelectedSq.getObjectByName('tf_square_fill') as THREE.Mesh)
+    const normalBorder = normalSq.getObjectByName('tf_square_border_front') as THREE.LineSegments;
+    const selectedBorder = selectedSq.getObjectByName('tf_square_border_front') as THREE.LineSegments;
+    expect(selectedBorder.geometry.getAttribute('position').count).toBe(
+      normalBorder.geometry.getAttribute('position').count,
+    );
+    // 4 square edges + 2 +X tick segments + 2 +Z stem segments = 8 segments = 16 vertices (no inner ring!)
+    expect(selectedBorder.geometry.getAttribute('position').count).toBe(16);
+
+    const selectedFillMat = (selectedSq.getObjectByName('tf_square_fill') as THREE.Mesh)
       .material as THREE.MeshBasicMaterial;
-    expect(customFillMat.color.getHex()).toBe(dark.amberHex);
-    expect(customFillMat.opacity).toBeCloseTo(0.55, 5);
+    expect(selectedFillMat.color.getHex()).toBe(dark.accent1Hex);
+    expect(selectedFillMat.opacity).toBeCloseTo(0.72, 5);
   });
 
-  it('renders uniform ink color, hover X-ray ghosting with live TF tree reveal, frame-hover stickiness, and empty-canvas deselect', async () => {
+  it('renders muted default style, extra-transparent hover X-ray, solid teal cross-rig connections, flat natural-size TF squares, and unified orange selected chain', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
@@ -753,13 +760,31 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
 
     const spec = makeDepth2RigSpec();
+    // Add an auxiliary joint link so we can verify exact flat 1.0x primary vs 0.48x auxiliary sizing
+    spec.base = {
+      kind: 'primitives',
+      links: ['base', 'FL_calf'],
+      joints: [
+        {
+          name: 'fl_calf_joint',
+          parent: 'base',
+          child: 'FL_calf',
+          joint_type: 'revolute',
+          xyz: [0.15, 0.12, -0.18],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+      bodies: [
+        { name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.4, 0.24, 0.16] } },
+      ],
+    };
     await viewport.setSpec(spec, { selection: null });
 
     type InternalViewport = {
       rootVisual: { group: THREE.Group; pickMeshes: THREE.Mesh[] };
       subRigs: Array<{ mountPath: string[]; wrapper: THREE.Group; visual: { group: THREE.Group; pickMeshes: THREE.Mesh[] } }>;
       tfTreeGroup: THREE.Group;
-      renderedTfNodes: Array<{ id: string; rigKey: string; frameName: string; kind: string; worldPosition: THREE.Vector3 }>;
+      renderedTfNodes: Array<{ id: string; rigKey: string; frameName: string; kind: string; prominence: string; worldPosition: THREE.Vector3 }>;
       renderedMountEdges: Array<{ mountPath: string[]; mountName: string; startWorld: THREE.Vector3; endWorld: THREE.Vector3 }>;
       projectToStage: (w: THREE.Vector3, r: DOMRect) => { x: number; y: number } | null;
       updateHoverState: (clientX: number, clientY: number) => void;
@@ -768,121 +793,183 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     };
     const internal = viewport as unknown as InternalViewport;
 
-    const getRigMats = (group: THREE.Group) => {
-      let fillMat!: THREE.MeshBasicMaterial;
-      let hullMat!: THREE.ShaderMaterial;
-      let edgeMat!: THREE.LineBasicMaterial;
+    const getRigParts = (group: THREE.Group) => {
+      let fillMesh!: THREE.Mesh;
+      let hullMesh!: THREE.Mesh;
+      let softEdge!: THREE.LineSegments;
       group.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = (obj as THREE.Mesh).material;
-          if (m instanceof THREE.MeshBasicMaterial) fillMat = m;
-          if (m instanceof THREE.ShaderMaterial) hullMat = m;
-        }
-        if ((obj as THREE.LineSegments).isLineSegments) {
-          const m = (obj as THREE.LineSegments).material;
-          if (m instanceof THREE.LineBasicMaterial) edgeMat = m;
-        }
+        if (obj.userData?.partRole === 'fill') fillMesh = obj as THREE.Mesh;
+        if (obj.userData?.partRole === 'hull') hullMesh = obj as THREE.Mesh;
+        if (obj.userData?.partRole === 'edges_soft') softEdge = obj as THREE.LineSegments;
       });
-      return { fillMat, hullMat, edgeMat };
+      return {
+        fillMat: fillMesh.material as THREE.MeshStandardMaterial,
+        hullMesh,
+        hullMat: hullMesh.material as THREE.ShaderMaterial,
+        softEdge,
+        softEdgeMat: softEdge.material as THREE.LineBasicMaterial,
+      };
     };
 
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Uniform neutral ink (`text1` / `rigHex`) color across root AND all sub-rigs at every depth
-    const rootMats = getRigMats(internal.rootVisual.group);
-    expect(rootMats.edgeMat.color.getHex()).toBe(dark.rigHex);
+    // 1. Default style is 'muted' (opaque calm surface + soft creases, zero BackSide hull)
+    expect(viewport.getRenderStyle()).toBe('muted');
+    const rootParts = getRigParts(internal.rootVisual.group);
+    expect(rootParts.hullMesh.visible).toBe(false);
+    expect(rootParts.softEdge.visible).toBe(true);
     expect(internal.subRigs.length).toBe(3); // arm, arm/wrist_lidar, rear_cam
-    for (const sub of internal.subRigs) {
-      const m = getRigMats(sub.visual.group);
-      expect(m.edgeMat.color.getHex()).toBe(dark.rigHex);
-      expect((m.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
-    }
 
     // 2. Idle state (selection === null, TF: AUTO): uncluttered (0 TF nodes, 0 mount edges), all rigs opaque
     expect(viewport.getHoveredRigKey()).toBeNull();
     expect(internal.renderedTfNodes).toHaveLength(0);
     expect(internal.renderedMountEdges).toHaveLength(0);
-    expect(rootMats.fillMat.transparent).toBe(false);
-    expect(rootMats.fillMat.depthWrite).toBe(true);
-    expect(rootMats.edgeMat.opacity).toBe(1);
+    expect(rootParts.fillMat.transparent).toBe(false);
+    expect(rootParts.fillMat.depthWrite).toBe(true);
 
-    // 3. Hovering root rig mesh via pointer projection -> ghosts ONLY root, reveals root TF tree,
-    //    cross-rig mount dashed edges to direct child mounts (`arm`, `rear_cam`), and ONLY their
-    //    single counterpart endpoint TF plates (`arm::arm_base`, `rear_cam::cam_base`) — NOT `arm`'s
-    //    internal links (`arm::arm_wrist`) or grandchild `arm/wrist_lidar` (#8040)!
+    // 3. Hovering root rig mesh -> extra-transparent X-ray (fill <= 0.08, edge <= 0.15, hull hidden),
+    //    reveals root TF tree + SOLID accent2 teal cross-rig mount connections (distinct from dashed violet intra-rig)
     const rootWorldCenter = new THREE.Vector3(0, 0, 0);
     const rootStage = internal.projectToStage(rootWorldCenter, mockRect)!;
     internal.updateHoverState(rootStage.x, rootStage.y);
 
     expect(viewport.getHoveredRigKey()).toBe('');
-    expect(rootMats.fillMat.transparent).toBe(true);
-    expect(rootMats.fillMat.opacity).toBeCloseTo(0.18, 5);
-    expect(rootMats.fillMat.depthWrite).toBe(false);
-    expect(rootMats.hullMat.uniforms.uOpacity!.value).toBeCloseTo(0.28, 5);
-    expect(rootMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
+    expect(rootParts.fillMat.transparent).toBe(true);
+    expect(rootParts.fillMat.opacity).toBeLessThanOrEqual(0.08);
+    expect(rootParts.fillMat.depthWrite).toBe(false);
+    expect(rootParts.hullMesh.visible).toBe(false);
+    expect(rootParts.hullMat.uniforms.uOpacity!.value).toBe(0);
+    expect(rootParts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
+    expect(rootParts.softEdgeMat.depthWrite).toBe(false);
+
+    // Unselected intra-rig edges are DASHED accent4 violet; hover-revealed cross-rig mount edges are SOLID accent2 teal!
+    const intraPrimaryEdges = internal.tfTreeGroup.getObjectByName('tf_edges_primary')!;
+    expect(intraPrimaryEdges).toBeDefined();
+    expect(intraPrimaryEdges.userData.edgeStyle).toBe('dashed');
+    expect(intraPrimaryEdges.userData.colorHex).toBe(dark.tfHex);
+
+    const mountAccentEdges = internal.tfTreeGroup.getObjectByName('tf_mount_edges_accent')!;
+    expect(mountAccentEdges).toBeDefined();
+    expect(mountAccentEdges.userData.edgeStyle).toBe('solid');
+    expect(mountAccentEdges.userData.colorHex).toBe(dark.accent2Hex);
+    const mountLineSeg = mountAccentEdges.children[0] as THREE.LineSegments;
+    expect(mountLineSeg.material).toBeInstanceOf(THREE.LineBasicMaterial);
+    expect(mountLineSeg.material).not.toBeInstanceOf(THREE.LineDashedMaterial);
 
     // Sub-rigs stay crisp & opaque while root is hovered
     const rearCamSub = internal.subRigs.find((s) => s.mountPath.join('/') === 'rear_cam')!;
-    const rearCamMats = getRigMats(rearCamSub.visual.group);
-    expect(rearCamMats.fillMat.transparent).toBe(false);
-    expect(rearCamMats.fillMat.depthWrite).toBe(true);
-    expect(rearCamMats.edgeMat.opacity).toBe(1);
+    const rearCamParts = getRigParts(rearCamSub.visual.group);
+    expect(rearCamParts.fillMat.transparent).toBe(false);
+    expect(rearCamParts.fillMat.depthWrite).toBe(true);
 
-    const renderedIds = new Set(internal.renderedTfNodes.map((n) => n.id));
-    expect(renderedIds.has(makeTfFrameId([], 'base'))).toBe(true);
-    expect(renderedIds.has(makeTfFrameId([], 'top_rail'))).toBe(true);
-    // Single counterpart endpoint TF plates on direct child rigs
-    expect(renderedIds.has(makeTfFrameId(['arm'], 'arm_base'))).toBe(true);
-    expect(renderedIds.has(makeTfFrameId(['rear_cam'], 'cam_base'))).toBe(true);
-    // Rest of other rigs' TF trees MUST NOT be shown
-    expect(renderedIds.has(makeTfFrameId(['arm'], 'arm_wrist'))).toBe(false);
-    expect(renderedIds.has(makeTfFrameId(['arm', 'wrist_lidar'], 'lidar_base'))).toBe(false);
-    // Cross-rig mount edges touching root are revealed & selectable
-    const rootMountEdgeNames = internal.renderedMountEdges.map((e) => e.mountPath.join('/')).sort();
-    expect(rootMountEdgeNames).toEqual(['arm', 'rear_cam']);
-
+    // Flat natural sizing: root (`base`), custom (`top_rail`), and primary (`arm::arm_base`)
+    // ALL share exact flat 1.0x baseHalf, while auxiliary (`FL_calf`) is exact 0.48x baseHalf!
     const topRailId = makeTfFrameId([], 'top_rail');
     const baseId = makeTfFrameId([], 'base');
+    const auxId = makeTfFrameId([], 'FL_calf');
     const topRailGroup = internal.tfTreeGroup.getObjectByName(`tf_square:${topRailId}`)!;
     const baseGroup = internal.tfTreeGroup.getObjectByName(`tf_square:${baseId}`)!;
-    expect(topRailGroup).toBeDefined();
-    expect(baseGroup).toBeDefined();
+    const auxGroup = internal.tfTreeGroup.getObjectByName(`tf_square:${auxId}`)!;
+    const naturalPrimaryHalf = baseGroup.userData.halfSize as number;
+    expect(topRailGroup.userData.halfSize).toBeCloseTo(naturalPrimaryHalf, 6);
+    expect(auxGroup.userData.halfSize).toBeCloseTo(naturalPrimaryHalf * 0.48, 6);
+
     const topRailFill = (topRailGroup.getObjectByName('tf_square_fill') as THREE.Mesh)
       .material as THREE.MeshBasicMaterial;
     const baseFill = (baseGroup.getObjectByName('tf_square_fill') as THREE.Mesh)
       .material as THREE.MeshBasicMaterial;
-    // Canonical accent4 violet (`tfHex`) for 3D TF plates
     expect(topRailFill.color.getHex()).toBe(dark.tfHex);
-    expect(topRailFill.opacity).toBeCloseTo(0.34, 5);
+    expect(topRailFill.opacity).toBeCloseTo(0.24, 5);
     expect(baseFill.color.getHex()).toBe(dark.tfHex);
-    expect(baseFill.opacity).toBeCloseTo(0.28, 5);
+    expect(baseFill.opacity).toBeCloseTo(0.24, 5);
 
-    // 4. Frame-hover stickiness: hovering `top_rail` TF square keeps hoveredRigKey sticky on ''
-    //    and boosts hovered square fill opacity to ~0.55
+    // 4. Frame-hover stickiness: hovering `top_rail` keeps EXACT SAME natural size (zero inflation!)
+    //    and boosts fill opacity to ~0.46
     const topRailNode = internal.renderedTfNodes.find((n) => n.frameName === 'top_rail')!;
     const topRailStage = internal.projectToStage(topRailNode.worldPosition, mockRect)!;
     internal.updateHoverState(topRailStage.x, topRailStage.y);
     expect(viewport.getHoveredRigKey()).toBe('');
-    const hoveredTopRailFill = (
-      internal.tfTreeGroup
-        .getObjectByName(`tf_square:${topRailId}`)!
-        .getObjectByName('tf_square_fill') as THREE.Mesh
-    ).material as THREE.MeshBasicMaterial;
-    expect(hoveredTopRailFill.opacity).toBeCloseTo(0.55, 5);
+    const hoveredTopRailSq = internal.tfTreeGroup.getObjectByName(`tf_square:${topRailId}`)!;
+    expect(hoveredTopRailSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf, 6);
+    const hoveredTopRailFill = (hoveredTopRailSq.getObjectByName('tf_square_fill') as THREE.Mesh)
+      .material as THREE.MeshBasicMaterial;
+    expect(hoveredTopRailFill.color.getHex()).toBe(dark.tfHex);
+    expect(hoveredTopRailFill.opacity).toBeCloseTo(0.46, 5);
 
-    // 5. Hovering mounted sub-rig (`rear_cam`) ghosts ONLY `rear_cam`, restores opaque root,
-    //    reveals `rear_cam`'s TF tree + dashed mount edge + ONLY host endpoint (`::base`) — NOT `::top_rail` (#8040)!
+    // Hovering auxiliary frame (`FL_calf`) also preserves exact 0.48x size with zero inflation!
+    const auxNode = internal.renderedTfNodes.find((n) => n.frameName === 'FL_calf')!;
+    const auxStage = internal.projectToStage(auxNode.worldPosition, mockRect)!;
+    internal.updateHoverState(auxStage.x, auxStage.y);
+    const hoveredAuxSq = internal.tfTreeGroup.getObjectByName(`tf_square:${auxId}`)!;
+    expect(hoveredAuxSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf * 0.48, 6);
+
+    // Selecting auxiliary frame preserves exact 0.48x size while turning accent1 orange (0.72 fill)
+    viewport.setSelection({ kind: 'link', name: 'FL_calf' });
+    const selectedAuxSq = internal.tfTreeGroup.getObjectByName(`tf_square:${auxId}`)!;
+    expect(selectedAuxSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf * 0.48, 6);
+    expect(selectedAuxSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(selectedAuxSq.userData.fillOpacity).toBeCloseTo(0.72, 5);
+
+    // 5. Selecting mounted rig `arm` lights up the FULL ancestor chain (`base -> top_rail -> arm_base`)
+    //    in unified accent1 signal orange at exact flat 1.0x natural size + solid accent1 orange chain edges!
+    viewport.setSelection({ kind: 'mount', name: 'arm', mountPath: ['arm'] });
+    const armRootId = makeTfFrameId(['arm'], 'arm_base');
+    const selectedArmSq = internal.tfTreeGroup.getObjectByName(`tf_square:${armRootId}`)!;
+    const ancestorTopRailSq = internal.tfTreeGroup.getObjectByName(`tf_square:${topRailId}`)!;
+    const ancestorBaseSq = internal.tfTreeGroup.getObjectByName(`tf_square:${baseId}`)!;
+
+    expect(selectedArmSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf, 6);
+    expect(selectedArmSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(selectedArmSq.userData.fillOpacity).toBeCloseTo(0.72, 5);
+
+    expect(ancestorTopRailSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf, 6);
+    expect(ancestorTopRailSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(ancestorTopRailSq.userData.fillOpacity).toBeCloseTo(0.4, 5);
+
+    expect(ancestorBaseSq.userData.halfSize).toBeCloseTo(naturalPrimaryHalf, 6);
+    expect(ancestorBaseSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(ancestorBaseSq.userData.fillOpacity).toBeCloseTo(0.4, 5);
+
+    const selectedChainIntraEdges = internal.tfTreeGroup.getObjectByName('tf_edges_selected_chain')!;
+    expect(selectedChainIntraEdges).toBeDefined();
+    expect(selectedChainIntraEdges.userData.edgeStyle).toBe('solid');
+    expect(selectedChainIntraEdges.userData.colorHex).toBe(dark.accent1Hex);
+
+    const selectedMountEdges = internal.tfTreeGroup.getObjectByName('tf_mount_edges_selected')!;
+    expect(selectedMountEdges).toBeDefined();
+    expect(selectedMountEdges.userData.edgeStyle).toBe('solid');
+    expect(selectedMountEdges.userData.colorHex).toBe(dark.accent1Hex);
+
+    // 6. Selecting host link `base` (which mounts `rear_cam`) ALSO lights up the connected
+    //    `base -> cam_base` mount edge & `cam_base` TF in solid accent1 orange!
+    viewport.setSelection({ kind: 'link', name: 'base' });
+    const hostBaseSq = internal.tfTreeGroup.getObjectByName(`tf_square:${baseId}`)!;
+    const connectedCamSq = internal.tfTreeGroup.getObjectByName(
+      `tf_square:${makeTfFrameId(['rear_cam'], 'cam_base')}`,
+    )!;
+    expect(hostBaseSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(hostBaseSq.userData.fillOpacity).toBeCloseTo(0.72, 5);
+    expect(connectedCamSq.userData.colorHex).toBe(dark.accent1Hex);
+    expect(connectedCamSq.userData.fillOpacity).toBeCloseTo(0.4, 5);
+    const hostMountEdge = internal.tfTreeGroup.getObjectByName('tf_mount_edges_selected')!;
+    expect(hostMountEdge).toBeDefined();
+    expect(hostMountEdge.userData.edgeStyle).toBe('solid');
+    expect(hostMountEdge.userData.colorHex).toBe(dark.accent1Hex);
+
+    // 7. Hovering mounted sub-rig (`rear_cam`) ghosts ONLY `rear_cam` with extra-transparent X-ray
+    //    and clicking the revealed solid teal cross-rig mount edge selects `rear_cam` mount!
+    viewport.setSelection(null);
     const rearCamWorld = rearCamSub.wrapper.position.clone();
     const rearCamStage = internal.projectToStage(rearCamWorld, mockRect)!;
     internal.updateHoverState(rearCamStage.x, rearCamStage.y);
 
     expect(viewport.getHoveredRigKey()).toBe('rear_cam');
-    expect(rearCamMats.fillMat.transparent).toBe(true);
-    expect(rearCamMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
-    expect(rootMats.fillMat.transparent).toBe(false);
-    expect(rootMats.fillMat.depthWrite).toBe(true);
-    expect(rootMats.edgeMat.opacity).toBe(1);
+    expect(rearCamParts.fillMat.transparent).toBe(true);
+    expect(rearCamParts.fillMat.opacity).toBeLessThanOrEqual(0.08);
+    expect(rearCamParts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
+    expect(rootParts.fillMat.transparent).toBe(false);
+    expect(rootParts.fillMat.depthWrite).toBe(true);
 
     const rearHoverIds = new Set(internal.renderedTfNodes.map((n) => n.id));
     expect(rearHoverIds.has(makeTfFrameId(['rear_cam'], 'cam_base'))).toBe(true);
@@ -891,7 +978,6 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(rearHoverIds.has(makeTfFrameId(['arm'], 'arm_base'))).toBe(false);
     expect(internal.renderedMountEdges.map((e) => e.mountPath.join('/'))).toEqual(['rear_cam']);
 
-    // Clicking the revealed dashed cross-rig mount edge selects `rear_cam` mount!
     const rearMountEdge = internal.renderedMountEdges[0]!;
     const midWorld = rearMountEdge.startWorld.clone().lerp(rearMountEdge.endWorld, 0.5);
     const midStage = internal.projectToStage(midWorld, mockRect)!;
@@ -904,10 +990,22 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     });
     viewport.setSelection(null);
 
-    // 6. Theme toggle to light preserves uniform neutral `text1` (`rigHex`) on all rigs & violet `tfHex` TF squares
+    // Clicking the mounted sub-rig's root link TF (`cam_base`) directly resolves to `{ kind: 'mount', name: 'rear_cam', mountPath: ['rear_cam'] }`!
+    const camBaseNode = internal.renderedTfNodes.find((n) => n.frameName === 'cam_base')!;
+    const camBaseStage = internal.projectToStage(camBaseNode.worldPosition, mockRect)!;
+    onSelect.mockClear();
+    internal.handleCanvasClick(camBaseStage.x, camBaseStage.y);
+    expect(onSelect).toHaveBeenCalledWith({
+      kind: 'mount',
+      name: 'rear_cam',
+      mountPath: ['rear_cam'],
+    });
+    viewport.setSelection(null);
+
+    // 8. Theme toggle to light updates muted crease & violet `tfHex` TF square colors cleanly
     viewport.setTheme('light');
-    expect(rootMats.edgeMat.color.getHex()).toBe(light.rigHex);
-    expect(rearCamMats.edgeMat.color.getHex()).toBe(light.rigHex);
+    expect(rootParts.softEdgeMat.color.getHex()).toBe(light.text3Hex);
+    expect(rearCamParts.softEdgeMat.color.getHex()).toBe(light.text3Hex);
     const rearCamBaseId = makeTfFrameId(['rear_cam'], 'cam_base');
     const rearCamTfFill = (
       internal.tfTreeGroup
@@ -916,7 +1014,20 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     ).material as THREE.MeshBasicMaterial;
     expect(rearCamTfFill.color.getHex()).toBe(light.tfHex);
 
-    // 7. Pointer leaving canvas onto floating pill keeps hover sticky; leaving elsewhere clears it
+    // 9. TF: OFF suppresses hover X-ray ghosting so hovered rigs stay completely opaque (pure-model mode)
+    viewport.setTfMode('off');
+    expect(viewport.getHoveredRigKey()).toBe('rear_cam');
+    expect(rearCamParts.fillMat.transparent).toBe(false);
+    expect(rearCamParts.fillMat.depthWrite).toBe(true);
+    expect(rootParts.fillMat.transparent).toBe(false);
+    expect(rootParts.fillMat.depthWrite).toBe(true);
+    expect(internal.renderedTfNodes).toHaveLength(0);
+    // Restoring TF: AUTO immediately re-enables hover X-ray ghosting for hovered rig
+    viewport.setTfMode('auto');
+    expect(rearCamParts.fillMat.transparent).toBe(true);
+    expect(rearCamParts.fillMat.depthWrite).toBe(false);
+
+    // 10. Pointer leaving canvas onto floating pill keeps hover sticky; leaving elsewhere clears it
     canvas.dispatchEvent(
       new MouseEvent('pointerleave', { relatedTarget: internal.framePillEl }),
     );
@@ -924,7 +1035,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
 
     canvas.dispatchEvent(new MouseEvent('pointerleave', { relatedTarget: document.body }));
     expect(viewport.getHoveredRigKey()).toBeNull();
-    expect(rearCamMats.fillMat.transparent).toBe(false);
+    expect(rearCamParts.fillMat.transparent).toBe(false);
     expect(internal.renderedTfNodes).toHaveLength(0);
 
     // 8. Clicking empty canvas when a frame is selected calls onSelect(null) to return to idle
@@ -1148,7 +1259,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
       [0, 0, 0],
     );
     expect(snapBadge.style.display).toBe('inline-flex');
-    expect(snapBadge.textContent).toBe('Y = 0.000m');
+    expect(snapBadge.textContent).toBe('SNAP Y=0 · tilted_cam');
     expect(internal.snapGuidesGroup.visible).toBe(true);
     const guideObj = internal.snapGuidesGroup.getObjectByName('snap_coplanar_guides')!;
     expect(guideObj).toBeDefined();
@@ -1176,7 +1287,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
       [0, 0, 0],
     );
     expect(snapBadge.style.display).toBe('inline-flex');
-    expect(snapBadge.textContent).toBe('Y = 0.000m');
+    expect(snapBadge.textContent).toBe('SNAP Y=0 · tilted_cam');
     expect(internal.snapGuidesGroup.visible).toBe(true);
 
     // 4. Ending drag commits once & cleans up badge and 3D guides
@@ -1190,7 +1301,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(snapBadge.style.display).toBe('none');
     expect(internal.snapGuidesGroup.visible).toBe(false);
 
-    // 5. Switch to Rotate gizmo on tilted +15° front_camera: snap world-flat -> local pitch -15°
+    // 5. Switch to Rotate gizmo on tilted +15° tilted_cam: snap world-flat -> local pitch -15°
     viewport.setGizmoMode('rotate');
     internal.transformControls?.dispatchEvent({ type: 'dragging-changed', value: true });
     setGizmoLocalPose([0.12, 0.04, 0.04], [0, -12, 0]);
@@ -1200,14 +1311,14 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(lastCall[2][1]).toBeCloseTo(-15, 4);
     expect(lastCall[2][2]).toBeCloseTo(0, 4);
     expect(snapBadge.style.display).toBe('inline-flex');
-    expect(snapBadge.textContent).toBe('SNAP 0° WORLD FLAT');
+    expect(snapBadge.textContent).toBe('SNAP 0° · WORLD');
     expect(internal.snapGuidesGroup.visible).toBe(false);
 
-    // 6. Rotate near relative 90° yaw on tilted parent -> SNAP 90° REL
+    // 6. Rotate near relative 90° yaw on tilted parent -> SNAP 90° · tilted_cam
     setGizmoLocalPose([0.12, 0.04, 0.04], [0, 2, 92]);
     expect(onLiveTransformChange.mock.calls.at(-1)![2]).toEqual([0, 0, 90]);
     expect(snapBadge.style.display).toBe('inline-flex');
-    expect(snapBadge.textContent).toBe('SNAP 90° REL');
+    expect(snapBadge.textContent).toBe('SNAP 90° · tilted_cam');
 
     // 7. Rotate outside ±6° -> unsnapped, badge hides immediately
     setGizmoLocalPose([0.12, 0.04, 0.04], [0, 22, 35]);

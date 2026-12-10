@@ -63,6 +63,8 @@ export interface RotationSnapOptions {
   rightAngleThresholdDeg?: number;
   /** Optional single ROS axis currently being rotated (`'x' | 'y' | 'z'`). */
   activeAxis?: RosAxis | null;
+  /** Target parent TF frame name shown in the snap badge (e.g. `front_camera`). */
+  targetFrameName?: string | null;
 }
 
 export interface RotationSnapResult {
@@ -89,6 +91,13 @@ export interface TranslationSnapOptions {
   stepMeters?: number;
   /** Axis-zero magnetic capture window in meters (default 0.008 m / 8 mm). */
   zeroThresholdMeters?: number;
+  /** Target parent TF frame name shown in the snap badge (e.g. `front_camera`). */
+  targetFrameName?: string | null;
+}
+
+function formatSnapTarget(name?: string | null): string {
+  const trimmed = name?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : 'PARENT';
 }
 
 export interface TranslationSnapResult {
@@ -317,7 +326,7 @@ export function snapRotation(options: RotationSnapOptions): RotationSnapResult {
         snapped: true,
         quantized: false,
         kind: isFlat ? 'world-flat' : 'world-right-angle',
-        label: isFlat ? 'SNAP 0° WORLD FLAT' : 'SNAP 90° WORLD',
+        label: isFlat ? 'SNAP 0° · WORLD' : 'SNAP 90° · WORLD',
         errorDeg: round5(worldBest.errorDeg),
       };
     }
@@ -328,12 +337,13 @@ export function snapRotation(options: RotationSnapOptions): RotationSnapResult {
       snapCanonical180Sign(canonical[1], rawRpy[1]),
       snapCanonical180Sign(canonical[2], rawRpy[2]),
     ];
+    const target = formatSnapTarget(options.targetFrameName);
     return {
       rpyDeg: snappedRpy,
       snapped: true,
       quantized: false,
       kind: 'relative-right-angle',
-      label: relBest.orientation.isIdentity ? 'SNAP 0° REL' : 'SNAP 90° REL',
+      label: relBest.orientation.isIdentity ? `SNAP 0° · ${target}` : `SNAP 90° · ${target}`,
       errorDeg: round5(relBest.errorDeg),
     };
   }
@@ -376,12 +386,13 @@ export function snapRotation(options: RotationSnapOptions): RotationSnapResult {
   if (anyPerAxisSnapped) {
     const allZero =
       perAxisRpy[0] === 0 && perAxisRpy[1] === 0 && perAxisRpy[2] === 0;
+    const target = formatSnapTarget(options.targetFrameName);
     return {
       rpyDeg: perAxisRpy,
       snapped: true,
       quantized: perAxisQuantized,
       kind: 'relative-right-angle',
-      label: allZero ? 'SNAP 0° REL' : 'SNAP 90° REL',
+      label: allZero ? `SNAP 0° · ${target}` : `SNAP 90° · ${target}`,
       errorDeg: round5(maxPerAxisErr),
     };
   }
@@ -466,9 +477,10 @@ export function snapTranslation(options: TranslationSnapOptions): TranslationSna
     }
   }
 
+  const target = formatSnapTarget(options.targetFrameName);
   const label =
     snappedAxes.length > 0
-      ? snappedAxes.map((ax) => `${ax.toUpperCase()} = 0.000m`).join(' · ')
+      ? `SNAP ${snappedAxes.map((ax) => `${ax.toUpperCase()}=0`).join(' ')} · ${target}`
       : null;
 
   return {
@@ -495,14 +507,16 @@ export function snapDragConnectTransform(params: {
   snapMode: 'flush' | 'offset';
   bypassSnap?: boolean;
   worldThresholdDeg?: number;
+  targetFrameName?: string | null;
 }): DragConnectSnapResult {
+  const target = formatSnapTarget(params.targetFrameName);
   if (params.snapMode === 'flush') {
     return {
       xyz: [0, 0, 0],
       rpy_deg: [0, 0, 0],
       snapped: true,
       kind: 'flush',
-      label: 'SNAP 0° REL',
+      label: `SNAP · ${target}`,
     };
   }
 
@@ -565,7 +579,7 @@ export function snapDragConnectTransform(params: {
       rpy_deg: snappedRpy,
       snapped: true,
       kind: isFlat ? 'world-flat' : 'world-right-angle',
-      label: isFlat ? 'SNAP 0° WORLD FLAT' : 'SNAP 90° WORLD',
+      label: isFlat ? 'SNAP 0° · WORLD' : 'SNAP 90° · WORLD',
     };
   }
 
@@ -580,6 +594,6 @@ export function snapDragConnectTransform(params: {
     rpy_deg: snappedRpy,
     snapped: true,
     kind: 'relative-right-angle',
-    label: relBest.orientation.isIdentity ? 'SNAP 0° REL' : 'SNAP 90° REL',
+    label: relBest.orientation.isIdentity ? `SNAP 0° · ${target}` : `SNAP 90° · ${target}`,
   };
 }

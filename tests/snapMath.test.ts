@@ -42,34 +42,40 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
   it('magnetically snaps relative 0°, ±90°, ±180° within ±6° and passes through outside ±6°', () => {
     expect(MAGNETIC_ROTATION_THRESHOLD_DEG).toBe(6);
 
-    // Near 0° -> SNAP 0° REL
-    const nearZero = snapRotation({ localRpyDeg: [2.5, -3.1, 1.8] });
+    // Near 0° -> SNAP 0° · front_camera (or PARENT when omitted)
+    const nearZero = snapRotation({
+      localRpyDeg: [2.5, -3.1, 1.8],
+      targetFrameName: 'front_camera',
+    });
     expect(nearZero.snapped).toBe(true);
     expect(nearZero.kind).toBe('relative-right-angle');
-    expect(nearZero.label).toBe('SNAP 0° REL');
+    expect(nearZero.label).toBe('SNAP 0° · front_camera');
     expect(nearZero.rpyDeg).toEqual([0, 0, 0]);
 
-    // Near +90° yaw -> SNAP 90° REL
-    const nearPos90 = snapRotation({ localRpyDeg: [0, 0, 85.2] });
+    // Near +90° yaw -> SNAP 90° · front_camera
+    const nearPos90 = snapRotation({
+      localRpyDeg: [0, 0, 85.2],
+      targetFrameName: 'front_camera',
+    });
     expect(nearPos90.snapped).toBe(true);
-    expect(nearPos90.label).toBe('SNAP 90° REL');
+    expect(nearPos90.label).toBe('SNAP 90° · front_camera');
     expect(nearPos90.rpyDeg).toEqual([0, 0, 90]);
 
-    // Near -90° pitch -> SNAP 90° REL
+    // Near -90° pitch -> SNAP 90° · PARENT (default target when omitted)
     const nearNeg90 = snapRotation({ localRpyDeg: [0, -94.5, 0] });
     expect(nearNeg90.snapped).toBe(true);
-    expect(nearNeg90.label).toBe('SNAP 90° REL');
+    expect(nearNeg90.label).toBe('SNAP 90° · PARENT');
     expect(nearNeg90.rpyDeg).toEqual([0, -90, 0]);
 
-    // Near +180° / -180° yaw -> SNAP 90° REL preserving sign continuity
+    // Near +180° / -180° yaw -> SNAP 90° · PARENT preserving sign continuity
     const nearPos180 = snapRotation({ localRpyDeg: [0, 0, 175.5] });
     expect(nearPos180.snapped).toBe(true);
-    expect(nearPos180.label).toBe('SNAP 90° REL');
+    expect(nearPos180.label).toBe('SNAP 90° · PARENT');
     expect(nearPos180.rpyDeg).toEqual([0, 0, 180]);
 
     const nearNeg180 = snapRotation({ localRpyDeg: [0, 0, -176.2] });
     expect(nearNeg180.snapped).toBe(true);
-    expect(nearNeg180.label).toBe('SNAP 90° REL');
+    expect(nearNeg180.label).toBe('SNAP 90° · PARENT');
     expect(nearNeg180.rpyDeg).toEqual([0, 0, -180]);
 
     // Outside ±6° passes through unsnapped
@@ -84,9 +90,12 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     expect(outsideNear90.rpyDeg).toEqual([0, 82.5, 0]);
 
     // Per-axis 90° snap when another axis is intentionally tilted
-    const partial = snapRotation({ localRpyDeg: [0, 30, 87] });
+    const partial = snapRotation({
+      localRpyDeg: [0, 30, 87],
+      targetFrameName: 'top_rail',
+    });
     expect(partial.snapped).toBe(true);
-    expect(partial.label).toBe('SNAP 90° REL');
+    expect(partial.label).toBe('SNAP 90° · top_rail');
     expect(partial.rpyDeg).toEqual([0, 30, 90]);
   });
 
@@ -98,10 +107,11 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     const flatSnap = snapRotation({
       localRpyDeg: [0, -12, 0],
       parentWorldQuatRos: pitchedParent,
+      targetFrameName: 'front_camera',
     });
     expect(flatSnap.snapped).toBe(true);
     expect(flatSnap.kind).toBe('world-flat');
-    expect(flatSnap.label).toBe('SNAP 0° WORLD FLAT');
+    expect(flatSnap.label).toBe('SNAP 0° · WORLD');
     expect(flatSnap.rpyDeg[0]).toBeCloseTo(0, 4);
     expect(flatSnap.rpyDeg[1]).toBeCloseTo(-15, 4);
     expect(flatSnap.rpyDeg[2]).toBeCloseTo(0, 4);
@@ -130,13 +140,13 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     });
     expect(combinedFlat.snapped).toBe(true);
     expect(combinedFlat.kind).toBe('world-flat');
-    expect(combinedFlat.label).toBe('SNAP 0° WORLD FLAT');
+    expect(combinedFlat.label).toBe('SNAP 0° · WORLD');
     const reconFlatWorld = tiltedParent
       .clone()
       .multiply(rosRpyDegToRosQuat(combinedFlat.rpyDeg));
     expect(geodesicAngleDeg(reconFlatWorld, targetWorldFlatYaw90)).toBeLessThan(1e-3);
 
-    // Non-upright world right-angle (world pitch +90°, local +Z points along world +X) -> SNAP 90° WORLD
+    // Non-upright world right-angle (world pitch +90°, local +Z points along world +X) -> SNAP 90° · WORLD
     const targetWorldPitch90 = rosRpyDegToRosQuat([0, 90, 0]);
     const perturbedWorld90 = targetWorldPitch90
       .clone()
@@ -153,7 +163,7 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     });
     expect(world90Snap.snapped).toBe(true);
     expect(world90Snap.kind).toBe('world-right-angle');
-    expect(world90Snap.label).toBe('SNAP 90° WORLD');
+    expect(world90Snap.label).toBe('SNAP 90° · WORLD');
     const reconWorld90 = tiltedParent
       .clone()
       .multiply(rosRpyDegToRosQuat(world90Snap.rpyDeg));
@@ -161,14 +171,15 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
   });
 
   it('tie-breaks cleanly between relative and world snaps based on error and parent alignment', () => {
-    // World-aligned parent (90° yaw): equal error -> prefers REL label
+    // World-aligned parent (90° yaw): equal error -> prefers parent TF label
     const alignedParent = rosRpyDegToRosQuat([0, 0, 90]);
     const alignedRes = snapRotation({
       localRpyDeg: [0, 0, 2.5],
       parentWorldQuatRos: alignedParent,
+      targetFrameName: 'base',
     });
     expect(alignedRes.kind).toBe('relative-right-angle');
-    expect(alignedRes.label).toBe('SNAP 0° REL');
+    expect(alignedRes.label).toBe('SNAP 0° · base');
     expect(alignedRes.rpyDeg).toEqual([0, 0, 0]);
 
     // Slightly tilted parent (+5° pitch): both relative (0°) and world-flat (-5°) are within ±6°
@@ -177,18 +188,20 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     const relWins = snapRotation({
       localRpyDeg: [0, -1.5, 0],
       parentWorldQuatRos: slightTilt,
+      targetFrameName: 'front_camera',
     });
     expect(relWins.kind).toBe('relative-right-angle');
-    expect(relWins.label).toBe('SNAP 0° REL');
+    expect(relWins.label).toBe('SNAP 0° · front_camera');
     expect(relWins.rpyDeg).toEqual([0, 0, 0]);
 
     // At local -3.8°: rel error = 3.8°, world error = 1.2° -> world-flat wins
     const worldWins = snapRotation({
       localRpyDeg: [0, -3.8, 0],
       parentWorldQuatRos: slightTilt,
+      targetFrameName: 'front_camera',
     });
     expect(worldWins.kind).toBe('world-flat');
-    expect(worldWins.label).toBe('SNAP 0° WORLD FLAT');
+    expect(worldWins.label).toBe('SNAP 0° · WORLD');
     expect(worldWins.rpyDeg[1]).toBeCloseTo(-5, 4);
   });
 
@@ -197,9 +210,10 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     const magnetWins5 = snapRotation({
       localRpyDeg: [0, 0, 85],
       stepSnapEnabled: true,
+      targetFrameName: 'base',
     });
     expect(magnetWins5.snapped).toBe(true);
-    expect(magnetWins5.label).toBe('SNAP 90° REL');
+    expect(magnetWins5.label).toBe('SNAP 90° · base');
     expect(magnetWins5.rpyDeg).toEqual([0, 0, 90]);
 
     // 5° step enabled outside ±6°: 32.3° quantizes cleanly to 30°
@@ -224,9 +238,10 @@ describe('snapMath — relative & world-absolute rotation snapping', () => {
     const coarseNear90 = snapRotation({
       localRpyDeg: [0, 0, 85.5],
       coarseSnapEnabled: true,
+      targetFrameName: 'front_camera',
     });
     expect(coarseNear90.snapped).toBe(true);
-    expect(coarseNear90.label).toBe('SNAP 90° REL');
+    expect(coarseNear90.label).toBe('SNAP 90° · front_camera');
     expect(coarseNear90.rpyDeg).toEqual([0, 0, 90]);
   });
 
@@ -250,26 +265,35 @@ describe('snapMath — coplanar & axis-zero translation snapping', () => {
   it('magnetically snaps X, Y, Z axes independently within ±8 mm and formats crisp labels', () => {
     expect(MAGNETIC_TRANSLATION_ZERO_THRESHOLD_M).toBe(0.008);
 
-    // Single axis Y within ±8mm -> robot centerline Y = 0.000m
-    const singleY = snapTranslation({ localXyz: [0.145, -0.006, 0.092] });
+    // Single axis Y within ±8mm -> SNAP Y=0 · front_camera
+    const singleY = snapTranslation({
+      localXyz: [0.145, -0.006, 0.092],
+      targetFrameName: 'front_camera',
+    });
     expect(singleY.snapped).toBe(true);
     expect(singleY.snappedAxes).toEqual(['y']);
     expect(singleY.xyz).toEqual([0.145, 0, 0.092]);
-    expect(singleY.label).toBe('Y = 0.000m');
+    expect(singleY.label).toBe('SNAP Y=0 · front_camera');
 
-    // Combined X and Z within ±8mm -> X = 0.000m · Z = 0.000m
-    const multiXZ = snapTranslation({ localXyz: [0.0079, 0.044, -0.004] });
+    // Combined X and Z within ±8mm -> SNAP X=0 Z=0 · base
+    const multiXZ = snapTranslation({
+      localXyz: [0.0079, 0.044, -0.004],
+      targetFrameName: 'base',
+    });
     expect(multiXZ.snapped).toBe(true);
     expect(multiXZ.snappedAxes).toEqual(['x', 'z']);
     expect(multiXZ.xyz).toEqual([0, 0.044, 0]);
-    expect(multiXZ.label).toBe('X = 0.000m · Z = 0.000m');
+    expect(multiXZ.label).toBe('SNAP X=0 Z=0 · base');
 
     // All three axes within ±8mm -> origin lock
-    const allThree = snapTranslation({ localXyz: [-0.002, 0.008, -0.008] });
+    const allThree = snapTranslation({
+      localXyz: [-0.002, 0.008, -0.008],
+      targetFrameName: 'front_camera',
+    });
     expect(allThree.snapped).toBe(true);
     expect(allThree.snappedAxes).toEqual(['x', 'y', 'z']);
     expect(allThree.xyz).toEqual([0, 0, 0]);
-    expect(allThree.label).toBe('X = 0.000m · Y = 0.000m · Z = 0.000m');
+    expect(allThree.label).toBe('SNAP X=0 Y=0 Z=0 · front_camera');
 
     // All outside ±8mm -> unsnapped pass-through
     const none = snapTranslation({ localXyz: [0.009, -0.012, 0.05] });
@@ -284,12 +308,13 @@ describe('snapMath — coplanar & axis-zero translation snapping', () => {
     const withStep = snapTranslation({
       localXyz: [0.006, 0.052, -0.018],
       stepSnapEnabled: true,
+      targetFrameName: 'front_camera',
     });
     expect(withStep.snapped).toBe(true);
     expect(withStep.quantized).toBe(true);
     expect(withStep.snappedAxes).toEqual(['x']);
     expect(withStep.xyz).toEqual([0, 0.05, -0.02]);
-    expect(withStep.label).toBe('X = 0.000m');
+    expect(withStep.label).toBe('SNAP X=0 · front_camera');
 
     // Alt bypass disables both ±8mm zero magnet and 5mm step quantization
     const bypassed = snapTranslation({
@@ -311,7 +336,7 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
     const hostMat = rosTransformToThreeMatrix([0.2, 0, 0.1], [0, 15, 0]);
     const hostWorldQuatRos = threeMatrixToRosWorldQuat(hostMat);
 
-    // 1. Overlapping flush release -> exact [0,0,0] / [0,0,0]
+    // 1. Overlapping flush release -> exact [0,0,0] / [0,0,0] + SNAP · front_camera
     const skewedChildMat = hostMat
       .clone()
       .multiply(rosTransformToThreeMatrix([0.02, 0.01, 0.01], [14, -22, 71]));
@@ -319,10 +344,12 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
       hostFrameWorldMatrix: hostMat,
       childWorldMatrix: skewedChildMat,
       snapMode: 'flush',
+      targetFrameName: 'front_camera',
     });
     expect(flushRes.xyz).toEqual([0, 0, 0]);
     expect(flushRes.rpy_deg).toEqual([0, 0, 0]);
     expect(flushRes.kind).toBe('flush');
+    expect(flushRes.label).toBe('SNAP · front_camera');
 
     // 2. Offset release with arbitrary skewed angle -> snaps to nearest relative right-angle [0, 0, 90]
     const offsetSkewedChild = hostMat
@@ -333,13 +360,14 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
       childWorldMatrix: offsetSkewedChild,
       snapMode: 'offset',
       bypassSnap: false,
+      targetFrameName: 'front_camera',
     });
     expect(offsetRelRes.xyz[0]).toBeCloseTo(0.08, 4);
     expect(offsetRelRes.xyz[1]).toBeCloseTo(-0.03, 4);
     expect(offsetRelRes.xyz[2]).toBeCloseTo(0.05, 4);
     expect(offsetRelRes.rpy_deg).toEqual([0, 0, 90]);
     expect(offsetRelRes.kind).toBe('relative-right-angle');
-    expect(offsetRelRes.label).toBe('SNAP 90° REL');
+    expect(offsetRelRes.label).toBe('SNAP 90° · front_camera');
 
     // 3. Offset release when dragged rig is within ±6° of world-flat on tilted parent -> snaps to WORLD FLAT
     const worldFlatChild = rosTransformToThreeMatrix([0.28, -0.02, 0.16], [1.2, -2.1, 0.8]);
@@ -348,9 +376,10 @@ describe('snapMath — drag-to-connect nearest right-angle & world-flat snapping
       childWorldMatrix: worldFlatChild,
       snapMode: 'offset',
       bypassSnap: false,
+      targetFrameName: 'front_camera',
     });
     expect(offsetWorldFlat.kind).toBe('world-flat');
-    expect(offsetWorldFlat.label).toBe('SNAP 0° WORLD FLAT');
+    expect(offsetWorldFlat.label).toBe('SNAP 0° · WORLD');
     const reconWorld = hostWorldQuatRos
       .clone()
       .multiply(rosRpyDegToRosQuat(offsetWorldFlat.rpy_deg));

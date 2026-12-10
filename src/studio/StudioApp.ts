@@ -35,14 +35,22 @@ import {
   getSelectionMountPath,
   getSelectionRigPath,
   getValidParentsForFrame,
+  normalizeCrossRigSelection,
   removeCustomFrameAtPath,
   removeMountAtPath,
   reparentMount,
+  resolveActiveMountForSelection,
+  rigPathKey,
   selectionsEqual,
   updateCustomFrameAtPath,
   updateMountAtPath,
   type StudioSelection,
 } from './state';
+import {
+  DEFAULT_RIG_RENDER_STYLE,
+  parseRigRenderStyle,
+  type RigRenderStyle,
+} from '../viewer/lineArt';
 import {
   STUDIO_CATALOG_MIME,
   StudioViewport,
@@ -69,9 +77,43 @@ export interface StudioAppOptions {
   initialSnapPreview?: boolean;
   initialTfMode?: TfVisibilityMode;
   initialTetherPreview?: boolean;
+  initialRenderStyle?: RigRenderStyle;
   initialHoverRig?: string | null;
   initialCatalogSearch?: string | null;
   initialCatalogCategory?: string | null;
+}
+
+let cachedBlankDragImage: HTMLCanvasElement | null = null;
+
+function getBlankDragImage(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!cachedBlankDragImage) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    cachedBlankDragImage = canvas;
+  }
+  return cachedBlankDragImage;
+}
+
+const RENDER_STYLE_STORAGE_KEY = 'ribcage.studio.renderStyle';
+
+function loadSavedRenderStyle(): RigRenderStyle | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    return parseRigRenderStyle(window.localStorage.getItem(RENDER_STYLE_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+function saveRenderStyle(style: RigRenderStyle): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(RENDER_STYLE_STORAGE_KEY, style);
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
 }
 
 const WORLD_LABELS: Record<string, string> = {
@@ -90,6 +132,7 @@ export class RibcageStudioApp {
   private gizmoMode: GizmoMode;
   private snapEnabled = false;
   private exploded: boolean;
+  private renderStyle: RigRenderStyle;
   private modalMode: ModalMode = null;
 
   private catalog: LoadedCatalog | null = null;
@@ -154,6 +197,8 @@ export class RibcageStudioApp {
     this.leftTab = options.initialTab ?? 'catalog';
     this.gizmoMode = options.initialGizmo ?? 'translate';
     this.exploded = Boolean(options.initialExploded);
+    this.renderStyle =
+      options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_RIG_RENDER_STYLE;
     this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
     this.catalogCategory = options.initialCatalogCategory?.trim().toLowerCase() || 'all';
 
@@ -301,8 +346,13 @@ export class RibcageStudioApp {
       gizmoMode: this.gizmoMode,
       snapEnabled: this.snapEnabled,
       tfMode: this.options.initialTfMode ?? 'auto',
+      renderStyle: this.renderStyle,
       callbacks: {
         onSelect: (sel) => this.select(sel),
+        onRenderStyleChange: (style) => {
+          this.renderStyle = style;
+          saveRenderStyle(style);
+        },
         onLiveTransformChange: (sel, xyz, rpyDeg) =>
           this.handleLiveViewportTransform(sel, xyz, rpyDeg),
         onTransformCommit: (sel, xyz, rpyDeg) =>
@@ -464,9 +514,24 @@ export class RibcageStudioApp {
 
     if (this.options.initialSelect && this.spec) {
       const [kind, ...rest] = this.options.initialSelect.split(':');
-      const name = rest.join(':');
-      if ((kind === 'link' || kind === 'frame' || kind === 'mount') && name) {
-        this.select({ kind, name });
+      const rawTarget = rest.join(':').trim();
+      if ((kind === 'link' || kind === 'frame' || kind === 'mount') && rawTarget) {
+        const segments = rawTarget.split('/').filter(Boolean);
+        if (kind === 'mount') {
+          this.select({
+            kind: 'mount',
+            name: segments[segments.length - 1] ?? rawTarget,
+            mountPath: segments,
+          });
+        } else if (segments.length > 1) {
+          this.select({
+            kind,
+            name: segments[segments.length - 1]!,
+            rigPath: segments.slice(0, -1),
+          });
+        } else {
+          this.select({ kind, name: rawTarget });
+        }
       }
     }
 
@@ -1015,13 +1080,24 @@ export class RibcageStudioApp {
 
   private select(selection: StudioSelection | null): void {
     this.commitPendingNumericEdit();
-    this.selection = selection;
+    const normalized = normalizeCrossRigSelection(this.spec, selection);
+    this.selection = normalized;
     this.inspectorError = null;
-    this.viewport.setSelection(selection);
+    this.viewport.setSelection(normalized);
     if (this.leftTab === 'hierarchy') {
       this.renderLeftPane();
     }
     this.renderRightPane();
+  }
+
+  public getRenderStyle(): RigRenderStyle {
+    return this.renderStyle;
+  }
+
+  public setRenderStyle(style: RigRenderStyle): void {
+    this.renderStyle = style;
+    saveRenderStyle(style);
+    this.viewport?.setRenderStyle(style);
   }
 
   private handleLiveViewportTransform(
@@ -1418,6 +1494,12 @@ export class RibcageStudioApp {
         e.dataTransfer.setData(STUDIO_CATALOG_MIME, entry.id);
         e.dataTransfer.setData('text/plain', entry.id);
         e.dataTransfer.effectAllowed = 'copy';
+        if (typeof e.dataTransfer.setDragImage === 'function') {
+          const blankImg = getBlankDragImage();
+          if (blankImg) {
+            e.dataTransfer.setDragImage(blankImg, 0, 0);
+          }
+        }
       }
     });
     card.addEventListener('dragend', () => {
@@ -1815,14 +1897,22 @@ export class RibcageStudioApp {
     }
 
     const sel = this.selection;
+    const resolvedMount = resolveActiveMountForSelection(this.spec, sel);
+    const isHostLinkWithMounts = Boolean(sel.kind === 'link' && resolvedMount?.isHostLink);
 
     const head = createEl('div', 'studio-card-head');
     head.append(
       createEl('span', 'studio-card-title', 'Transform Inspector'),
       createEl(
         'span',
-        `studio-kind-pill is-${sel.kind}`,
-        sel.kind === 'link' ? 'LINK' : sel.kind === 'frame' ? 'TF FRAME' : 'MOUNT',
+        `studio-kind-pill is-${isHostLinkWithMounts ? 'mount' : sel.kind}`,
+        isHostLinkWithMounts
+          ? 'LINK · MOUNT'
+          : sel.kind === 'link'
+            ? 'LINK'
+            : sel.kind === 'frame'
+              ? 'TF FRAME'
+              : 'MOUNT',
       ),
     );
     card.appendChild(head);
@@ -1834,8 +1924,11 @@ export class RibcageStudioApp {
     // Show TF Ancestor Chain breadcrumb for the active selection
     const tfGraph = this.viewport.getTfGraph();
     const selRigPath = getSelectionRigPath(sel);
-    const selFrameId =
-      sel.kind === 'mount'
+    const hostLinkFrameId =
+      sel.kind === 'link' ? makeTfFrameId(sel.rigPath ?? [], sel.name) : null;
+    const selFrameId = resolvedMount
+      ? makeTfFrameId(resolvedMount.mountPath, resolvedMount.mount.rig.root_link)
+      : sel.kind === 'mount'
         ? (() => {
             const subSpec = getRigSpecAtPath(this.spec!, selRigPath);
             return subSpec ? makeTfFrameId(selRigPath, subSpec.root_link) : null;
@@ -1852,7 +1945,7 @@ export class RibcageStudioApp {
       }
     }
 
-    if (sel.kind === 'link') {
+    if (sel.kind === 'link' && !resolvedMount) {
       const rigPath = sel.rigPath ?? [];
       const nameField = createEl('div', 'studio-field-row');
       nameField.appendChild(
@@ -1903,10 +1996,62 @@ export class RibcageStudioApp {
       return card;
     }
 
-    // Editable custom TF Frame or Mount (at arbitrary depth >= 0)
+    // If a host link TF with mounted child rig(s) is selected, show connected-mount selector
+    // (pill bar when >1 child mounts, compact note when 1) above the full mount controls.
+    if (sel.kind === 'link' && resolvedMount) {
+      const hostRigPath = sel.rigPath ?? [];
+      if (resolvedMount.allConnectedMounts.length > 1) {
+        const mountBarRow = createEl('div', 'studio-field-row studio-connected-mounts');
+        mountBarRow.setAttribute('data-connected-mount-pills', 'true');
+        mountBarRow.appendChild(
+          createEl(
+            'span',
+            'studio-field-label',
+            `Connected Mounts on "${sel.name}" (${resolvedMount.allConnectedMounts.length})`,
+          ),
+        );
+        const pillsWrap = createEl('div', 'studio-connected-mount-pills');
+        const activeKey = rigPathKey(resolvedMount.mountPath);
+        for (const entry of resolvedMount.allConnectedMounts) {
+          const entryKey = rigPathKey(entry.mountPath);
+          const isActive = entryKey === activeKey;
+          const pill = createEl(
+            'button',
+            `studio-connected-mount-pill${isActive ? ' is-active' : ''}`,
+            entry.mount.name,
+          );
+          pill.type = 'button';
+          pill.setAttribute('data-connected-mount', entryKey);
+          pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+          pill.addEventListener('click', () => {
+            this.select({
+              kind: 'link',
+              name: sel.name,
+              ...(hostRigPath.length > 0 ? { rigPath: [...hostRigPath] } : {}),
+              activeMountPath: [...entry.mountPath],
+            });
+          });
+          pillsWrap.appendChild(pill);
+        }
+        mountBarRow.appendChild(pillsWrap);
+        card.appendChild(mountBarRow);
+      } else {
+        const note = createEl(
+          'div',
+          'studio-connected-mount-note',
+          `Host TF "${sel.name}" → mounted rig "${resolvedMount.mount.name}"`,
+        );
+        note.setAttribute('data-host-link-mount-note', 'true');
+        card.appendChild(note);
+      }
+    }
+
+    // Editable custom TF Frame or Mount (including host-link-controlled Mount at arbitrary depth >= 0)
     const isFrame = sel.kind === 'frame';
     const frameRigPath = isFrame ? (sel.rigPath ?? []) : [];
-    const mountPath = !isFrame ? getSelectionMountPath(sel) : [];
+    const mountPath = !isFrame
+      ? (resolvedMount ? resolvedMount.mountPath : getSelectionMountPath(sel as Extract<StudioSelection, { kind: 'mount' }>))
+      : [];
     const ownerRigPath = isFrame ? frameRigPath : mountPath.slice(0, -1);
     const ownerRigSpec = getRigSpecAtPath(this.spec!, ownerRigPath);
 
@@ -1950,7 +2095,16 @@ export class RibcageStudioApp {
           const res = updateMountAtPath(this.spec, mountPath, { name: nextName });
           this.recordHistoryCheckpoint();
           this.spec = res.spec;
-          this.selection = { kind: 'mount', name: res.mount.name, mountPath: res.mountPath };
+          if (sel.kind === 'link') {
+            this.selection = {
+              kind: 'link',
+              name: sel.name,
+              ...(sel.rigPath && sel.rigPath.length > 0 ? { rigPath: [...sel.rigPath] } : {}),
+              activeMountPath: res.mountPath,
+            };
+          } else {
+            this.selection = { kind: 'mount', name: res.mount.name, mountPath: res.mountPath };
+          }
           void this.viewport.setSpec(this.spec, {
             selection: this.selection,
             resetCamera: false,
@@ -2100,6 +2254,46 @@ export class RibcageStudioApp {
       actions.appendChild(delBtn);
     }
     card.appendChild(actions);
+
+    // Compact host-link action footer so `+ Add TF Frame` & `Connect Wire` stay accessible
+    // when a host link TF with mounted child rig(s) is selected.
+    if (sel.kind === 'link' && resolvedMount) {
+      const hostRigPath = sel.rigPath ?? [];
+      const hostStrip = createEl('div', 'studio-host-link-strip');
+      hostStrip.setAttribute('data-host-link-actions', 'true');
+      hostStrip.appendChild(
+        createEl('span', 'studio-field-label', `Host Link Actions · ${sel.name}`),
+      );
+      const hostActions = createEl('div', 'studio-inline-actions');
+
+      const addTfBtn = createEl('button', 'st-btn is-amber', '+ Add TF Frame');
+      addTfBtn.type = 'button';
+      addTfBtn.addEventListener('click', () =>
+        this.handleAddCustomFrame(sel.name, hostRigPath, { focusInlineName: true }),
+      );
+      hostActions.appendChild(addTfBtn);
+
+      if (hostLinkFrameId) {
+        const wireBtn = createEl('button', 'st-btn', 'Connect Wire');
+        wireBtn.type = 'button';
+        wireBtn.addEventListener('click', () =>
+          this.viewport.startWireConnect(hostLinkFrameId, 'click'),
+        );
+        hostActions.appendChild(wireBtn);
+      }
+
+      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
+        const attachMidBtn = createEl('button', 'st-btn', '+ Attach Mid-360');
+        attachMidBtn.type = 'button';
+        attachMidBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById('mid360', sel.name, { targetRigPath: hostRigPath });
+        });
+        hostActions.appendChild(attachMidBtn);
+      }
+
+      hostStrip.appendChild(hostActions);
+      card.appendChild(hostStrip);
+    }
 
     return card;
   }

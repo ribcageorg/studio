@@ -968,4 +968,215 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
 
     app.destroy();
   });
+
+  it('resolves cross-rig TF selections (mounted root TF & host link TF with 1 or >1 mounts) to full mount movement controls + viewport style switcher persistence (#371)', async () => {
+    window.localStorage.removeItem('ribcage.studio.renderStyle');
+
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const composedSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      links: ['base', 'front_camera'],
+      base: {
+        kind: 'primitives',
+        links: ['base', 'front_camera'],
+        joints: [
+          {
+            name: 'front_cam_joint',
+            parent: 'base',
+            child: 'front_camera',
+            joint_type: 'fixed',
+            xyz: [0.32, 0, 0.04],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          { name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.5, 0.25, 0.16] } },
+        ],
+      },
+      frames: [],
+      mounts: [
+        {
+          name: 'lidar',
+          parent: 'front_camera',
+          xyz: [0.05, 0, 0.08],
+          rpy_deg: [0, 0, 0],
+          rig: {
+            schema_version: 'rig.spec.v1',
+            name: 'mid360',
+            root_link: 'mid360_base',
+            links: ['mid360_base'],
+            base: {
+              kind: 'primitives',
+              links: ['mid360_base'],
+              bodies: [
+                {
+                  name: 'lidar_body',
+                  link: 'mid360_base',
+                  shape: { kind: 'cylinder', radius: 0.035, height: 0.06 },
+                },
+              ],
+            },
+            frames: [],
+            mounts: [],
+          },
+        },
+      ],
+    };
+
+    const app = new RibcageStudioApp(rootEl, { initialTheme: 'dark' });
+    await flushStudioAsync();
+
+    const appInternal = app as unknown as {
+      spec: RigSpec | null;
+      select: (sel: unknown) => void;
+      viewport: {
+        setSpec: (spec: RigSpec, opts?: { selection?: null }) => Promise<void>;
+        getEditableSelectionTarget: () => unknown;
+      };
+    };
+
+    appInternal.spec = structuredClone(composedSpec);
+    await appInternal.viewport.setSpec(appInternal.spec, { selection: null });
+
+    // 1. Selecting mounted sub-rig's root link TF (`mid360_base` on `rigPath: ['lidar']`)
+    //    resolves directly to `{ kind: 'mount', name: 'lidar', mountPath: ['lidar'] }` with full mount controls!
+    appInternal.select({ kind: 'link', name: 'mid360_base', rigPath: ['lidar'] });
+    expect(app.getSelection()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['lidar'],
+    });
+    expect(appInternal.viewport.getEditableSelectionTarget()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['lidar'],
+    });
+    expect(rootEl.textContent).toContain('Mount Name');
+    expect(rootEl.textContent).toContain('Parent Link / TF Frame');
+    expect(rootEl.textContent).toContain('Re-Connect Wire');
+    expect(rootEl.textContent).toContain('Detach Mount');
+
+    // 2. Selecting host link TF (`front_camera`) with 1 mounted child rig (`lidar`)
+    //    attaches gizmo to `lidar`, shows full mount movement controls, AND keeps host link actions accessible!
+    appInternal.select({ kind: 'link', name: 'front_camera' });
+    expect(app.getSelection()).toEqual({ kind: 'link', name: 'front_camera' });
+    expect(appInternal.viewport.getEditableSelectionTarget()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['lidar'],
+    });
+    expect(rootEl.querySelector('[data-host-link-mount-note="true"]')).not.toBeNull();
+    expect(rootEl.textContent).toContain('Mount Name');
+    expect(rootEl.textContent).toContain('Translation XYZ');
+    expect(rootEl.textContent).toContain('Detach Mount');
+
+    const hostActions = rootEl.querySelector('[data-host-link-actions="true"]');
+    expect(hostActions).not.toBeNull();
+    expect(hostActions!.textContent).toContain('+ Add TF Frame');
+    expect(hostActions!.textContent).toContain('Connect Wire');
+
+    // Editing the X coordinate input while `front_camera` is selected moves `lidar`!
+    const numInputs = Array.from(rootEl.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+    expect(numInputs.length).toBe(6);
+    numInputs[0]!.value = '0.12';
+    numInputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(app.getSpec()!.mounts[0]!.xyz[0]).toBeCloseTo(0.12, 5);
+
+    // 3. When >1 child mounts are attached to the same host link (`front_camera`),
+    //    Inspector renders a connected-mount pill switcher so the user can switch which mount is controlled!
+    const multiSpec = structuredClone(app.getSpec()!);
+    multiSpec.mounts.push({
+      name: 'aux_cam',
+      parent: 'front_camera',
+      xyz: [0.02, 0.08, 0.04],
+      rpy_deg: [0, 0, 15],
+      rig: {
+        schema_version: 'rig.spec.v1',
+        name: 'cam',
+        root_link: 'cam_base',
+        links: ['cam_base'],
+        base: {
+          kind: 'primitives',
+          links: ['cam_base'],
+          bodies: [{ name: 'cam_box', link: 'cam_base', shape: { kind: 'box', size: [0.04, 0.04, 0.04] } }],
+        },
+        frames: [],
+        mounts: [],
+      },
+    });
+    appInternal.spec = multiSpec;
+    await appInternal.viewport.setSpec(multiSpec, { selection: null });
+    appInternal.select({ kind: 'link', name: 'front_camera' });
+
+    const pillBar = rootEl.querySelector('[data-connected-mount-pills="true"]');
+    expect(pillBar).not.toBeNull();
+    const lidarPill = pillBar!.querySelector<HTMLButtonElement>('[data-connected-mount="lidar"]')!;
+    const auxPill = pillBar!.querySelector<HTMLButtonElement>('[data-connected-mount="aux_cam"]')!;
+    expect(lidarPill.getAttribute('aria-pressed')).toBe('true');
+    expect(auxPill.getAttribute('aria-pressed')).toBe('false');
+    expect(appInternal.viewport.getEditableSelectionTarget()).toEqual({
+      kind: 'mount',
+      name: 'lidar',
+      mountPath: ['lidar'],
+    });
+
+    // Clicking the second mount pill switches active gizmo & numeric inputs to `aux_cam`
+    auxPill.click();
+    expect(appInternal.viewport.getEditableSelectionTarget()).toEqual({
+      kind: 'mount',
+      name: 'aux_cam',
+      mountPath: ['aux_cam'],
+    });
+    const refreshedInputs = Array.from(rootEl.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+    expect(parseFloat(refreshedInputs[1]!.value)).toBeCloseTo(0.08, 3);
+    expect(rootEl.querySelector('[data-host-link-actions="true"]')).not.toBeNull();
+
+    // 4. Dragging a catalog card calls setDragImage with a 1x1 blank canvas so no DOM ghost obscures the 3D preview
+    const catalogCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card[draggable="true"]');
+    expect(catalogCard).not.toBeNull();
+    const setDragImageSpy = vi.fn();
+    const dragStartEv = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragStartEv, 'dataTransfer', {
+      value: {
+        setData: vi.fn(),
+        setDragImage: setDragImageSpy,
+        effectAllowed: '',
+      },
+    });
+    catalogCard!.dispatchEvent(dragStartEv);
+    expect(setDragImageSpy).toHaveBeenCalledTimes(1);
+    const [dragImgEl, offsetX, offsetY] = setDragImageSpy.mock.calls[0]!;
+    expect(dragImgEl).toBeInstanceOf(HTMLCanvasElement);
+    expect((dragImgEl as HTMLCanvasElement).width).toBe(1);
+    expect((dragImgEl as HTMLCanvasElement).height).toBe(1);
+    expect(offsetX).toBe(0);
+    expect(offsetY).toBe(0);
+
+    // 5. Viewport style switcher (`Muted | Clay | Rim | Silk | Ink`) switches & persists to localStorage
+    expect(app.getRenderStyle()).toBe('muted');
+    const styleToggle = rootEl.querySelector('[data-render-style-toggle="true"]')!;
+    expect(styleToggle).not.toBeNull();
+    const clayBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="clay"]')!;
+    clayBtn.click();
+    expect(app.getRenderStyle()).toBe('clay');
+    expect(clayBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('clay');
+
+    app.destroy();
+    rootEl.remove();
+
+    // New app instance without initialRenderStyle restores persisted 'clay' from localStorage
+    const rootEl2 = document.createElement('div');
+    document.body.appendChild(rootEl2);
+    const app2 = new RibcageStudioApp(rootEl2, { initialTheme: 'dark' });
+    await flushStudioAsync();
+    expect(app2.getRenderStyle()).toBe('clay');
+    app2.destroy();
+    rootEl2.remove();
+    window.localStorage.removeItem('ribcage.studio.renderStyle');
+  });
 });

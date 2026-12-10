@@ -906,84 +906,183 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
       mounts: [],
     };
 
-    const extractMaterials = (group: THREE.Group) => {
-      let fillMat: THREE.MeshBasicMaterial | null = null;
-      let hullMat: THREE.ShaderMaterial | null = null;
-      let edgeMat: THREE.LineBasicMaterial | null = null;
+    const extractParts = (group: THREE.Group) => {
+      let fillMesh: THREE.Mesh | null = null;
+      let hullMesh: THREE.Mesh | null = null;
+      let softEdge: THREE.LineSegments | null = null;
+      let silkEdge: THREE.LineSegments | null = null;
+      let inkEdge: THREE.LineSegments | null = null;
       group.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = (obj as THREE.Mesh).material;
-          if (m instanceof THREE.MeshBasicMaterial) fillMat = m;
-          if (m instanceof THREE.ShaderMaterial) hullMat = m;
+        const role = obj.userData?.partRole as string | undefined;
+        if (role === 'fill' && (obj as THREE.Mesh).isMesh) fillMesh = obj as THREE.Mesh;
+        if (role === 'hull' && (obj as THREE.Mesh).isMesh) hullMesh = obj as THREE.Mesh;
+        if (role === 'edges_soft' && (obj as THREE.LineSegments).isLineSegments) {
+          softEdge = obj as THREE.LineSegments;
         }
-        if ((obj as THREE.LineSegments).isLineSegments) {
-          const m = (obj as THREE.LineSegments).material;
-          if (m instanceof THREE.LineBasicMaterial) edgeMat = m;
+        if (role === 'edges_silk' && (obj as THREE.LineSegments).isLineSegments) {
+          silkEdge = obj as THREE.LineSegments;
+        }
+        if (role === 'edges_ink' && (obj as THREE.LineSegments).isLineSegments) {
+          inkEdge = obj as THREE.LineSegments;
         }
       });
-      return { fillMat: fillMat!, hullMat: hullMat!, edgeMat: edgeMat! };
+      return {
+        fillMesh: fillMesh!,
+        hullMesh: hullMesh!,
+        softEdge: softEdge!,
+        silkEdge: silkEdge!,
+        inkEdge: inkEdge!,
+        hullMat: hullMesh!.material as THREE.ShaderMaterial,
+        softEdgeMat: softEdge!.material as THREE.LineBasicMaterial,
+        silkEdgeMat: silkEdge!.material as THREE.LineBasicMaterial,
+        inkEdgeMat: inkEdge!.material as THREE.LineBasicMaterial,
+      };
     };
 
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Default RigViewer sub-rig ALSO uses canonical neutral `text1` (`rigHex`) in dark & light themes
+    // 1. Default renderStyle is 'muted' (calm matte surface + soft 34° creases, zero BackSide hull)
     const embedSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark);
-    const embedMats = extractMaterials(embedSub.group);
-    expect(embedMats.edgeMat.color.getHex()).toBe(dark.rigHex);
-    expect((embedMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
-    expect(embedMats.edgeMat.color.getHex()).toBe(dark.text1Hex);
-    embedSub.applyStyle(light, 'normal');
-    expect(embedMats.edgeMat.color.getHex()).toBe(light.rigHex);
-    expect(embedMats.edgeMat.color.getHex()).toBe(light.text1Hex);
-    embedSub.applyStyle(dark, 'dimmed');
-    expect(embedMats.edgeMat.color.getHex()).toBe(dark.dimInkHex);
+    expect(embedSub.getRenderStyle()).toBe('muted');
+    const embedParts = extractParts(embedSub.group);
+    expect(embedParts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(embedParts.hullMesh.visible).toBe(false);
+    expect(embedParts.softEdge.visible).toBe(true);
+    expect(embedParts.silkEdge.visible).toBe(false);
+    expect(embedParts.inkEdge.visible).toBe(false);
+
+    // Switching to legacy 'ink' restores canonical neutral `text1` (`rigHex`) outlines in dark & light
+    embedSub.applyStyle(dark, 'normal', 'ink');
+    expect(embedParts.hullMesh.visible).toBe(true);
+    expect(embedParts.inkEdge.visible).toBe(true);
+    expect(embedParts.inkEdgeMat.color.getHex()).toBe(dark.rigHex);
+    expect((embedParts.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
+    embedSub.applyStyle(light, 'normal', 'ink');
+    expect(embedParts.inkEdgeMat.color.getHex()).toBe(light.rigHex);
+    embedSub.applyStyle(dark, 'dimmed', 'ink');
+    expect(embedParts.inkEdgeMat.color.getHex()).toBe(dark.dimInkHex);
     embedSub.dispose();
 
-    // 2. Studio uniformColor sub-rig uses neutral inkHex in dark & light themes
+    // 2. All 5 styles ('muted' | 'clay' | 'rim' | 'silk' | 'ink') toggle visibility & extra-transparent
+    //    hover X-ray ghosting (fill <= 0.08, edge/rim <= 0.15, hull hidden / uOpacity 0, depthWrite false)
     const studioSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark, {
       uniformColor: true,
     });
-    const studioMats = extractMaterials(studioSub.group);
-    expect(studioMats.edgeMat.color.getHex()).toBe(dark.inkHex);
-    expect((studioMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.inkHex);
-    studioSub.applyStyle(light, 'normal');
-    expect(studioMats.edgeMat.color.getHex()).toBe(light.inkHex);
-    expect((studioMats.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(light.inkHex);
-    studioSub.applyStyle(dark, 'dimmed');
-    expect(studioMats.edgeMat.color.getHex()).toBe(dark.dimInkHex);
+    const parts = extractParts(studioSub.group);
 
-    // 3. 'ghosted' X-ray transparency toggles cleanly on fill, hull, and edges
-    studioSub.applyStyle(dark, 'ghosted');
-    expect(studioMats.fillMat.transparent).toBe(true);
-    expect(studioMats.fillMat.opacity).toBeCloseTo(0.18, 5);
-    expect(studioMats.fillMat.depthWrite).toBe(false);
-    expect(studioMats.hullMat.transparent).toBe(true);
-    expect(studioMats.hullMat.depthWrite).toBe(false);
-    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBeCloseTo(0.28, 5);
-    expect(studioMats.edgeMat.transparent).toBe(true);
-    expect(studioMats.edgeMat.depthWrite).toBe(false);
-    expect(studioMats.edgeMat.opacity).toBeCloseTo(0.3, 5);
+    for (const style of ['muted', 'clay', 'rim', 'silk', 'ink'] as const) {
+      for (const palette of [dark, light]) {
+        studioSub.applyStyle(palette, 'normal', style);
+        expect(studioSub.getRenderStyle()).toBe(style);
 
-    // 4. Restoring to 'normal' / 'highlighted' restores full opaque hidden-line occlusion
-    studioSub.applyStyle(dark, 'normal');
-    expect(studioMats.fillMat.transparent).toBe(false);
-    expect(studioMats.fillMat.opacity).toBe(1);
-    expect(studioMats.fillMat.depthWrite).toBe(true);
-    expect(studioMats.hullMat.transparent).toBe(false);
-    expect(studioMats.hullMat.depthWrite).toBe(true);
-    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBe(1);
-    expect(studioMats.edgeMat.transparent).toBe(false);
-    expect(studioMats.edgeMat.depthWrite).toBe(true);
-    expect(studioMats.edgeMat.opacity).toBe(1);
+        if (style === 'muted') {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+          expect(parts.hullMesh.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(true);
+          expect(parts.silkEdge.visible).toBe(false);
+          expect(parts.inkEdge.visible).toBe(false);
+        } else if (style === 'clay') {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+          expect(parts.hullMesh.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(false);
+          expect(parts.silkEdge.visible).toBe(false);
+          expect(parts.inkEdge.visible).toBe(false);
+        } else if (style === 'rim') {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.ShaderMaterial);
+          expect(parts.hullMesh.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(false);
+          expect(parts.silkEdge.visible).toBe(false);
+          expect(parts.inkEdge.visible).toBe(false);
+        } else if (style === 'silk') {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+          expect(parts.hullMesh.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(false);
+          expect(parts.silkEdge.visible).toBe(true);
+          expect(parts.inkEdge.visible).toBe(false);
+        } else {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshBasicMaterial);
+          expect(parts.hullMesh.visible).toBe(true);
+          expect(parts.hullMat.uniforms.uOpacity!.value).toBe(1);
+          expect(parts.inkEdge.visible).toBe(true);
+          expect(parts.softEdge.visible).toBe(false);
+          expect(parts.silkEdge.visible).toBe(false);
+        }
 
-    studioSub.applyStyle(light, 'highlighted');
-    expect(studioMats.fillMat.transparent).toBe(false);
-    expect(studioMats.fillMat.depthWrite).toBe(true);
-    expect(studioMats.hullMat.uniforms.uOpacity!.value).toBe(1);
-    expect(studioMats.edgeMat.opacity).toBe(1);
-    expect(studioMats.edgeMat.color.getHex()).toBe(light.inkHex);
+        // Extra-transparent hover X-ray ghosting across EVERY rendering style
+        studioSub.applyStyle(palette, 'ghosted', style);
+        expect(parts.hullMesh.visible).toBe(false);
+        expect(parts.hullMat.uniforms.uOpacity!.value).toBe(0);
+
+        const activeFillMat = parts.fillMesh.material as THREE.Material & {
+          opacity: number;
+          uniforms?: Record<string, { value: unknown }>;
+        };
+        expect(activeFillMat.transparent).toBe(true);
+        expect(activeFillMat.depthWrite).toBe(false);
+
+        if (style === 'rim') {
+          const rimMat = activeFillMat as THREE.ShaderMaterial;
+          expect(rimMat.uniforms.uBodyOpacity!.value as number).toBeLessThanOrEqual(0.08);
+          expect(rimMat.uniforms.uRimOpacity!.value as number).toBeLessThanOrEqual(0.15);
+        } else {
+          expect(activeFillMat.opacity).toBeLessThanOrEqual(0.08);
+          expect(activeFillMat.opacity).toBeGreaterThan(0);
+        }
+
+        if (parts.softEdge.visible) {
+          expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
+          expect(parts.softEdgeMat.depthWrite).toBe(false);
+        }
+        if (parts.silkEdge.visible) {
+          expect(parts.silkEdgeMat.opacity).toBeLessThanOrEqual(0.15);
+          expect(parts.silkEdgeMat.depthWrite).toBe(false);
+        }
+        if (parts.inkEdge.visible) {
+          expect(parts.inkEdgeMat.opacity).toBeLessThanOrEqual(0.15);
+          expect(parts.inkEdgeMat.depthWrite).toBe(false);
+        }
+
+        // Restoring to normal restores opaque depth-writing body
+        studioSub.applyStyle(palette, 'normal', style);
+        const restoredFillMat = parts.fillMesh.material as THREE.Material;
+        expect(restoredFillMat.transparent).toBe(false);
+        expect(restoredFillMat.depthWrite).toBe(true);
+      }
+    }
 
     studioSub.dispose();
+  });
+
+  it('defaults RibcageRigViewer to muted renderStyle and supports runtime setRenderStyle switching', async () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const viewer = new RibcageRigViewer(el, {
+      spec: {
+        schema_version: 'rig.spec.v1',
+        name: 'demo',
+        root_link: 'base',
+        base: {
+          kind: 'primitives',
+          links: ['base'],
+          bodies: [{ name: 'body', link: 'base', shape: { kind: 'box', size: [0.3, 0.2, 0.1] } }],
+        },
+        frames: [],
+        mounts: [],
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(viewer.getRenderStyle()).toBe('muted');
+    expect(el.getAttribute('data-render-style')).toBe('muted');
+
+    for (const style of ['clay', 'rim', 'silk', 'ink', 'muted'] as const) {
+      viewer.setRenderStyle(style);
+      expect(viewer.getRenderStyle()).toBe(style);
+      expect(el.getAttribute('data-render-style')).toBe(style);
+    }
+
+    viewer.destroy();
+    el.remove();
   });
 });

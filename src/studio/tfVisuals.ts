@@ -8,6 +8,7 @@ export type FrameSquareEmphasis =
   | 'auxiliary'
   | 'normal'
   | 'custom'
+  | 'hovered'
   | 'ancestor'
   | 'selected'
   | 'target';
@@ -27,27 +28,35 @@ export function defaultFillOpacityForEmphasis(emphasis: FrameSquareEmphasis): nu
     case 'auxiliary':
       return 0.12;
     case 'selected':
+      return 0.72;
     case 'target':
+      return 0.58;
+    case 'hovered':
+      return 0.46;
     case 'ancestor':
-      return 0.55;
+      return 0.4;
     case 'custom':
     case 'normal':
     default:
-      return 0.28;
+      return 0.24;
   }
 }
 
 /**
- * Builds an oriented 3D semi-transparent filled square panel (`DoubleSide` quad) with a crisp
- * wireframe border lying in the frame's ROS XY plane (Three.js XZ plane), paired with a `+Z`
+ * Builds an oriented 3D semi-transparent filled square panel (`DoubleSide` quad) with a single
+ * crisp wireframe border lying in the frame's ROS XY plane (Three.js XZ plane), paired with a `+Z`
  * normal stem (Three.js +Y) and `+X` forward tick (Three.js +X) using two-pass depth-ghosted
  * rendering so internal TF plates read clearly inside ghosted rigs.
- * Strictly sharp 0px geometry (zero circles/spheres).
+ * Strictly sharp 0px natural-size geometry (zero circles/spheres, zero double outer squares).
  */
 export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): THREE.Group {
   const { halfSize: h, colorHex, frontOpacity, ghostOpacity, emphasis } = options;
   const resolvedFillOpacity = options.fillOpacity ?? defaultFillOpacityForEmphasis(emphasis);
   const group = new THREE.Group();
+  group.userData.halfSize = h;
+  group.userData.colorHex = colorHex;
+  group.userData.fillOpacity = resolvedFillOpacity;
+  group.userData.emphasis = emphasis;
 
   // Semi-transparent filled DoubleSide quad in ROS XY plane (Three.js XZ plane, y = 0)
   const fillGeo = new THREE.PlaneGeometry(h * 2, h * 2);
@@ -71,20 +80,11 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
     pts.push(ax, ay, az, bx, by, bz);
   };
 
-  // Outer wireframe square in ROS XY plane (Three.js y = 0)
+  // Single crisp wireframe square in ROS XY plane (Three.js y = 0) — exact natural size, no double ring
   pushSeg(-h, 0, -h, h, 0, -h);
   pushSeg(h, 0, -h, h, 0, h);
   pushSeg(h, 0, h, -h, 0, h);
   pushSeg(-h, 0, h, -h, 0, -h);
-
-  // Double-frame crisp inner square for selected, target, or custom frames
-  if (emphasis === 'selected' || emphasis === 'target' || emphasis === 'custom') {
-    const hi = h * 0.56;
-    pushSeg(-hi, 0, -hi, hi, 0, -hi);
-    pushSeg(hi, 0, -hi, hi, 0, hi);
-    pushSeg(hi, 0, hi, -hi, 0, hi);
-    pushSeg(-hi, 0, hi, -hi, 0, -hi);
-  }
 
   // +X forward tick (ROS +X -> Three +X) so yaw/roll/pitch are readable at a glance
   const tickLen = emphasis === 'auxiliary' ? h * 0.48 : h * 0.7;
@@ -113,6 +113,7 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
     depthWrite: false,
   });
   const ghostLines = new THREE.LineSegments(geo, ghostMat);
+  ghostLines.name = 'tf_square_border_ghost';
   ghostLines.renderOrder = emphasis === 'selected' || emphasis === 'target' ? 14 : 10;
   group.add(ghostLines);
 
@@ -125,6 +126,7 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
     depthWrite: false,
   });
   const frontLines = new THREE.LineSegments(geo, frontMat);
+  frontLines.name = 'tf_square_border_front';
   frontLines.renderOrder = emphasis === 'selected' || emphasis === 'target' ? 16 : 12;
   group.add(frontLines);
 
@@ -132,7 +134,7 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
   if (emphasis !== 'auxiliary') {
     const core =
       emphasis === 'selected' || emphasis === 'target'
-        ? Math.max(0.0045, h * 0.28)
+        ? Math.max(0.0045, h * 0.24)
         : Math.max(0.0032, h * 0.2);
     const coreGeo = new THREE.BoxGeometry(core, core, core);
     const coreMat = new THREE.MeshBasicMaterial({
@@ -143,6 +145,7 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
       depthWrite: false,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.name = 'tf_square_core';
     coreMesh.renderOrder = 17;
     group.add(coreMesh);
   }
@@ -157,6 +160,15 @@ export interface DashedEdgeBatchOptions {
   dashSize: number;
   gapSize: number;
   renderOrderBase?: number;
+  name?: string;
+}
+
+export interface SolidEdgeBatchOptions {
+  colorHex: number;
+  frontOpacity: number;
+  ghostOpacity: number;
+  renderOrderBase?: number;
+  name?: string;
 }
 
 /**
@@ -167,6 +179,9 @@ export function buildTwoPassDashedEdges(
   options: DashedEdgeBatchOptions,
 ): THREE.Group {
   const group = new THREE.Group();
+  if (options.name) group.name = options.name;
+  group.userData.edgeStyle = 'dashed';
+  group.userData.colorHex = options.colorHex;
   if (segments.length === 0) return group;
 
   const pts: number[] = [];
@@ -206,6 +221,57 @@ export function buildTwoPassDashedEdges(
   });
   const frontSegs = new THREE.LineSegments(geo, frontMat);
   frontSegs.computeLineDistances();
+  frontSegs.renderOrder = baseOrder + 2;
+  group.add(frontSegs);
+
+  return group;
+}
+
+/**
+ * Builds batched two-pass depth-ghosted SOLID (non-dashed, high-contrast) 3D connector lines
+ * for cross-rig mount connections and highlighted kinematic selection chains.
+ */
+export function buildTwoPassSolidEdges(
+  segments: ReadonlyArray<{ start: THREE.Vector3; end: THREE.Vector3 }>,
+  options: SolidEdgeBatchOptions,
+): THREE.Group {
+  const group = new THREE.Group();
+  if (options.name) group.name = options.name;
+  group.userData.edgeStyle = 'solid';
+  group.userData.colorHex = options.colorHex;
+  if (segments.length === 0) return group;
+
+  const pts: number[] = [];
+  for (const seg of segments) {
+    if (seg.start.distanceToSquared(seg.end) < 1e-10) continue;
+    pts.push(seg.start.x, seg.start.y, seg.start.z, seg.end.x, seg.end.y, seg.end.z);
+  }
+  if (pts.length === 0) return group;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+
+  const baseOrder = options.renderOrderBase ?? 14;
+
+  const ghostMat = new THREE.LineBasicMaterial({
+    color: options.colorHex,
+    transparent: true,
+    opacity: options.ghostOpacity,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const ghostSegs = new THREE.LineSegments(geo, ghostMat);
+  ghostSegs.renderOrder = baseOrder;
+  group.add(ghostSegs);
+
+  const frontMat = new THREE.LineBasicMaterial({
+    color: options.colorHex,
+    transparent: true,
+    opacity: options.frontOpacity,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const frontSegs = new THREE.LineSegments(geo, frontMat);
   frontSegs.renderOrder = baseOrder + 2;
   group.add(frontSegs);
 

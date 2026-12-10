@@ -2,6 +2,7 @@ import type { ThemeMode } from './spec/types';
 import { RibcageStudioApp } from './studio/StudioApp';
 import type { GizmoMode } from './studio/StudioViewport';
 import type { TfVisibilityMode } from './studio/tfTree';
+import { parseRigRenderStyle } from './viewer/lineArt';
 import './styles/tokens.css';
 import './studio/studio.css';
 
@@ -33,6 +34,10 @@ const initialTfMode: TfVisibilityMode =
 const rawTetherPreview = params.get('tetherPreview')?.toLowerCase();
 const initialTetherPreview = rawTetherPreview === '1' || rawTetherPreview === 'true';
 
+const initialRenderStyle = parseRigRenderStyle(
+  params.get('style') ?? params.get('renderStyle'),
+);
+
 const rootEl = document.getElementById('studio-root');
 if (rootEl) {
   const app = new RibcageStudioApp(rootEl, {
@@ -47,6 +52,7 @@ if (rootEl) {
     initialSnapPreview,
     initialTfMode,
     initialTetherPreview,
+    initialRenderStyle,
     initialHoverRig: params.get('hoverRig'),
     initialCatalogSearch: params.get('search'),
     initialCatalogCategory: params.get('category'),

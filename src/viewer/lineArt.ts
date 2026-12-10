@@ -20,12 +20,115 @@ import type { ThemePalette } from '../shared/theme';
 
 export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed' | 'ghosted';
 
+export type RigRenderStyle = 'muted' | 'clay' | 'rim' | 'silk' | 'ink';
+
+export const RIG_RENDER_STYLES: readonly RigRenderStyle[] = [
+  'muted',
+  'clay',
+  'rim',
+  'silk',
+  'ink',
+];
+
+export const DEFAULT_RIG_RENDER_STYLE: RigRenderStyle = 'muted';
+
+export function parseRigRenderStyle(raw: string | null | undefined): RigRenderStyle | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (
+    normalized === 'muted' ||
+    normalized === 'clay' ||
+    normalized === 'rim' ||
+    normalized === 'silk' ||
+    normalized === 'ink'
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
+export interface StudioLightingRig {
+  group: THREE.Group;
+  hemiLight: THREE.HemisphereLight;
+  keyLight: THREE.DirectionalLight;
+  rimLight: THREE.DirectionalLight;
+  updatePalette: (palette: ThemePalette) => void;
+  dispose: () => void;
+}
+
+function mixPaletteColor(hexA: number, hexB: number, t: number): THREE.Color {
+  return new THREE.Color(hexA).lerp(new THREE.Color(hexB), t);
+}
+
+/**
+ * Creates a calm 3-point CAD studio lighting rig (soft hemisphere + gentle directional key +
+ * subtle back-left rim light) derived strictly from ThemePalette tokens (zero hardcoded hexes).
+ */
+export function createStudioLightingRig(palette: ThemePalette): StudioLightingRig {
+  const group = new THREE.Group();
+  group.name = 'studio:lighting_rig';
+
+  const hemiLight = new THREE.HemisphereLight(palette.text1Hex, palette.bg2Hex, 1.0);
+  hemiLight.position.set(0, 6, 0);
+  group.add(hemiLight);
+
+  const keyLight = new THREE.DirectionalLight(palette.text1Hex, 1.0);
+  keyLight.position.set(3.2, 5.0, 3.8);
+  group.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(palette.text2Hex, 0.5);
+  rimLight.position.set(-3.4, 2.6, -3.2);
+  group.add(rimLight);
+
+  const updatePalette = (nextPalette: ThemePalette) => {
+    const isLight = nextPalette.theme === 'light';
+    // Neutral studio white derived from canonical tokens:
+    // dark.text1 (#ecebe6 warm off-white) / light.bg0 (#ffffff pure white)
+    const neutralLight = isLight ? nextPalette.bg0Hex : nextPalette.text1Hex;
+    const skyColor = isLight
+      ? mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg1Hex, 0.2)
+      : mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.15);
+    const groundColor = isLight
+      ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.6)
+      : mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg3Hex, 0.55);
+    const rimColor = isLight
+      ? mixPaletteColor(nextPalette.bg0Hex, nextPalette.border2Hex, 0.25)
+      : mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.35);
+
+    hemiLight.color.copy(skyColor);
+    hemiLight.groundColor.copy(groundColor);
+    hemiLight.intensity = isLight ? 1.15 : 1.05;
+
+    keyLight.color.setHex(neutralLight);
+    keyLight.intensity = isLight ? 1.05 : 1.25;
+
+    rimLight.color.copy(rimColor);
+    rimLight.intensity = isLight ? 0.45 : 0.65;
+  };
+
+  updatePalette(palette);
+
+  const dispose = () => {
+    hemiLight.dispose();
+    keyLight.dispose();
+    rimLight.dispose();
+  };
+
+  return { group, hemiLight, keyLight, rimLight, updatePalette, dispose };
+}
+
 export interface LineArtRigVisual {
   group: THREE.Group;
   pickMeshes: THREE.Mesh[];
   linkTransforms: Map<string, THREE.Matrix4>;
   linkParents: Map<string, string>;
-  applyStyle: (palette: ThemePalette, state: RigHighlightState) => void;
+  applyStyle: (
+    palette: ThemePalette,
+    state: RigHighlightState,
+    renderStyle?: RigRenderStyle,
+  ) => void;
+  setRenderStyle: (renderStyle: RigRenderStyle) => void;
+  getRenderStyle: () => RigRenderStyle;
   setOutlineWorldWidth: (worldWidth: number) => void;
   dispose: () => void;
 }
@@ -47,6 +150,58 @@ const OUTLINE_FRAGMENT_SHADER = `
   uniform float uOpacity;
   void main() {
     gl_FragColor = vec4(uColor, uOpacity);
+  }
+`;
+
+const FRESNEL_RIM_VERTEX_SHADER = `
+  attribute vec3 aSmoothNormal;
+  varying vec3 vViewNormal;
+  varying vec3 vSmoothViewNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vViewNormal = normalize(normalMatrix * normal);
+    vSmoothViewNormal = normalize(normalMatrix * aSmoothNormal);
+    // Orthographic (projectionMatrix[3][3] == 1.0) & perspective-safe view vector toward camera
+    bool isOrtho = projectionMatrix[3][3] > 0.5;
+    vViewDir = normalize(isOrtho ? vec3(0.0, 0.0, 1.0) : -mvPosition.xyz);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const FRESNEL_RIM_FRAGMENT_SHADER = `
+  uniform vec3 uBodyColor;
+  uniform vec3 uShadeColor;
+  uniform vec3 uRimColor;
+  uniform float uRimPower;
+  uniform float uRimStrength;
+  uniform float uBodyOpacity;
+  uniform float uRimOpacity;
+  uniform float uOpacity;
+  varying vec3 vViewNormal;
+  varying vec3 vSmoothViewNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vec3 nFlat = normalize(vViewNormal);
+    vec3 nSmooth = normalize(vSmoothViewNormal);
+    vec3 nShade = normalize(mix(nFlat, nSmooth, 0.55));
+    vec3 v = normalize(vViewDir);
+    if (!gl_FrontFacing) {
+      nShade = -nShade;
+      nSmooth = -nSmooth;
+    }
+
+    vec3 keyDir = normalize(vec3(0.45, 0.72, 0.52));
+    float ndl = dot(nShade, keyDir) * 0.5 + 0.5;
+    float hemi = nShade.y * 0.5 + 0.5;
+    vec3 baseCol = mix(uShadeColor, uBodyColor, clamp(ndl * 0.65 + hemi * 0.35, 0.0, 1.0));
+
+    float ndv = clamp(abs(dot(nSmooth, v)), 0.0, 1.0);
+    float fresnel = pow(1.0 - ndv, uRimPower) * uRimStrength;
+    vec3 finalCol = mix(baseCol, uRimColor, clamp(fresnel, 0.0, 1.0));
+
+    float alpha = mix(uBodyOpacity, uRimOpacity, clamp(fresnel, 0.0, 1.0));
+    gl_FragColor = vec4(finalCol, clamp(alpha * uOpacity, 0.0, 1.0));
   }
 `;
 
@@ -284,19 +439,61 @@ function createPrimitiveShapeGeometry(shape: PrimitiveShapeSpec): THREE.BufferGe
 }
 
 interface LineArtMaterialSet {
-  fillMat: THREE.MeshBasicMaterial;
+  shadedMat: THREE.MeshStandardMaterial;
+  inkFillMat: THREE.MeshBasicMaterial;
+  rimMat: THREE.ShaderMaterial;
   hullMat: THREE.ShaderMaterial;
-  edgeMat: THREE.LineBasicMaterial;
+  softEdgeMat: THREE.LineBasicMaterial;
+  silkEdgeMat: THREE.LineBasicMaterial;
+  inkEdgeMat: THREE.LineBasicMaterial;
+}
+
+interface LineArtMeshCollections {
+  fillMeshes: THREE.Mesh[];
+  hullMeshes: THREE.Mesh[];
+  softEdgeLines: THREE.LineSegments[];
+  silkEdgeLines: THREE.LineSegments[];
+  inkEdgeLines: THREE.LineSegments[];
 }
 
 function createLineArtMaterials(palette: ThemePalette): LineArtMaterialSet {
   const strokeHex = palette.rigHex;
 
-  const fillMat = new THREE.MeshBasicMaterial({
+  const shadedMat = new THREE.MeshStandardMaterial({
+    color: mixPaletteColor(palette.bg2Hex, palette.bg3Hex, 0.55),
+    roughness: 0.85,
+    metalness: 0.04,
+    flatShading: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+
+  const inkFillMat = new THREE.MeshBasicMaterial({
     color: palette.bg0Hex,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
+  });
+
+  const rimMat = new THREE.ShaderMaterial({
+    vertexShader: FRESNEL_RIM_VERTEX_SHADER,
+    fragmentShader: FRESNEL_RIM_FRAGMENT_SHADER,
+    transparent: false,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+    uniforms: {
+      uBodyColor: { value: mixPaletteColor(palette.bg2Hex, palette.bg3Hex, 0.45) },
+      uShadeColor: { value: new THREE.Color(palette.bg1Hex) },
+      uRimColor: { value: mixPaletteColor(palette.text2Hex, palette.text1Hex, 0.45) },
+      uRimPower: { value: 2.6 },
+      uRimStrength: { value: 0.72 },
+      uBodyOpacity: { value: 1.0 },
+      uRimOpacity: { value: 1.0 },
+      uOpacity: { value: 1.0 },
+    },
   });
 
   const hullMat = new THREE.ShaderMaterial({
@@ -312,49 +509,101 @@ function createLineArtMaterials(palette: ThemePalette): LineArtMaterialSet {
     },
   });
 
-  const edgeMat = new THREE.LineBasicMaterial({
+  const softEdgeMat = new THREE.LineBasicMaterial({
+    color: palette.text3Hex,
+    transparent: true,
+    opacity: 0.3,
+    depthWrite: false,
+  });
+
+  const silkEdgeMat = new THREE.LineBasicMaterial({
+    color: palette.border3Hex,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+  });
+
+  const inkEdgeMat = new THREE.LineBasicMaterial({
     color: strokeHex,
     transparent: false,
     opacity: 1.0,
+    depthWrite: true,
   });
 
-  return { fillMat, hullMat, edgeMat };
+  return { shadedMat, inkFillMat, rimMat, hullMat, softEdgeMat, silkEdgeMat, inkEdgeMat };
 }
 
 function addLineArtMeshParts(
   parent: THREE.Object3D,
   geometry: THREE.BufferGeometry,
   mats: LineArtMaterialSet,
+  collections: LineArtMeshCollections,
   rigId: string,
   pickMeshes: THREE.Mesh[],
   disposables: Array<{ dispose(): void }>,
   edgeThresholdDeg = 20,
   linkName?: string,
 ): void {
+  if (!geometry.getAttribute('normal')) {
+    geometry.computeVertexNormals();
+  }
   attachSmoothNormals(geometry);
   disposables.push(geometry);
 
-  const fillMesh = new THREE.Mesh(geometry, mats.fillMat);
+  const fillMesh = new THREE.Mesh(geometry, mats.shadedMat);
   fillMesh.userData.rigId = rigId;
+  fillMesh.userData.partRole = 'fill';
   if (linkName) {
     fillMesh.userData.linkName = linkName;
     fillMesh.name = linkName;
   }
   parent.add(fillMesh);
   pickMeshes.push(fillMesh);
+  collections.fillMeshes.push(fillMesh);
 
   const hullMesh = new THREE.Mesh(geometry, mats.hullMat);
+  hullMesh.userData.partRole = 'hull';
   hullMesh.renderOrder = -1;
   parent.add(hullMesh);
+  collections.hullMeshes.push(hullMesh);
 
-  const edgesGeo = new THREE.EdgesGeometry(geometry, edgeThresholdDeg);
-  if (edgesGeo.attributes.position && edgesGeo.attributes.position.count > 0) {
-    disposables.push(edgesGeo);
-    const edgesLines = new THREE.LineSegments(edgesGeo, mats.edgeMat);
-    edgesLines.renderOrder = 2;
-    parent.add(edgesLines);
+  // Soft muted creases (~34 deg)
+  const softEdgesGeo = new THREE.EdgesGeometry(geometry, 34);
+  if (softEdgesGeo.attributes.position && softEdgesGeo.attributes.position.count > 0) {
+    disposables.push(softEdgesGeo);
+    const softLines = new THREE.LineSegments(softEdgesGeo, mats.softEdgeMat);
+    softLines.userData.partRole = 'edges_soft';
+    softLines.renderOrder = 2;
+    parent.add(softLines);
+    collections.softEdgeLines.push(softLines);
   } else {
-    edgesGeo.dispose();
+    softEdgesGeo.dispose();
+  }
+
+  // Ultra-quiet silk hairline creases (~38 deg)
+  const silkEdgesGeo = new THREE.EdgesGeometry(geometry, 38);
+  if (silkEdgesGeo.attributes.position && silkEdgesGeo.attributes.position.count > 0) {
+    disposables.push(silkEdgesGeo);
+    const silkLines = new THREE.LineSegments(silkEdgesGeo, mats.silkEdgeMat);
+    silkLines.userData.partRole = 'edges_silk';
+    silkLines.renderOrder = 2;
+    parent.add(silkLines);
+    collections.silkEdgeLines.push(silkLines);
+  } else {
+    silkEdgesGeo.dispose();
+  }
+
+  // Legacy crisp ink creases (20-22 deg)
+  const inkEdgesGeo = new THREE.EdgesGeometry(geometry, edgeThresholdDeg);
+  if (inkEdgesGeo.attributes.position && inkEdgesGeo.attributes.position.count > 0) {
+    disposables.push(inkEdgesGeo);
+    const inkLines = new THREE.LineSegments(inkEdgesGeo, mats.inkEdgeMat);
+    inkLines.userData.partRole = 'edges_ink';
+    inkLines.renderOrder = 2;
+    parent.add(inkLines);
+    collections.inkEdgeLines.push(inkLines);
+  } else {
+    inkEdgesGeo.dispose();
   }
 }
 
@@ -393,6 +642,8 @@ export interface BuildLineArtOptions {
   glbCache?: Map<string, Promise<THREE.Object3D>>;
   /** When true, sub-rigs render in neutral `palette.inkHex` instead of teal sub-rig accenting. */
   uniformColor?: boolean;
+  /** Initial 3D rendering style (defaults to `'muted'`). */
+  renderStyle?: RigRenderStyle;
 }
 
 function loadGlbGeometries(
@@ -441,7 +692,22 @@ export async function buildLineArtRigVisual(
   // render in canonical neutral `text1` (`palette.rigHex`).
   void isSubRig;
   const mats = createLineArtMaterials(palette);
-  disposables.push(mats.fillMat, mats.hullMat, mats.edgeMat);
+  disposables.push(
+    mats.shadedMat,
+    mats.inkFillMat,
+    mats.rimMat,
+    mats.hullMat,
+    mats.softEdgeMat,
+    mats.silkEdgeMat,
+    mats.inkEdgeMat,
+  );
+  const collections: LineArtMeshCollections = {
+    fillMeshes: [],
+    hullMeshes: [],
+    softEdgeLines: [],
+    silkEdgeLines: [],
+    inkEdgeLines: [],
+  };
 
   const knownLinkList = [
     ...(spec.links ?? []),
@@ -472,6 +738,7 @@ export async function buildLineArtRigVisual(
             group,
             bakedGeo,
             mats,
+            collections,
             rigId,
             pickMeshes,
             disposables,
@@ -546,6 +813,7 @@ export async function buildLineArtRigVisual(
           bodyGroup,
           geo,
           mats,
+          collections,
           rigId,
           pickMeshes,
           disposables,
@@ -557,50 +825,247 @@ export async function buildLineArtRigVisual(
     } else {
       // Fallback CAD bounding block when primitives base has no bodies
       const fallbackGeo = new THREE.BoxGeometry(0.32, 0.16, 0.22);
-      addLineArtMeshParts(group, fallbackGeo, mats, rigId, pickMeshes, disposables, 20);
+      addLineArtMeshParts(
+        group,
+        fallbackGeo,
+        mats,
+        collections,
+        rigId,
+        pickMeshes,
+        disposables,
+        20,
+      );
     }
   } else if (!builtFromGlb) {
     // Fallback CAD bounding block when neither GLB nor primitives are supplied
     const fallbackGeo = new THREE.BoxGeometry(0.32, 0.16, 0.22);
-    addLineArtMeshParts(group, fallbackGeo, mats, rigId, pickMeshes, disposables, 20);
+    addLineArtMeshParts(
+      group,
+      fallbackGeo,
+      mats,
+      collections,
+      rigId,
+      pickMeshes,
+      disposables,
+      20,
+    );
   }
 
   let currentOutlineWidth = 0.0035;
   let currentState: RigHighlightState = 'normal';
+  let currentPalette: ThemePalette = palette;
+  let currentRenderStyle: RigRenderStyle = options?.renderStyle ?? DEFAULT_RIG_RENDER_STYLE;
 
-  const applyStyle = (nextPalette: ThemePalette, state: RigHighlightState) => {
-    currentState = state;
-    mats.fillMat.color.setHex(nextPalette.bg0Hex);
-
-    const strokeHex = state === 'dimmed' ? nextPalette.dimInkHex : nextPalette.rigHex;
-
-    (mats.hullMat.uniforms.uColor!.value as THREE.Color).setHex(strokeHex);
-    mats.edgeMat.color.setHex(strokeHex);
-    mats.hullMat.uniforms.uOutlineWidth!.value =
-      state === 'highlighted' ? currentOutlineWidth * 1.32 : currentOutlineWidth;
-
-    const isGhosted = state === 'ghosted';
-    if (mats.fillMat.transparent !== isGhosted) {
-      mats.fillMat.transparent = isGhosted;
-      mats.fillMat.needsUpdate = true;
+  const setGroupVisibility = (objs: THREE.Object3D[], visible: boolean) => {
+    for (const obj of objs) {
+      obj.visible = visible;
     }
-    mats.fillMat.opacity = isGhosted ? 0.18 : 1.0;
-    mats.fillMat.depthWrite = !isGhosted;
+  };
 
-    if (mats.hullMat.transparent !== isGhosted) {
-      mats.hullMat.transparent = isGhosted;
+  const setFillMaterial = (mat: THREE.Material) => {
+    for (const mesh of collections.fillMeshes) {
+      if (mesh.material !== mat) {
+        mesh.material = mat;
+      }
+    }
+  };
+
+  const applyStyle = (
+    nextPalette: ThemePalette,
+    state: RigHighlightState,
+    renderStyle?: RigRenderStyle,
+  ) => {
+    currentPalette = nextPalette;
+    currentState = state;
+    if (renderStyle) {
+      currentRenderStyle = renderStyle;
+    }
+
+    const style = currentRenderStyle;
+    const isGhosted = state === 'ghosted';
+    const isHighlighted = state === 'highlighted';
+    const isDimmed = state === 'dimmed';
+    const isLight = nextPalette.theme === 'light';
+    const strokeHex = isDimmed ? nextPalette.dimInkHex : nextPalette.rigHex;
+
+    // 1. Update legacy Ink BackSide hull (only visible in non-ghosted 'ink' style)
+    (mats.hullMat.uniforms.uColor!.value as THREE.Color).setHex(strokeHex);
+    mats.hullMat.uniforms.uOutlineWidth!.value = isHighlighted
+      ? currentOutlineWidth * 1.32
+      : currentOutlineWidth;
+    const showHull = style === 'ink' && !isGhosted;
+    setGroupVisibility(collections.hullMeshes, showHull);
+    if (mats.hullMat.transparent !== !showHull) {
+      mats.hullMat.transparent = !showHull;
       mats.hullMat.needsUpdate = true;
     }
-    mats.hullMat.depthWrite = !isGhosted;
-    mats.hullMat.uniforms.uOpacity!.value = isGhosted ? 0.28 : 1.0;
+    mats.hullMat.depthWrite = showHull;
+    mats.hullMat.uniforms.uOpacity!.value = showHull ? 1.0 : 0.0;
 
-    if (mats.edgeMat.transparent !== isGhosted) {
-      mats.edgeMat.transparent = isGhosted;
-      mats.edgeMat.needsUpdate = true;
+    // 2. Update fill + edge/rim materials per active render style
+    if (style === 'ink') {
+      setFillMaterial(mats.inkFillMat);
+      mats.inkFillMat.color.setHex(nextPalette.bg0Hex);
+      if (mats.inkFillMat.transparent !== isGhosted) {
+        mats.inkFillMat.transparent = isGhosted;
+        mats.inkFillMat.needsUpdate = true;
+      }
+      mats.inkFillMat.opacity = isGhosted ? 0.06 : 1.0;
+      mats.inkFillMat.depthWrite = !isGhosted;
+
+      mats.inkEdgeMat.color.setHex(strokeHex);
+      if (mats.inkEdgeMat.transparent !== isGhosted) {
+        mats.inkEdgeMat.transparent = isGhosted;
+        mats.inkEdgeMat.needsUpdate = true;
+      }
+      mats.inkEdgeMat.opacity = isGhosted ? 0.12 : 1.0;
+      mats.inkEdgeMat.depthWrite = !isGhosted;
+
+      setGroupVisibility(collections.inkEdgeLines, true);
+      setGroupVisibility(collections.softEdgeLines, false);
+      setGroupVisibility(collections.silkEdgeLines, false);
+    } else if (style === 'rim') {
+      setFillMaterial(mats.rimMat);
+      const bodyCol = isLight
+        ? mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.55)
+        : mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.58);
+      const shadeCol = isLight
+        ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.6)
+        : new THREE.Color(nextPalette.bg0Hex);
+      const rimCol = isLight
+        ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, isHighlighted ? 0.5 : 0.25)
+        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, isHighlighted ? 0.65 : 0.35);
+
+      if (isHighlighted) {
+        bodyCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.bg3Hex), 0.35);
+      } else if (isDimmed) {
+        bodyCol.lerp(new THREE.Color(nextPalette.bg0Hex), 0.35);
+      }
+
+      (mats.rimMat.uniforms.uBodyColor!.value as THREE.Color).copy(bodyCol);
+      (mats.rimMat.uniforms.uShadeColor!.value as THREE.Color).copy(shadeCol);
+      (mats.rimMat.uniforms.uRimColor!.value as THREE.Color).copy(rimCol);
+      mats.rimMat.uniforms.uRimPower!.value = isGhosted ? 2.1 : 2.6;
+      mats.rimMat.uniforms.uRimStrength!.value = isHighlighted ? 0.92 : isDimmed ? 0.38 : 0.72;
+      mats.rimMat.uniforms.uBodyOpacity!.value = isGhosted ? 0.05 : 1.0;
+      mats.rimMat.uniforms.uRimOpacity!.value = isGhosted ? 0.13 : 1.0;
+      mats.rimMat.uniforms.uOpacity!.value = 1.0;
+
+      if (mats.rimMat.transparent !== isGhosted) {
+        mats.rimMat.transparent = isGhosted;
+        mats.rimMat.needsUpdate = true;
+      }
+      mats.rimMat.depthWrite = !isGhosted;
+
+      setGroupVisibility(collections.inkEdgeLines, false);
+      setGroupVisibility(collections.softEdgeLines, false);
+      setGroupVisibility(collections.silkEdgeLines, false);
+    } else if (style === 'clay') {
+      setFillMaterial(mats.shadedMat);
+      const clayCol = isLight
+        ? mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg3Hex, 0.58)
+        : mixPaletteColor(nextPalette.bg3Hex, nextPalette.border3Hex, 0.36);
+      if (isHighlighted) {
+        clayCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.text2Hex), 0.14);
+      } else if (isDimmed) {
+        clayCol.lerp(new THREE.Color(nextPalette.bg1Hex), 0.42);
+      }
+      mats.shadedMat.color.copy(clayCol);
+      mats.shadedMat.roughness = 0.78;
+      mats.shadedMat.metalness = 0.04;
+      if (mats.shadedMat.transparent !== isGhosted) {
+        mats.shadedMat.transparent = isGhosted;
+        mats.shadedMat.needsUpdate = true;
+      }
+      mats.shadedMat.opacity = isGhosted ? 0.06 : 1.0;
+      mats.shadedMat.depthWrite = !isGhosted;
+
+      // Pure matte studio clay: zero outlines & zero crease lines (keep soft creases hidden)
+      mats.softEdgeMat.color.setHex(nextPalette.text3Hex);
+      mats.softEdgeMat.opacity = isGhosted ? 0.11 : 0.0;
+      mats.softEdgeMat.depthWrite = false;
+
+      setGroupVisibility(collections.inkEdgeLines, false);
+      setGroupVisibility(collections.softEdgeLines, isGhosted);
+      setGroupVisibility(collections.silkEdgeLines, false);
+    } else if (style === 'silk') {
+      setFillMaterial(mats.shadedMat);
+      const silkCol = isLight
+        ? mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.65)
+        : mixPaletteColor(nextPalette.bg1Hex, nextPalette.bg2Hex, 0.78);
+      if (isHighlighted) {
+        silkCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.bg3Hex), 0.4);
+      } else if (isDimmed) {
+        silkCol.lerp(new THREE.Color(nextPalette.bg0Hex), 0.35);
+      }
+      mats.shadedMat.color.copy(silkCol);
+      mats.shadedMat.roughness = 0.88;
+      mats.shadedMat.metalness = 0.02;
+      if (mats.shadedMat.transparent !== isGhosted) {
+        mats.shadedMat.transparent = isGhosted;
+        mats.shadedMat.needsUpdate = true;
+      }
+      mats.shadedMat.opacity = isGhosted ? 0.05 : 1.0;
+      mats.shadedMat.depthWrite = !isGhosted;
+
+      mats.silkEdgeMat.color.setHex(isLight ? nextPalette.text3Hex : nextPalette.border3Hex);
+      mats.silkEdgeMat.transparent = true;
+      mats.silkEdgeMat.depthWrite = false;
+      mats.silkEdgeMat.opacity = isGhosted
+        ? 0.11
+        : isHighlighted
+          ? 0.28
+          : isDimmed
+            ? 0.12
+            : 0.2;
+
+      setGroupVisibility(collections.inkEdgeLines, false);
+      setGroupVisibility(collections.softEdgeLines, false);
+      setGroupVisibility(collections.silkEdgeLines, true);
+    } else {
+      // 'muted' (default): opaque calm matte neutral surface + low-contrast ~34 deg creases, zero BackSide hull
+      setFillMaterial(mats.shadedMat);
+      const mutedCol = isLight
+        ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.45)
+        : mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.62);
+      if (isHighlighted) {
+        mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg1Hex : nextPalette.border3Hex), 0.32);
+      } else if (isDimmed) {
+        mutedCol.lerp(new THREE.Color(nextPalette.bg1Hex), 0.45);
+      }
+      mats.shadedMat.color.copy(mutedCol);
+      mats.shadedMat.roughness = 0.84;
+      mats.shadedMat.metalness = 0.04;
+      if (mats.shadedMat.transparent !== isGhosted) {
+        mats.shadedMat.transparent = isGhosted;
+        mats.shadedMat.needsUpdate = true;
+      }
+      mats.shadedMat.opacity = isGhosted ? 0.06 : 1.0;
+      mats.shadedMat.depthWrite = !isGhosted;
+
+      mats.softEdgeMat.color.setHex(nextPalette.text3Hex);
+      mats.softEdgeMat.transparent = true;
+      mats.softEdgeMat.depthWrite = false;
+      mats.softEdgeMat.opacity = isGhosted
+        ? 0.12
+        : isHighlighted
+          ? 0.42
+          : isDimmed
+            ? 0.18
+            : 0.3;
+
+      setGroupVisibility(collections.inkEdgeLines, false);
+      setGroupVisibility(collections.softEdgeLines, true);
+      setGroupVisibility(collections.silkEdgeLines, false);
     }
-    mats.edgeMat.depthWrite = !isGhosted;
-    mats.edgeMat.opacity = isGhosted ? 0.3 : 1.0;
   };
+
+  const setRenderStyle = (nextStyle: RigRenderStyle) => {
+    currentRenderStyle = nextStyle;
+    applyStyle(currentPalette, currentState, nextStyle);
+  };
+
+  const getRenderStyle = (): RigRenderStyle => currentRenderStyle;
 
   const setOutlineWorldWidth = (worldWidth: number) => {
     currentOutlineWidth = worldWidth;
@@ -614,12 +1079,17 @@ export async function buildLineArtRigVisual(
     }
   };
 
+  // Initialize materials and mesh visibilities cleanly for the initial render style
+  applyStyle(palette, 'normal', currentRenderStyle);
+
   return {
     group,
     pickMeshes,
     linkTransforms,
     linkParents,
     applyStyle,
+    setRenderStyle,
+    getRenderStyle,
     setOutlineWorldWidth,
     dispose,
   };

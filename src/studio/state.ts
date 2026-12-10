@@ -2,9 +2,21 @@ import { collectRigLinks } from '../spec/loader';
 import type { RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
 
 export type StudioSelection =
-  | { kind: 'link'; name: string; rigPath?: string[] }
+  | { kind: 'link'; name: string; rigPath?: string[]; activeMountPath?: string[] }
   | { kind: 'frame'; name: string; rigPath?: string[] }
   | { kind: 'mount'; name: string; mountPath?: string[] };
+
+export interface ConnectedMountInfo {
+  mount: RigMount;
+  mountPath: string[];
+}
+
+export interface ResolvedActiveMount {
+  mount: RigMount;
+  mountPath: string[];
+  allConnectedMounts: ConnectedMountInfo[];
+  isHostLink: boolean;
+}
 
 export function rigPathKey(rigPath?: readonly string[] | null): string {
   return rigPath && rigPath.length > 0 ? rigPath.join('/') : '';
@@ -371,6 +383,89 @@ export function getMountAtPath(root: RigSpec, mountPath: readonly string[]): Rig
     cur = found.rig;
   }
   return found;
+}
+
+/**
+ * Returns all direct child mounts whose `parent` frame equals `frameName` on the rig at `rigPath`.
+ */
+export function getMountsAttachedToFrame(
+  root: RigSpec,
+  rigPath: readonly string[],
+  frameName: string,
+): ConnectedMountInfo[] {
+  const ownerRig = getRigSpecAtPath(root, rigPath);
+  if (!ownerRig) return [];
+  return ownerRig.mounts
+    .filter((m) => m.parent === frameName)
+    .map((mount) => ({
+      mount,
+      mountPath: [...rigPath, mount.name],
+    }));
+}
+
+/**
+ * Normalizes a TF selection so selecting a mounted sub-rig's root link TF square
+ * (e.g. `mid360_base` on `rigPath: ['lidar']`) directly resolves to selecting that mount
+ * (`{ kind: 'mount', name: 'lidar', mountPath: ['lidar'] }`).
+ */
+export function normalizeCrossRigSelection(
+  root: RigSpec | null | undefined,
+  selection: StudioSelection | null,
+): StudioSelection | null {
+  if (!root || !selection) return selection;
+  if (selection.kind === 'link') {
+    const rigPath = selection.rigPath ?? [];
+    if (rigPath.length > 0) {
+      const subSpec = getRigSpecAtPath(root, rigPath);
+      if (subSpec && subSpec.root_link === selection.name) {
+        return {
+          kind: 'mount',
+          name: rigPath[rigPath.length - 1]!,
+          mountPath: [...rigPath],
+        };
+      }
+    }
+  }
+  return selection;
+}
+
+/**
+ * Resolves the active mount controlled by `selection`, covering both direct `{ kind: 'mount' }`
+ * selections and host `{ kind: 'link' }` selections that mount one or more child rigs.
+ */
+export function resolveActiveMountForSelection(
+  root: RigSpec | null | undefined,
+  selection: StudioSelection | null,
+): ResolvedActiveMount | null {
+  if (!root || !selection) return null;
+  if (selection.kind === 'mount') {
+    const mountPath = getSelectionMountPath(selection);
+    const mount = getMountAtPath(root, mountPath);
+    if (!mount) return null;
+    return {
+      mount,
+      mountPath,
+      allConnectedMounts: [{ mount, mountPath }],
+      isHostLink: false,
+    };
+  }
+  if (selection.kind === 'link') {
+    const rigPath = selection.rigPath ?? [];
+    const connected = getMountsAttachedToFrame(root, rigPath, selection.name);
+    if (connected.length === 0) return null;
+    const preferredKey = selection.activeMountPath ? rigPathKey(selection.activeMountPath) : null;
+    const active =
+      (preferredKey
+        ? connected.find((entry) => rigPathKey(entry.mountPath) === preferredKey)
+        : undefined) ?? connected[0]!;
+    return {
+      mount: active.mount,
+      mountPath: active.mountPath,
+      allConnectedMounts: connected,
+      isHostLink: true,
+    };
+  }
+  return null;
 }
 
 /**

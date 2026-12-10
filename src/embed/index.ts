@@ -6,6 +6,7 @@ import {
   type RibcageRigViewerOptions,
   type WheelZoomMode,
 } from '../viewer/RigViewer';
+import { parseRigRenderStyle, type RigRenderStyle } from '../viewer/lineArt';
 import {
   computeFrameTransformsThree,
   rosPosToThree,
@@ -27,7 +28,11 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   const existing = mountedInstances.get(el);
   if (existing instanceof RibcageRigViewer) return existing;
   const wheelZoom = parseWheelZoomMode(el.getAttribute('data-wheel-zoom'));
-  const instance = new RibcageRigViewer(el, wheelZoom ? { wheelZoom } : {});
+  const renderStyle = parseRigRenderStyle(el.getAttribute('data-render-style'));
+  const opts: RibcageRigViewerOptions = {};
+  if (wheelZoom) opts.wheelZoom = wheelZoom;
+  if (renderStyle) opts.renderStyle = renderStyle;
+  const instance = new RibcageRigViewer(el, opts);
   mountedInstances.set(el, instance);
   return instance;
 }
@@ -135,7 +140,7 @@ export const RibcageWidgets = {
   },
 };
 
-export type { RibcageRigViewerOptions, RibcageFlowGraphOptions, WheelZoomMode };
+export type { RibcageRigViewerOptions, RibcageFlowGraphOptions, WheelZoomMode, RigRenderStyle };
 export { RibcageRigViewer, RibcageFlowGraph };
 
 if (typeof window !== 'undefined') {

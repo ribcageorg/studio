@@ -553,8 +553,8 @@ export function findMagneticTetherCandidate(params: {
   const childLabel = `${params.draggedRigLabel}.${params.draggedRootFrameName}`;
   const readout =
     snapMode === 'flush'
-      ? `${hostLabel} ↔ ${childLabel} · ${distanceMm}mm (FLUSH)`
-      : `${hostLabel} ↔ ${childLabel} · ${distanceMm}mm`;
+      ? `SNAP · ${hostLabel}`
+      : `SNAP · ${hostLabel} (${distanceMm}mm)`;
 
   return {
     hostNode: bestNode,

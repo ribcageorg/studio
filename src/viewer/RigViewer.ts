@@ -21,8 +21,13 @@ import {
 import { computeExplodeOffset, stepExplodeFactor } from './explode';
 import {
   buildLineArtRigVisual,
+  createStudioLightingRig,
+  DEFAULT_RIG_RENDER_STYLE,
+  parseRigRenderStyle,
   type LineArtRigVisual,
   type RigHighlightState,
+  type RigRenderStyle,
+  type StudioLightingRig,
 } from './lineArt';
 import '../styles/tokens.css';
 import '../styles/widgets.css';
@@ -47,6 +52,7 @@ export interface RibcageRigViewerOptions {
   height?: number | string;
   exploded?: boolean;
   wheelZoom?: WheelZoomMode;
+  renderStyle?: RigRenderStyle;
   onThemeChange?: (theme: ThemeMode) => void;
 }
 
@@ -92,6 +98,7 @@ export class RibcageRigViewer {
   private theme: ThemeMode;
   private world: WorldKey;
   private wheelZoom: WheelZoomMode;
+  private renderStyle: RigRenderStyle;
   private spec: RigSpec | null = null;
   private destroyed = false;
 
@@ -116,6 +123,7 @@ export class RibcageRigViewer {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
   private assemblyGroup = new THREE.Group();
   private guidesGroup = new THREE.Group();
+  private lightingRig: StudioLightingRig | null = null;
   private rootVisual: LineArtRigVisual | null = null;
   private subRigs: MountedSubRigEntry[] = [];
   private allPickMeshes: THREE.Mesh[] = [];
@@ -168,6 +176,11 @@ export class RibcageRigViewer {
       parseWheelZoomMode(container.getAttribute('data-wheel-zoom')) ??
       'modifier';
     this.container.setAttribute('data-wheel-zoom', this.wheelZoom);
+    this.renderStyle =
+      options.renderStyle ??
+      parseRigRenderStyle(container.getAttribute('data-render-style')) ??
+      DEFAULT_RIG_RENDER_STYLE;
+    this.container.setAttribute('data-render-style', this.renderStyle);
 
     const attrExploded = container.getAttribute('data-exploded');
     const initExploded =
@@ -295,6 +308,8 @@ export class RibcageRigViewer {
     this.scene.add(this.guidesGroup);
     const palette = getThemePalette(this.theme);
     this.scene.background = new THREE.Color(palette.bgHex);
+    this.lightingRig = createStudioLightingRig(palette);
+    this.scene.add(this.lightingRig.group);
 
     const isJsdom =
       typeof navigator !== 'undefined' && /\bjsdom\b/i.test(navigator.userAgent);
@@ -496,7 +511,9 @@ export class RibcageRigViewer {
     this.headerMetaEl.textContent = `${spec.schema_version.toUpperCase()} · ${spec.root_link} · ORTHO 45°`;
 
     const rootId = `root:${spec.name}`;
-    const rootVisual = await buildLineArtRigVisual(spec, rootId, false, palette);
+    const rootVisual = await buildLineArtRigVisual(spec, rootId, false, palette, {
+      renderStyle: this.renderStyle,
+    });
     if (this.destroyed || gen !== this.loadGeneration) {
       rootVisual.dispose();
       return;
@@ -546,7 +563,9 @@ export class RibcageRigViewer {
         const mountPath = [...parentMountPath, mount.name];
         const mountPathStr = mountPath.join('/');
         const subId = `mount:${mountPathStr}:${mount.rig.name}`;
-        const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette);
+        const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
+          renderStyle: this.renderStyle,
+        });
         if (this.destroyed || gen !== this.loadGeneration) {
           subVisual.dispose();
           return false;
@@ -859,10 +878,10 @@ export class RibcageRigViewer {
     };
 
     if (this.rootVisual && this.spec) {
-      this.rootVisual.applyStyle(palette, stateFor(`root:${this.spec.name}`));
+      this.rootVisual.applyStyle(palette, stateFor(`root:${this.spec.name}`), this.renderStyle);
     }
     for (const sub of this.subRigs) {
-      sub.visual.applyStyle(palette, stateFor(sub.id));
+      sub.visual.applyStyle(palette, stateFor(sub.id), this.renderStyle);
     }
 
     for (const card of this.cardEntries) {
@@ -1019,6 +1038,7 @@ export class RibcageRigViewer {
 
     const palette = getThemePalette(theme);
     this.scene.background = new THREE.Color(palette.bgHex);
+    this.lightingRig?.updatePalette(palette);
     if (this.renderer) {
       this.renderer.setClearColor(palette.bgHex, 1);
     }
@@ -1088,6 +1108,17 @@ export class RibcageRigViewer {
     }
   }
 
+  public getRenderStyle(): RigRenderStyle {
+    return this.renderStyle;
+  }
+
+  public setRenderStyle(style: RigRenderStyle): void {
+    this.renderStyle = style;
+    this.container.setAttribute('data-render-style', style);
+    this.syncHoverHighlight();
+    this.renderOnce();
+  }
+
   public resetView(): void {
     this.azimuth = DEFAULT_AZIMUTH;
     this.elevation = DEFAULT_ELEVATION;
@@ -1108,6 +1139,8 @@ export class RibcageRigViewer {
     this.stopThemeObserver?.();
     this.unbindEvents();
     this.clearSceneContents();
+    this.lightingRig?.dispose();
+    this.lightingRig = null;
     this.renderer?.dispose();
     this.renderer = null;
     unmarkWidgetMounted(this.container);
