@@ -20,7 +20,7 @@
   "default_mount_name": "respeaker",
   "mount_hints": [
     {
-      "parent": "respeaker_mount",
+      "parent": "top_mount",
       "mount_name": "respeaker",
       "xyz": [
         0.0,

@@ -13,8 +13,10 @@ import type { RigSpec } from '../src/spec/types';
 import { getThemePalette } from '../src/shared/theme';
 import {
   addCustomFrameAtPath,
+  attachSubRig,
   attachSubRigAtPath,
   reparentMount,
+  resolveMountPlacement,
   wouldCreateMountCycle,
 } from '../src/studio/state';
 import { StudioViewport } from '../src/studio/StudioViewport';
@@ -26,6 +28,8 @@ import {
   computeMountedTransformFromWorld,
   computeVisibleTfRigKeys,
   findMagneticTetherCandidate,
+  makeFloorRigKey,
+  makeFloorTfFrameId,
   makeTfFrameId,
   resolveWireConnection,
 } from '../src/studio/tfTree';
@@ -1523,6 +1527,340 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     });
     expect(snapBadge.style.display).toBe('inline-flex');
     expect(snapBadge.textContent).toBe('SNAP 0° · front_camera');
+
+    viewport.destroy();
+  });
+
+  it('syncs Go2Compute top_mount + ReSpeaker mount_hints and includes unattached floor items in TF graph, visuals, picking, and wire-connect (#448)', async () => {
+    const go2Compute = loadCatalogSpec('go2_compute.rig.json');
+    const respeaker = loadCatalogSpec('respeaker.rig.json');
+
+    // 1. Synced catalog contract: Go2Compute exposes `top_mount` (zero stale `respeaker_mount`),
+    //    ReSpeaker mount_hints target `top_mount` flush at [0,0,0]/[0,0,0]
+    expect(go2Compute.links).toContain('top_mount');
+    expect(go2Compute.links).not.toContain('respeaker_mount');
+    expect(go2Compute.assets?.link_nodes).toContain('top_mount');
+    expect(go2Compute.assets?.link_nodes).not.toContain('respeaker_mount');
+    const go2ComputeUrdf = fs.readFileSync(
+      path.join(CATALOG_DIR, 'urdf/go2_compute.urdf'),
+      'utf-8',
+    );
+    expect(go2ComputeUrdf).toContain('name="top_mount"');
+    expect(go2ComputeUrdf).not.toContain('respeaker_mount');
+
+    expect(respeaker.root_link).toBe('respeaker_base');
+    expect(respeaker.links).toEqual(['respeaker_base', 'respeaker_mic_array']);
+    expect(respeaker.mount_hints?.[0]).toMatchObject({
+      parent: 'top_mount',
+      mount_name: 'respeaker',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
+
+    const placement = resolveMountPlacement(go2Compute, respeaker, { isRootTarget: true });
+    expect(placement.parent).toBe('top_mount');
+    expect(placement.xyz).toEqual([0, 0, 0]);
+    expect(placement.rpy_deg).toEqual([0, 0, 0]);
+    expect(placement.mountName).toBe('respeaker');
+
+    const { spec: attachedSpec, mount } = attachSubRig(go2Compute, respeaker, {
+      name: placement.mountName,
+      parent: placement.parent,
+      xyz: placement.xyz,
+      rpy_deg: placement.rpy_deg,
+    });
+    expect(mount.parent).toBe('top_mount');
+    expect(mount.xyz).toEqual([0, 0, 0]);
+    expect(mount.rpy_deg).toEqual([0, 0, 0]);
+    expect(attachedSpec.mounts).toHaveLength(1);
+
+    // 2. Pure TF graph construction includes unattached floor items with exact world poses
+    const floorWorldMat = rosTransformToThreeMatrix([0.35, -0.2, 0], [0, 0, 0]);
+    const respeakerLinks = new Map<string, THREE.Matrix4>([
+      ['respeaker_base', new THREE.Matrix4().identity()],
+      ['respeaker_mic_array', rosTransformToThreeMatrix([0, 0, 0.0184], [0, 0, 0])],
+    ]);
+    const go2ComputeLinks = new Map<string, THREE.Matrix4>([
+      ['go2_compute_base', new THREE.Matrix4().identity()],
+      ['lidar_mount', rosTransformToThreeMatrix([0.15, 0, 0.06], [0, 0, 0])],
+      ['top_mount', rosTransformToThreeMatrix([0.002905, -0.0002, 0.15025], [0, 0, -90])],
+    ]);
+    const graph = buildTfTreeGraph(
+      go2Compute,
+      new Map([
+        [
+          '',
+          {
+            linkTransforms: go2ComputeLinks,
+            linkParents: new Map([
+              ['lidar_mount', 'go2_compute_base'],
+              ['top_mount', 'go2_compute_base'],
+            ]),
+            worldMatrix: new THREE.Matrix4().identity(),
+          },
+        ],
+      ]),
+      [
+        {
+          id: 'floor-respeaker',
+          name: 'respeaker',
+          spec: respeaker,
+          worldMatrix: floorWorldMat,
+          runtimeBySubPath: new Map([
+            [
+              '',
+              {
+                linkTransforms: respeakerLinks,
+                linkParents: new Map([['respeaker_mic_array', 'respeaker_base']]),
+                worldMatrix: floorWorldMat,
+              },
+            ],
+          ]),
+        },
+      ],
+    );
+
+    const topMountId = makeTfFrameId([], 'top_mount');
+    const floorBaseId = makeFloorTfFrameId('floor-respeaker', [], 'respeaker_base');
+    const floorMicId = makeFloorTfFrameId('floor-respeaker', [], 'respeaker_mic_array');
+
+    const topMountNode = graph.nodeById.get(topMountId)!;
+    const floorBaseNode = graph.nodeById.get(floorBaseId)!;
+    const floorMicNode = graph.nodeById.get(floorMicId)!;
+    expect(topMountNode).toBeDefined();
+    expect(floorBaseNode).toBeDefined();
+    expect(floorMicNode).toBeDefined();
+
+    expect(floorBaseNode.floorItemId).toBe('floor-respeaker');
+    expect(floorBaseNode.kind).toBe('root');
+    expect(floorBaseNode.prominence).toBe('primary');
+    expect(floorBaseNode.worldPosition.x).toBeCloseTo(0.35, 5);
+    expect(floorBaseNode.worldPosition.y).toBeCloseTo(0, 5);
+    expect(floorBaseNode.worldPosition.z).toBeCloseTo(0.2, 5);
+
+    expect(floorMicNode.floorItemId).toBe('floor-respeaker');
+    expect(floorMicNode.parentId).toBe(floorBaseId);
+    expect(floorMicNode.worldPosition.x).toBeCloseTo(0.35, 5);
+    expect(floorMicNode.worldPosition.y).toBeCloseTo(0.0184, 5);
+    expect(floorMicNode.worldPosition.z).toBeCloseTo(0.2, 5);
+
+    expect(graph.edges.some((e) => e.parentId === floorBaseId && e.childId === floorMicId)).toBe(
+      true,
+    );
+
+    // Magnetic tether ignores unattached floor items (never self-snaps onto floor respeaker_base)
+    const selfSnapCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: floorBaseNode.worldPosition.clone(),
+      draggedRigLabel: 'respeaker',
+      draggedRootFrameName: 'respeaker_base',
+      sourceMountPath: null,
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 0.15,
+      flushSnapRadiusMeters: 0.012,
+      altKey: false,
+    });
+    expect(selfSnapCandidate).toBeNull();
+
+    // Dragging near Go2Compute's top_mount snaps flush to top_mount!
+    const topMountCandidate = findMagneticTetherCandidate({
+      draggedRootWorldPos: topMountNode.worldPosition.clone().add(new THREE.Vector3(0.002, 0.003, 0)),
+      draggedRigLabel: 'respeaker',
+      draggedRootFrameName: 'respeaker_base',
+      sourceMountPath: null,
+      candidateNodes: graph.nodes,
+      tetherRadiusMeters: 0.3,
+      flushSnapRadiusMeters: 0.012,
+      altKey: false,
+    });
+    expect(topMountCandidate).not.toBeNull();
+    expect(topMountCandidate!.hostNode.id).toBe(topMountId);
+    expect(topMountCandidate!.snapMode).toBe('flush');
+
+    // Wire-connecting floor respeaker_base <-> host top_mount resolves to flush attach-floor-item
+    const wireRes = resolveWireConnection(go2Compute, graph, floorBaseId, topMountId);
+    expect(wireRes).toEqual({
+      kind: 'attach-floor-item',
+      floorItemId: 'floor-respeaker',
+      targetRigPath: [],
+      targetParentFrame: 'top_mount',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
+    const wireResReverse = resolveWireConnection(go2Compute, graph, topMountId, floorBaseId);
+    expect(wireResReverse).toEqual(wireRes);
+
+    // 3. StudioViewport renders floor item TF squares in Auto/All/Off modes and supports picking + wire-connect
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSelect = vi.fn();
+    const onAttachFloorItemToFrame = vi.fn();
+    const viewport = new StudioViewport(host, {
+      theme: 'dark',
+      callbacks: { onSelect, onAttachFloorItemToFrame },
+    });
+
+    const mockRect = {
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(mockRect);
+    const canvas = host.querySelector('canvas')!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.releasePointerCapture = vi.fn();
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(mockRect);
+
+    const primitiveCompute: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2_compute',
+      root_link: 'go2_compute_base',
+      base: {
+        kind: 'primitives',
+        links: ['go2_compute_base', 'lidar_mount', 'top_mount'],
+        joints: [
+          {
+            name: 'top_mount_joint',
+            joint_type: 'fixed',
+            parent: 'go2_compute_base',
+            child: 'top_mount',
+            xyz: [0.002905, -0.0002, 0.15025],
+            rpy_deg: [0, 0, -90],
+          },
+        ],
+        bodies: [
+          {
+            name: 'frame',
+            link: 'go2_compute_base',
+            shape: { kind: 'box', size: [0.24, 0.18, 0.15] },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+    const primitiveRespeaker: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'respeaker',
+      root_link: 'respeaker_base',
+      base: {
+        kind: 'primitives',
+        links: ['respeaker_base', 'respeaker_mic_array'],
+        joints: [
+          {
+            name: 'respeaker_mic_array_joint',
+            joint_type: 'fixed',
+            parent: 'respeaker_base',
+            child: 'respeaker_mic_array',
+            xyz: [0, 0, 0.0184],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          {
+            name: 'puck',
+            link: 'respeaker_base',
+            xyz: [0, 0, 0.0092],
+            shape: { kind: 'cylinder', radius: 0.054, height: 0.0184 },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+      mount_hints: [{ parent: 'top_mount', mount_name: 'respeaker', xyz: [0, 0, 0], rpy_deg: [0, 0, 0] }],
+    };
+
+    await viewport.setSpec(primitiveCompute);
+    await viewport.setFloorItems([
+      {
+        id: 'floor-1',
+        name: 'respeaker',
+        catalogId: 'respeaker',
+        spec: primitiveRespeaker,
+        xyz: [0.3, -0.15, 0],
+        rpy_deg: [0, 0, 0],
+      },
+    ]);
+
+    const vpGraph = viewport.getTfGraph()!;
+    const vpFloorBaseId = makeFloorTfFrameId('floor-1', [], 'respeaker_base');
+    const vpFloorMicId = makeFloorTfFrameId('floor-1', [], 'respeaker_mic_array');
+    const vpTopMountId = makeTfFrameId([], 'top_mount');
+    expect(vpGraph.nodeById.has(vpFloorBaseId)).toBe(true);
+    expect(vpGraph.nodeById.has(vpFloorMicId)).toBe(true);
+    expect(vpGraph.nodeById.get(vpFloorBaseId)!.worldPosition.y).toBeCloseTo(0, 5);
+    expect(vpGraph.nodeById.get(vpFloorMicId)!.worldPosition.y).toBeCloseTo(0.0184, 5);
+
+    const internal = viewport as unknown as {
+      tfTreeGroup: THREE.Group;
+      tfSquarePickMeshes: THREE.Mesh[];
+      commitWireConnect: (src: string, dst: string) => void;
+    };
+
+    // In default `auto` mode while idle: floor root `respeaker_base` IS visible & pickable,
+    // with depthTest=false on fill, ghost border, and core anchor so it's never occluded at y = 0!
+    const idleFloorBaseSq = internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorBaseId}`)!;
+    expect(idleFloorBaseSq).toBeDefined();
+    expect(
+      ((idleFloorBaseSq.getObjectByName('tf_square_fill') as THREE.Mesh).material as THREE.MeshBasicMaterial)
+        .depthTest,
+    ).toBe(false);
+    expect(
+      ((idleFloorBaseSq.getObjectByName('tf_square_core') as THREE.Mesh).material as THREE.MeshBasicMaterial)
+        .depthTest,
+    ).toBe(false);
+    expect(internal.tfSquarePickMeshes.some((m) => m.userData.tfFrameId === vpFloorBaseId)).toBe(
+      true,
+    );
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorMicId}`)).toBeUndefined();
+
+    // Selecting the floor item reveals both `respeaker_base` and child `respeaker_mic_array`
+    viewport.setSelection({ kind: 'floor', id: 'floor-1', name: 'respeaker' });
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorBaseId}`)).toBeDefined();
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorMicId}`)).toBeDefined();
+    expect(viewport.getHoveredRigKey()).toBeNull();
+
+    // Hovering the floor rig key when unselected also reveals child frames
+    viewport.setSelection(null);
+    viewport.setHoveredRigKey(makeFloorRigKey('floor-1'));
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorBaseId}`)).toBeDefined();
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorMicId}`)).toBeDefined();
+    viewport.setHoveredRigKey(null);
+
+    // TF=All shows all frames on floor items; TF=Off hides them
+    viewport.setTfMode('all');
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorBaseId}`)).toBeDefined();
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorMicId}`)).toBeDefined();
+    viewport.setTfMode('off');
+    expect(internal.tfTreeGroup.getObjectByName(`tf_square:${vpFloorBaseId}`)).toBeUndefined();
+    viewport.setTfMode('auto');
+
+    // Moving the floor item updates its TF graph world positions live
+    viewport.updateFloorItemsTransforms([
+      {
+        id: 'floor-1',
+        name: 'respeaker',
+        catalogId: 'respeaker',
+        spec: primitiveRespeaker,
+        xyz: [0.42, 0.1, 0],
+        rpy_deg: [0, 0, 0],
+      },
+    ]);
+    expect(viewport.getTfGraph()!.nodeById.get(vpFloorBaseId)!.worldPosition.x).toBeCloseTo(0.42, 5);
+    expect(viewport.getTfGraph()!.nodeById.get(vpFloorBaseId)!.worldPosition.z).toBeCloseTo(-0.1, 5);
+
+    // Wire-connecting floor `respeaker_base` to `go2_compute`'s `top_mount` triggers attach callback flush
+    internal.commitWireConnect(vpFloorBaseId, vpTopMountId);
+    expect(onAttachFloorItemToFrame).toHaveBeenCalledTimes(1);
+    expect(onAttachFloorItemToFrame).toHaveBeenCalledWith('floor-1', [], 'top_mount', {
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    });
 
     viewport.destroy();
   });

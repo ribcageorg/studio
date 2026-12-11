@@ -10,7 +10,13 @@ export interface StudioHistorySnapshot {
 export function cloneStudioSelection(selection: StudioSelection | null): StudioSelection | null {
   if (!selection) return null;
   if (selection.kind === 'floor') {
-    return { kind: 'floor', id: selection.id, name: selection.name };
+    return {
+      kind: 'floor',
+      id: selection.id,
+      name: selection.name,
+      ...(selection.frameName ? { frameName: selection.frameName } : {}),
+      ...(selection.rigPath ? { rigPath: [...selection.rigPath] } : {}),
+    };
   }
   if (selection.kind === 'mount') {
     return {

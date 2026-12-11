@@ -1665,7 +1665,15 @@ describe('Canonical catalog schema & synced #432 declarative metadata integrity'
 
     const respeaker = entries.find((e) => e.id === 'respeaker')!;
     expect(respeaker.default_mount_name).toBe('respeaker');
-    expect(respeaker.mount_hints?.[0]?.parent).toBe('respeaker_mount');
+    expect(respeaker.mount_hints?.[0]?.parent).toBe('top_mount');
+
+    const go2ComputeSpec = JSON.parse(
+      fs.readFileSync(path.join(CATALOG_DIR, 'go2_compute.rig.json'), 'utf8'),
+    );
+    expect(go2ComputeSpec.links).toContain('top_mount');
+    expect(go2ComputeSpec.links).not.toContain('respeaker_mount');
+    expect(go2ComputeSpec.assets?.link_nodes).toContain('top_mount');
+    expect(go2ComputeSpec.assets?.link_nodes).not.toContain('respeaker_mount');
 
     const rover = entries.find((e) => e.id === 'rover')!;
     expect(rover.accepts_name).toBe(false);

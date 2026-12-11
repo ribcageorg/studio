@@ -141,7 +141,7 @@ export function buildOrientedFrameSquare(options: OrientedFrameSquareOptions): T
       color: colorHex,
       transparent: true,
       opacity: Math.min(1, frontOpacity + 0.08),
-      depthTest: emphasis === 'normal',
+      depthTest: false,
       depthWrite: false,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);

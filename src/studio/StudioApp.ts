@@ -3111,12 +3111,15 @@ export class RibcageStudioApp {
       actions.appendChild(seatBtn);
 
       if (this.spec) {
-        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${this.spec.root_link}`);
+        const placement = resolveMountPlacement(this.spec, floorItem.spec, { isRootTarget: true });
+        const attachXyz: Vec3 = placement.matchedHint ? placement.xyz : [0, 0, 0.02];
+        const attachRpy: Vec3 = placement.matchedHint ? placement.rpy_deg : [0, 0, 0];
+        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${placement.parent}`);
         attachBtn.type = 'button';
         attachBtn.addEventListener('click', () => {
-          void this.handleAttachFloorItemToFrame(floorItem.id, [], this.spec!.root_link, {
-            xyz: [0, 0, 0.02],
-            rpy_deg: [0, 0, 0],
+          void this.handleAttachFloorItemToFrame(floorItem.id, [], placement.parent, {
+            xyz: attachXyz,
+            rpy_deg: attachRpy,
           });
         });
         actions.appendChild(attachBtn);

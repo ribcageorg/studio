@@ -650,8 +650,8 @@
       "description": "Go2 top-mount compute & sensor roll cage (Jetson reComputer, T-Beam LoRa, Mid-360 cradle, reSpeaker mount plate, 19V converter; aligns flush on Go2 base).",
       "spec": "go2_compute.rig.json",
       "glb": "go2_compute.glb",
-      "glb_bytes": 436440,
-      "source_hash": "222b10c9ad7d86edb85bcc731f517bba4c46ed761ea126191695c96acf433f7f",
+      "glb_bytes": 436436,
+      "source_hash": "53a16ac953c1980df6aa2b549d50d86920e8a1d9077c4af67e302fb7626a166c",
       "link_count": 3,
       "mount_count": 0,
       "maker": "Custom",
@@ -694,7 +694,7 @@
       "id": "respeaker",
       "title": "reSpeaker XVF3800",
       "category": "sensor",
-      "description": "Seeed Studio reSpeaker XVF3800 USB 4-mic array in enclosure (mounts flush on Go2 Compute `respeaker_mount`).",
+      "description": "Seeed Studio reSpeaker XVF3800 USB 4-mic array in enclosure (mounts flush on Go2 Compute `top_mount`).",
       "spec": "respeaker.rig.json",
       "glb": "respeaker.glb",
       "glb_bytes": 120324,
@@ -719,7 +719,7 @@
       "default_mount_name": "respeaker",
       "mount_hints": [
         {
-          "parent": "respeaker_mount",
+          "parent": "top_mount",
           "mount_name": "respeaker",
           "xyz": [
             0.0,

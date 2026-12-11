@@ -536,10 +536,11 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(midOnCompute.rpy_deg).toEqual([0, 0, 0]);
     expect(midOnCompute.mountName).toBe('lidar');
 
-    // ReSpeaker onto Go2 Compute matches respeaker_mount flush [0, 0, 0]
+    // ReSpeaker onto Go2 Compute matches top_mount flush [0, 0, 0]
     const respeakerOnCompute = resolveMountPlacement(go2Compute, respeaker, { isRootTarget: false });
-    expect(respeakerOnCompute.parent).toBe('respeaker_mount');
+    expect(respeakerOnCompute.parent).toBe('top_mount');
     expect(respeakerOnCompute.xyz).toEqual([0, 0, 0]);
+    expect(respeakerOnCompute.rpy_deg).toEqual([0, 0, 0]);
     expect(respeakerOnCompute.mountName).toBe('respeaker');
 
     // Go2 Compute onto Go2 matches base flush [0, 0, 0] with mount_name 'compute'

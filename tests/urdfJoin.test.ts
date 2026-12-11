@@ -1197,7 +1197,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     // Zero synthesized rigs: all 3 rigs came from real synced source .urdf XML
     expect(joined.summary.synthesizedRigs).toEqual([]);
     expect(joined.summary.actuatedJointCount).toBe(12);
-    expect(joined.summary.linkCount).toBe(48); // 42 Go2 + 3 Go2 Compute (incl. respeaker_mount) + 2 Mid-360 + 1 deck_imu
+    expect(joined.summary.linkCount).toBe(48); // 42 Go2 + 3 Go2 Compute (incl. top_mount) + 2 Mid-360 + 1 deck_imu
     expect(joined.summary.jointCount).toBe(47); // 41 Go2 + 2 compute internal + 1 compute mount + 1 mid360 internal + 1 mid360 mount + 1 deck_imu
     expect(joined.summary.inertialCount).toBe(35); // 33 Go2 + 1 Go2 Compute + 1 Mid-360
     expect(joined.summary.collisionCount).toBe(29); // 27 Go2 + 1 Go2 Compute + 1 Mid-360

@@ -29,12 +29,26 @@ export interface RigRuntimeTfData {
   worldMatrix: THREE.Matrix4;
 }
 
+export interface FloorItemTfInput {
+  id: string;
+  name: string;
+  spec: RigSpec;
+  /** World transform of the unattached floor item's root wrapper. */
+  worldMatrix: THREE.Matrix4;
+  /** Optional runtime TF data keyed by sub-mount path (`''` for the floor item root). */
+  runtimeBySubPath?: ReadonlyMap<string, RigRuntimeTfData>;
+}
+
 export interface TfFrameNode {
   id: TfFrameId;
   rigPath: string[];
   rigKey: string;
   rigName: string;
   frameName: string;
+  /** Non-empty only for TF frames belonging to an unattached floor item. */
+  floorItemId?: string;
+  /** Display name of the owning unattached floor item, when applicable. */
+  floorItemName?: string;
   /** Parent frame name within the same rig, or null for this rig's root_link. */
   parentFrameName: string | null;
   /** Parent TfFrameId within the same rig, or crossRigParentId for mounted rig root. */
@@ -57,6 +71,7 @@ export interface TfTreeEdge {
   childId: TfFrameId;
   rigPath: string[];
   rigKey: string;
+  floorItemId?: string;
   isCrossRigMount: boolean;
   mountPath?: string[];
   prominence: TfFrameProminence;
@@ -116,9 +131,39 @@ export type WireConnectionResolution =
       targetParentFrame: string;
     }
   | {
+      kind: 'attach-floor-item';
+      floorItemId: string;
+      targetRigPath: string[];
+      targetParentFrame: string;
+      xyz: Vec3;
+      rpy_deg: Vec3;
+    }
+  | {
       kind: 'invalid';
       reason: string;
     };
+
+export const FLOOR_RIG_KEY_PREFIX = '__floor__/';
+
+export function makeFloorRigKey(
+  floorItemId: string,
+  subMountPath?: readonly string[],
+): string {
+  const sub = subMountPath && subMountPath.length > 0 ? `/${subMountPath.join('/')}` : '';
+  return `${FLOOR_RIG_KEY_PREFIX}${floorItemId}${sub}`;
+}
+
+export function makeFloorTfFrameId(
+  floorItemId: string,
+  subMountPath: readonly string[],
+  frameName: string,
+): TfFrameId {
+  return `${makeFloorRigKey(floorItemId, subMountPath)}::${frameName}`;
+}
+
+export function isFloorRigKey(rigKey: string | null | undefined): boolean {
+  return Boolean(rigKey && rigKey.startsWith(FLOOR_RIG_KEY_PREFIX));
+}
 
 const PRIMARY_LINK_PATTERN =
   /(^|[._-])(base|root|trunk|torso|body|chassis|head|upper|lower|camera|cam|optical|lidar|mid360|radar|imu|gps|gnss|sensor|mount|bracket|mast|wrist|hand|tcp|ee|end_effector|gripper|tool|flange|link0|link7|link8|payload)($|[._-])/i;
@@ -183,12 +228,13 @@ function collectPrimitiveJointParents(spec: RigSpec): Map<string, string> {
 }
 
 /**
- * Builds the complete multi-rig 3D TF tree graph across the root rig and all mounted
- * sub-rigs (supporting arbitrary mount depth >= 2).
+ * Builds the complete multi-rig 3D TF tree graph across the root rig, all mounted
+ * sub-rigs (supporting arbitrary mount depth >= 2), and any unattached floor items.
  */
 export function buildTfTreeGraph(
-  rootSpec: RigSpec,
+  rootSpec: RigSpec | null,
   rigRuntimeMap?: ReadonlyMap<string, RigRuntimeTfData>,
+  floorItems?: readonly FloorItemTfInput[],
 ): TfTreeGraph {
   const nodes: TfFrameNode[] = [];
   const nodeById = new Map<TfFrameId, TfFrameNode>();
@@ -197,22 +243,35 @@ export function buildTfTreeGraph(
   const nodesByRigKey = new Map<string, TfFrameNode[]>();
   const rigKeys: string[] = [];
 
+  interface FloorVisitContext {
+    id: string;
+    name: string;
+    runtimeBySubPath?: ReadonlyMap<string, RigRuntimeTfData>;
+  }
+
   const visitRig = (
     spec: RigSpec,
     rigPath: string[],
     parentRigWorldMatrix: THREE.Matrix4,
     hostParentFrameId: TfFrameId | null,
     mountLocalMatrix?: THREE.Matrix4,
+    floorCtx?: FloorVisitContext,
   ): void => {
-    const key = rigPathKey(rigPath);
+    const subKey = rigPathKey(rigPath);
+    const key = floorCtx ? makeFloorRigKey(floorCtx.id, rigPath) : subKey;
     rigKeys.push(key);
-    const runtime = rigRuntimeMap?.get(key);
+    const runtime = floorCtx
+      ? floorCtx.runtimeBySubPath?.get(subKey)
+      : rigRuntimeMap?.get(subKey);
 
     const rigWorldMatrix = runtime
       ? runtime.worldMatrix.clone()
       : mountLocalMatrix
         ? parentRigWorldMatrix.clone().multiply(mountLocalMatrix)
-        : new THREE.Matrix4().identity();
+        : parentRigWorldMatrix.clone();
+
+    const makeId = (path: readonly string[], frame: string): TfFrameId =>
+      floorCtx ? makeFloorTfFrameId(floorCtx.id, path, frame) : makeTfFrameId(path, frame);
 
     const baseLinkTransforms =
       runtime?.linkTransforms ??
@@ -256,7 +315,7 @@ export function buildTfTreeGraph(
     const rigNodes: TfFrameNode[] = [];
 
     for (const frameName of orderedNames) {
-      const id = makeTfFrameId(rigPath, frameName);
+      const id = makeId(rigPath, frameName);
       const isRoot = frameName === spec.root_link;
       const customFrame = customFrameMap.get(frameName);
       const kind: TfFrameKind = customFrame ? 'custom' : isRoot ? 'root' : 'link';
@@ -277,7 +336,7 @@ export function buildTfTreeGraph(
       const parentId = isRoot
         ? crossRigParentId
         : parentFrameName
-          ? makeTfFrameId(rigPath, parentFrameName)
+          ? makeId(rigPath, parentFrameName)
           : null;
 
       const localMatrix =
@@ -301,6 +360,7 @@ export function buildTfTreeGraph(
         rigKey: key,
         rigName: spec.name,
         frameName,
+        ...(floorCtx ? { floorItemId: floorCtx.id, floorItemName: floorCtx.name } : {}),
         parentFrameName,
         parentId,
         crossRigParentId,
@@ -333,6 +393,7 @@ export function buildTfTreeGraph(
         childId: node.id,
         rigPath: [...rigPath],
         rigKey: key,
+        ...(floorCtx ? { floorItemId: floorCtx.id } : {}),
         isCrossRigMount: false,
         prominence: edgeProminence,
       });
@@ -341,7 +402,7 @@ export function buildTfTreeGraph(
     // Recurse into child mounts (depth >= 1, depth >= 2, ...)
     for (const mount of spec.mounts) {
       const childPath = [...rigPath, mount.name];
-      const hostFrameId = makeTfFrameId(
+      const hostFrameId = makeId(
         rigPath,
         seen.has(mount.parent) ? mount.parent : spec.root_link,
       );
@@ -351,15 +412,16 @@ export function buildTfTreeGraph(
         : rigWorldMatrix.clone();
       const mountLocal = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
 
-      visitRig(mount.rig, childPath, hostFrameWorldMat, hostFrameId, mountLocal);
+      visitRig(mount.rig, childPath, hostFrameWorldMat, hostFrameId, mountLocal, floorCtx);
 
-      const childRootId = makeTfFrameId(childPath, mount.rig.root_link);
+      const childRootId = makeId(childPath, mount.rig.root_link);
       mountEdges.push({
         id: `${hostFrameId}->${childRootId}`,
         parentId: hostFrameId,
         childId: childRootId,
         rigPath: childPath,
-        rigKey: rigPathKey(childPath),
+        rigKey: floorCtx ? makeFloorRigKey(floorCtx.id, childPath) : rigPathKey(childPath),
+        ...(floorCtx ? { floorItemId: floorCtx.id } : {}),
         isCrossRigMount: true,
         mountPath: childPath,
         prominence: 'primary',
@@ -367,7 +429,19 @@ export function buildTfTreeGraph(
     }
   };
 
-  visitRig(rootSpec, [], new THREE.Matrix4().identity(), null);
+  if (rootSpec) {
+    visitRig(rootSpec, [], new THREE.Matrix4().identity(), null);
+  }
+
+  if (floorItems) {
+    for (const fi of floorItems) {
+      visitRig(fi.spec, [], fi.worldMatrix.clone(), null, undefined, {
+        id: fi.id,
+        name: fi.name,
+        runtimeBySubPath: fi.runtimeBySubPath,
+      });
+    }
+  }
 
   return {
     nodes,
@@ -524,6 +598,9 @@ export function findMagneticTetherCandidate(params: {
   let bestDistance = Infinity;
 
   for (const node of params.candidateNodes) {
+    if (node.floorItemId) {
+      continue;
+    }
     if (
       params.sourceMountPath !== null &&
       wouldCreateMountCycle(params.sourceMountPath, node.rigPath)
@@ -617,6 +694,43 @@ export function resolveWireConnection(
   const target = graph.nodeById.get(targetFrameId);
   if (!source || !target) {
     return { kind: 'invalid', reason: 'Source or target TF frame not found' };
+  }
+
+  // Unattached floor item <-> host rig connection: attach the floor item onto the host rig frame
+  if (source.floorItemId || target.floorItemId) {
+    if (source.floorItemId && target.floorItemId) {
+      return {
+        kind: 'invalid',
+        reason: 'Connect a floor item frame to a host rig frame to attach it',
+      };
+    }
+    const floorNode = source.floorItemId ? source : target;
+    const hostNode = source.floorItemId ? target : source;
+    const floorItemId = floorNode.floorItemId!;
+
+    let xyz: Vec3 = [0, 0, 0];
+    let rpy_deg: Vec3 = [0, 0, 0];
+    const isFloorRoot = floorNode.rigPath.length === 0 && floorNode.kind === 'root';
+    if (!isFloorRoot) {
+      const floorRootKey = makeFloorRigKey(floorItemId);
+      const floorRootNode = graph.nodesByRigKey.get(floorRootKey)?.find((n) => n.kind === 'root');
+      const relMat = floorRootNode
+        ? floorRootNode.worldMatrix.clone().invert().multiply(floorNode.worldMatrix)
+        : floorNode.localMatrix.clone();
+      const invRel = relMat.invert();
+      const tf = threeMatrixToRosTransform(invRel);
+      xyz = [round5(tf.xyz[0]), round5(tf.xyz[1]), round5(tf.xyz[2])];
+      rpy_deg = [round5(tf.rpy_deg[0]), round5(tf.rpy_deg[1]), round5(tf.rpy_deg[2])];
+    }
+
+    return {
+      kind: 'attach-floor-item',
+      floorItemId,
+      targetRigPath: [...hostNode.rigPath],
+      targetParentFrame: hostNode.frameName,
+      xyz,
+      rpy_deg,
+    };
   }
 
   // Same rig: allow reparenting a custom TF frame cleanly (with cycle check)

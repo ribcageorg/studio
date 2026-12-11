@@ -13,7 +13,7 @@
   "links": [
     "go2_compute_base",
     "lidar_mount",
-    "respeaker_mount"
+    "top_mount"
   ],
   "category": "other",
   "default_name": "go2_compute",
@@ -40,11 +40,11 @@
   "assets": {
     "glb": "go2_compute.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "222b10c9ad7d86edb85bcc731f517bba4c46ed761ea126191695c96acf433f7f",
+    "source_hash": "53a16ac953c1980df6aa2b549d50d86920e8a1d9077c4af67e302fb7626a166c",
     "link_nodes": [
       "go2_compute_base",
       "lidar_mount",
-      "respeaker_mount"
+      "top_mount"
     ],
     "center": [
       0.09571,

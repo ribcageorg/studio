@@ -14,7 +14,7 @@ export type StudioSelection =
   | { kind: 'link'; name: string; rigPath?: string[]; activeMountPath?: string[] }
   | { kind: 'frame'; name: string; rigPath?: string[] }
   | { kind: 'mount'; name: string; mountPath?: string[] }
-  | { kind: 'floor'; id: string; name: string };
+  | { kind: 'floor'; id: string; name: string; frameName?: string; rigPath?: string[] };
 
 export interface ConnectedMountInfo {
   mount: RigMount;
@@ -58,7 +58,11 @@ export function selectionsEqual(
   if (!a || !b) return !a && !b;
   if (a.kind !== b.kind) return false;
   if (a.kind === 'floor' && b.kind === 'floor') {
-    return a.id === b.id;
+    return (
+      a.id === b.id &&
+      (a.frameName ?? null) === (b.frameName ?? null) &&
+      rigPathKey(a.rigPath) === rigPathKey(b.rigPath)
+    );
   }
   if (a.kind === 'floor' || b.kind === 'floor') return false;
   if (a.name !== b.name) return false;

@@ -716,7 +716,7 @@
         "parent": {
           "type": "string",
           "minLength": 1,
-          "description": "Target parent link or frame name (e.g. `base`, `lidar_mount`, `front_camera`, `respeaker_mount`)."
+          "description": "Target parent link or frame name (e.g. `base`, `lidar_mount`, `front_camera`, `top_mount`)."
         },
         "xyz": {
           "$ref": "#/$defs/vec3",

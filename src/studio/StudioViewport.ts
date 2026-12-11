@@ -75,8 +75,12 @@ import {
   computeVisibleTfRigKeys,
   findMagneticTetherCandidate,
   formatQualifiedFrameLabel,
+  isFloorRigKey,
+  makeFloorRigKey,
+  makeFloorTfFrameId,
   makeTfFrameId,
   resolveWireConnection,
+  type FloorItemTfInput,
   type MagneticTetherCandidate,
   type RigRuntimeTfData,
   type TfFrameId,
@@ -313,6 +317,12 @@ interface FloorItemVisual {
   name: string;
   item: FloorItem;
   wrapper: THREE.Group;
+  rootVisual: LineArtRigVisual;
+  subRigVisuals: Array<{
+    mountPath: string[];
+    visual: LineArtRigVisual;
+    localMatrix: THREE.Matrix4;
+  }>;
   visuals: LineArtRigVisual[];
   pickMeshes: THREE.Mesh[];
   localMinY: number;
@@ -1640,7 +1650,7 @@ export class StudioViewport {
   };
 
   private updateHoverState(clientX: number, clientY: number): void {
-    if (!this.spec) return;
+    if (!this.spec && this.floorItemVisuals.length === 0) return;
     const rect = this.canvasEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -1693,15 +1703,22 @@ export class StudioViewport {
     clientY: number,
     rect: DOMRect,
   ): string | null {
-    if (this.allPickMeshes.length === 0) return null;
+    const floorPickMeshes = this.floorItemVisuals.flatMap((fv) => fv.pickMeshes);
+    const candidates =
+      floorPickMeshes.length > 0
+        ? [...this.allPickMeshes, ...floorPickMeshes]
+        : this.allPickMeshes;
+    if (candidates.length === 0) return null;
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.allPickMeshes, false);
+    const hits = this.raycaster.intersectObjects(candidates, false);
     if (hits.length === 0) return null;
     const hitMesh = hits[0]!.object as THREE.Mesh;
     const rigKey = hitMesh.userData.rigKey as string | undefined;
     if (typeof rigKey === 'string') return rigKey;
+    const floorItemId = hitMesh.userData.floorItemId as string | undefined;
+    if (floorItemId) return makeFloorRigKey(floorItemId);
     const mountPathStr = hitMesh.userData.mountPath as string | undefined;
     return mountPathStr ?? '';
   }
@@ -1797,35 +1814,55 @@ export class StudioViewport {
     const localY = clientY - rect.top;
 
     // 1. Check TF frame squares (3D filled quad raycast + screen-space fallback) first
-    if (this.spec) {
+    if (this.spec || this.floorItemVisuals.length > 0) {
       const hitNode = this.pickTfFrameAtPoint(clientX, clientY, localX, localY, rect, 16);
       if (hitNode) {
-        const rawSel: StudioSelection =
-          hitNode.kind === 'custom'
-            ? {
-                kind: 'frame',
-                name: hitNode.frameName,
-                ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
-              }
-            : {
-                kind: 'link',
-                name: hitNode.frameName,
-                ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
-              };
-        const sel = normalizeCrossRigSelection(this.spec, rawSel);
-        this.callbacks.onSelect?.(sel);
-        return;
+        if (hitNode.floorItemId) {
+          const floorEntry = this.floorItemVisuals.find((fv) => fv.id === hitNode.floorItemId);
+          if (floorEntry) {
+            const isRootFrame =
+              hitNode.rigPath.length === 0 &&
+              hitNode.frameName === floorEntry.item.spec.root_link;
+            this.callbacks.onSelect?.({
+              kind: 'floor',
+              id: floorEntry.id,
+              name: floorEntry.name,
+              ...(isRootFrame ? {} : { frameName: hitNode.frameName }),
+              ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+            });
+            return;
+          }
+        }
+        if (this.spec) {
+          const rawSel: StudioSelection =
+            hitNode.kind === 'custom'
+              ? {
+                  kind: 'frame',
+                  name: hitNode.frameName,
+                  ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+                }
+              : {
+                  kind: 'link',
+                  name: hitNode.frameName,
+                  ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+                };
+          const sel = normalizeCrossRigSelection(this.spec, rawSel);
+          this.callbacks.onSelect?.(sel);
+          return;
+        }
       }
 
       // 2. Check cross-rig mount dashed link edges
-      const hitEdge = this.pickMountEdgeAtStagePoint(localX, localY, rect, 8);
-      if (hitEdge) {
-        this.callbacks.onSelect?.({
-          kind: 'mount',
-          name: hitEdge.mountName,
-          mountPath: [...hitEdge.mountPath],
-        });
-        return;
+      if (this.spec) {
+        const hitEdge = this.pickMountEdgeAtStagePoint(localX, localY, rect, 8);
+        if (hitEdge) {
+          this.callbacks.onSelect?.({
+            kind: 'mount',
+            name: hitEdge.mountName,
+            mountPath: [...hitEdge.mountPath],
+          });
+          return;
+        }
       }
     }
 
@@ -2144,6 +2181,7 @@ export class StudioViewport {
     drag.floorVisual.wrapper.quaternion.copy(drag.currentQuaternion);
     drag.floorVisual.wrapper.updateMatrix();
 
+    this.rebuildTfGraphFromCurrentWrappers();
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
@@ -2208,6 +2246,8 @@ export class StudioViewport {
       drag.floorVisual.wrapper.quaternion.copy(drag.initialQuaternion);
       drag.floorVisual.wrapper.updateMatrix();
     }
+    this.rebuildTfGraphFromCurrentWrappers();
+    this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
     this.renderOnce();
@@ -2481,13 +2521,15 @@ export class StudioViewport {
     const ly = params.clientY - rect.top;
     let closestNodePx = Infinity;
     for (const node of this.tfGraph.nodes) {
+      if (node.floorItemId) continue;
       const proj = this.projectToStage(node.worldPosition, rect);
       if (!proj) continue;
       const d = Math.hypot(proj.x - lx, proj.y - ly);
       if (d < closestNodePx) closestNodePx = d;
     }
 
-    const hoveringHostMesh = this.pickRigKeyAtClientPoint(params.clientX, params.clientY, rect) !== null;
+    const hoveredRigKey = this.pickRigKeyAtClientPoint(params.clientX, params.clientY, rect);
+    const hoveringHostMesh = hoveredRigKey !== null && !isFloorRigKey(hoveredRigKey);
     if (!hoveringHostMesh && closestNodePx > 96) {
       return null;
     }
@@ -2659,6 +2701,7 @@ export class StudioViewport {
               glbCache: this.glbCache,
               uniformColor: true,
               renderStyle: this.renderStyle,
+              baseUrl: this.baseUrl,
               fetchImpl: this.fetchImpl,
             },
           );
@@ -2818,6 +2861,7 @@ export class StudioViewport {
     if (this.tfGraph) {
       let bestDist = Infinity;
       for (const node of this.tfGraph.nodes) {
+        if (node.floorItemId) continue;
         const proj = this.projectToStage(node.worldPosition, rect);
         if (!proj) continue;
         const d = Math.hypot(proj.x - lx, proj.y - ly);
@@ -2946,6 +2990,15 @@ export class StudioViewport {
         resolution.rigPath,
         resolution.frameName,
         resolution.targetParentFrame,
+      );
+      return;
+    }
+    if (resolution.kind === 'attach-floor-item') {
+      this.callbacks.onAttachFloorItemToFrame?.(
+        resolution.floorItemId,
+        resolution.targetRigPath,
+        resolution.targetParentFrame,
+        { xyz: resolution.xyz, rpy_deg: resolution.rpy_deg },
       );
       return;
     }
@@ -3476,55 +3529,109 @@ export class StudioViewport {
   }
 
   private getSelectedFrameId(): TfFrameId | null {
-    if (!this.spec || !this.selection) return null;
-    if (this.selection.kind === 'floor') return null;
-    if (this.selection.kind === 'link' || this.selection.kind === 'frame') {
-      return makeTfFrameId(this.selection.rigPath ?? [], this.selection.name);
+    const sel = this.selection;
+    if (!sel) return null;
+    if (sel.kind === 'floor') {
+      const floorVisual = this.floorItemVisuals.find((fv) => fv.id === sel.id);
+      const floorItem = floorVisual?.item ?? this.floorItems.find((it) => it.id === sel.id);
+      if (!floorItem) return null;
+      const frameName = sel.frameName ?? floorItem.spec.root_link;
+      return makeFloorTfFrameId(floorItem.id, sel.rigPath ?? [], frameName);
     }
-    const mountPath = getSelectionMountPath(this.selection);
+    if (!this.spec) return null;
+    if (sel.kind === 'link' || sel.kind === 'frame') {
+      return makeTfFrameId(sel.rigPath ?? [], sel.name);
+    }
+    const mountPath = getSelectionMountPath(sel);
     const mountedRig = getRigSpecAtPath(this.spec, mountPath);
     if (!mountedRig) return null;
     return makeTfFrameId(mountPath, mountedRig.root_link);
   }
 
   private rebuildTfGraphFromCurrentWrappers(): void {
-    if (!this.spec || !this.rootVisual) {
+    const hasRoot = Boolean(this.spec && this.rootVisual);
+    if (!hasRoot && this.floorItemVisuals.length === 0) {
       this.tfGraph = null;
       return;
     }
     const runtimeMap = new Map<string, RigRuntimeTfData>();
-    runtimeMap.set('', {
-      linkTransforms: this.rootVisual.linkTransforms,
-      linkParents: this.rootVisual.linkParents,
-      worldMatrix: new THREE.Matrix4().identity(),
-    });
-    for (const sub of this.subRigs) {
-      sub.wrapper.updateMatrix();
-      runtimeMap.set(rigPathKey(sub.mountPath), {
-        linkTransforms: sub.visual.linkTransforms,
-        linkParents: sub.visual.linkParents,
-        worldMatrix: sub.wrapper.matrix.clone(),
+    if (hasRoot && this.rootVisual) {
+      runtimeMap.set('', {
+        linkTransforms: this.rootVisual.linkTransforms,
+        linkParents: this.rootVisual.linkParents,
+        worldMatrix: new THREE.Matrix4().identity(),
+      });
+      for (const sub of this.subRigs) {
+        sub.wrapper.updateMatrix();
+        runtimeMap.set(rigPathKey(sub.mountPath), {
+          linkTransforms: sub.visual.linkTransforms,
+          linkParents: sub.visual.linkParents,
+          worldMatrix: sub.wrapper.matrix.clone(),
+        });
+      }
+    }
+
+    const floorInputs: FloorItemTfInput[] = [];
+    for (const fv of this.floorItemVisuals) {
+      fv.wrapper.updateMatrix();
+      const floorWorldMat = fv.wrapper.matrix.clone();
+      const runtimeBySubPath = new Map<string, RigRuntimeTfData>();
+      runtimeBySubPath.set('', {
+        linkTransforms: fv.rootVisual.linkTransforms,
+        linkParents: fv.rootVisual.linkParents,
+        worldMatrix: floorWorldMat.clone(),
+      });
+      for (const sub of fv.subRigVisuals) {
+        runtimeBySubPath.set(rigPathKey(sub.mountPath), {
+          linkTransforms: sub.visual.linkTransforms,
+          linkParents: sub.visual.linkParents,
+          worldMatrix: floorWorldMat.clone().multiply(sub.localMatrix),
+        });
+      }
+      floorInputs.push({
+        id: fv.id,
+        name: fv.name,
+        spec: fv.item.spec,
+        worldMatrix: floorWorldMat,
+        runtimeBySubPath,
       });
     }
-    this.tfGraph = buildTfTreeGraph(this.spec, runtimeMap);
+
+    this.tfGraph = buildTfTreeGraph(
+      hasRoot ? this.spec : null,
+      runtimeMap,
+      floorInputs,
+    );
   }
 
   private isConnectingGestureActive(): boolean {
-    return Boolean(this.catalogDrag || this.mountDrag || this.wireConnect || this.tetherPreview);
+    return Boolean(
+      this.catalogDrag ||
+        this.mountDrag ||
+        this.floorDrag ||
+        this.wireConnect ||
+        this.tetherPreview,
+    );
   }
 
   private rebuildTfTreeVisuals(): void {
     this.clearTfTreeVisuals();
-    if (!this.spec || !this.tfGraph) {
+    if (!this.tfGraph) {
       this.hoverRosAxesGroup.visible = false;
       return;
     }
 
     const palette = getThemePalette(this.theme);
     const selectedFrameId = this.getSelectedFrameId();
-    const resolvedMount = resolveActiveMountForSelection(this.spec, this.selection);
+    const resolvedMount = this.spec
+      ? resolveActiveMountForSelection(this.spec, this.selection)
+      : null;
     const selectedMountKey = resolvedMount ? rigPathKey(resolvedMount.mountPath) : null;
-    const activeRigKey = this.selection ? rigPathKey(getSelectionRigPath(this.selection)) : null;
+    const activeRigKey = !this.selection
+      ? null
+      : this.selection.kind === 'floor'
+        ? makeFloorRigKey(this.selection.id, this.selection.rigPath)
+        : rigPathKey(getSelectionRigPath(this.selection));
     const connectingActive = this.isConnectingGestureActive();
     const connectingRigKeys = connectingActive ? this.tfGraph.rigKeys : undefined;
 
@@ -3564,6 +3671,7 @@ export class StudioViewport {
 
     const activeTetherHostId =
       this.mountDrag?.tether?.hostNode.id ??
+      this.floorDrag?.tether?.hostNode.id ??
       this.catalogDrag?.tether?.hostNode.id ??
       this.tetherPreview?.tether?.hostNode.id ??
       null;
@@ -3584,9 +3692,15 @@ export class StudioViewport {
       const isWireEndpoint = node.id === wireSourceId || node.id === wireTargetId;
       const isCounterpartMountEndpoint = hoverMounts.counterpartNodeIds.has(node.id);
       const inVisibleRig = visibleRigKeys.has(node.rigKey);
+      const isUnattachedFloorRoot =
+        Boolean(node.floorItemId) &&
+        node.kind === 'root' &&
+        node.rigPath.length === 0 &&
+        this.tfMode !== 'off';
 
       if (
         !inVisibleRig &&
+        !isUnattachedFloorRoot &&
         !isAncestor &&
         !isSelected &&
         !isHovered &&
@@ -3657,8 +3771,10 @@ export class StudioViewport {
         emphasis = node.prominence === 'auxiliary' ? 'auxiliary' : 'normal';
         colorHex = palette.tfHex;
         frontOpacity = node.prominence === 'auxiliary' ? 0.52 : 0.92;
-        ghostOpacity = node.prominence === 'auxiliary' ? 0.24 : 0.52;
-        fillOpacity = node.prominence === 'auxiliary' ? 0.12 : 0.24;
+        ghostOpacity =
+          node.prominence === 'auxiliary' ? 0.24 : isUnattachedFloorRoot ? 0.72 : 0.52;
+        fillOpacity =
+          node.prominence === 'auxiliary' ? 0.12 : isUnattachedFloorRoot ? 0.34 : 0.24;
       } else {
         emphasis = 'auxiliary';
         colorHex = palette.tfHex;
@@ -3914,6 +4030,27 @@ export class StudioViewport {
           },
         ),
       );
+    } else if (this.floorDrag?.tether) {
+      const tetherColor =
+        this.floorDrag.tether.snapMode === 'flush' ? palette.okHex : palette.tfHex;
+      this.tetherGroup.add(
+        buildTwoPassDashedEdges(
+          [
+            {
+              start: this.floorDrag.tether.hostNode.worldPosition,
+              end: this.floorDrag.currentRootWorldPos,
+            },
+          ],
+          {
+            colorHex: tetherColor,
+            frontOpacity: 1.0,
+            ghostOpacity: 0.55,
+            dashSize: dashBase * 1.1,
+            gapSize: dashBase * 0.55,
+            renderOrderBase: 18,
+          },
+        ),
+      );
     } else if (
       this.wireConnect &&
       this.wireConnect.hoveredTargetFrameId &&
@@ -4150,20 +4287,23 @@ export class StudioViewport {
 
   private updateFramePillOverlay(rect: DOMRect): void {
     if (
-      !this.spec ||
       !this.tfGraph ||
       !this.selection ||
+      (!this.spec && this.selection.kind !== 'floor') ||
       this.catalogDrag ||
       this.mountDrag ||
+      this.floorDrag ||
       this.tetherPreview
     ) {
       this.hideFramePill();
       return;
     }
 
-    const isMountSelection = this.selection.kind === 'mount';
-    const mountPath =
-      this.selection.kind === 'mount' ? getSelectionMountPath(this.selection) : null;
+    const sel = this.selection;
+    const isFloorSelection = sel.kind === 'floor';
+    const selectedFloorId = sel.kind === 'floor' ? sel.id : null;
+    const isMountSelection = sel.kind === 'mount';
+    const mountPath = sel.kind === 'mount' ? getSelectionMountPath(sel) : null;
     const frameId = this.getSelectedFrameId();
     const node = frameId ? this.tfGraph.nodeById.get(frameId) : undefined;
     if (!node) {
@@ -4178,7 +4318,8 @@ export class StudioViewport {
     }
 
     // Rebuild pill DOM only when selected frame identity, selection kind, or edit state changes
-    const renderKey = `${this.selection.kind}|${node.id}|${node.kind}|${this.pillEditingName ? 'edit' : 'view'}|${this.wireConnect?.sourceFrameId === node.id ? 'wire' : ''}`;
+    const canWireConnect = !isFloorSelection || this.spec !== null;
+    const renderKey = `${this.selection.kind}|${node.id}|${node.kind}|${canWireConnect ? 'w1' : 'w0'}|${this.pillEditingName ? 'edit' : 'view'}|${this.wireConnect?.sourceFrameId === node.id ? 'wire' : ''}`;
     if (this.pillRenderedKey !== renderKey) {
       this.pillRenderedKey = renderKey;
       this.pillNameInputEl = null;
@@ -4189,28 +4330,32 @@ export class StudioViewport {
       this.framePillEl.setAttribute('data-frame-id', node.id);
 
       // Left crisp 5x5 drag-wire connector handle
-      const wireHandle = createEl('button', 'studio-pill-wire-handle');
-      wireHandle.type = 'button';
-      wireHandle.title = isMountSelection
-        ? 'Drag to another rig frame to reconnect (or click Reconnect)'
-        : 'Drag to another rig frame to connect (or click Connect)';
-      wireHandle.setAttribute(
-        'aria-label',
-        isMountSelection ? 'Drag wire to reconnect mount' : 'Drag wire to connect frame',
-      );
-      wireHandle.setAttribute('data-wire-handle', 'true');
-      wireHandle.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        this.dragPointerId = e.pointerId;
-        this.pointerMode = 'drag-wire';
-        this.startWireConnect(node.id, 'drag');
-      });
-      this.framePillEl.appendChild(wireHandle);
+      if (canWireConnect) {
+        const wireHandle = createEl('button', 'studio-pill-wire-handle');
+        wireHandle.type = 'button';
+        wireHandle.title = isMountSelection
+          ? 'Drag to another rig frame to reconnect (or click Reconnect)'
+          : isFloorSelection
+            ? 'Drag to a host rig frame to attach (or click Connect)'
+            : 'Drag to another rig frame to connect (or click Connect)';
+        wireHandle.setAttribute(
+          'aria-label',
+          isMountSelection ? 'Drag wire to reconnect mount' : 'Drag wire to connect frame',
+        );
+        wireHandle.setAttribute('data-wire-handle', 'true');
+        wireHandle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.dragPointerId = e.pointerId;
+          this.pointerMode = 'drag-wire';
+          this.startWireConnect(node.id, 'drag');
+        });
+        this.framePillEl.appendChild(wireHandle);
+      }
 
       // Frame name (inline editable input for custom frames when editing)
-      if (this.pillEditingName && !isMountSelection && node.kind === 'custom') {
+      if (this.pillEditingName && !isMountSelection && !isFloorSelection && node.kind === 'custom') {
         const input = createEl('input', 'studio-frame-pill-input');
         input.type = 'text';
         input.value = node.frameName;
@@ -4253,7 +4398,7 @@ export class StudioViewport {
           'studio-frame-pill-name',
           formatQualifiedFrameLabel(node.rigPath, node.frameName),
         );
-        if (!isMountSelection && node.kind === 'custom') {
+        if (!isMountSelection && !isFloorSelection && node.kind === 'custom') {
           nameEl.title = 'Double-click to rename TF frame';
           nameEl.addEventListener('dblclick', (e) => {
             e.stopPropagation();
@@ -4263,44 +4408,63 @@ export class StudioViewport {
         this.framePillEl.appendChild(nameEl);
       }
 
-      // Inline `+` button to create a child custom TF frame right in 3D
-      const addBtn = createEl('button', 'studio-pill-btn is-add', '+');
-      addBtn.type = 'button';
-      addBtn.title = `Add child TF frame parented to "${node.frameName}"`;
-      addBtn.setAttribute('aria-label', `Add child TF frame on ${node.frameName}`);
-      addBtn.setAttribute('data-pill-add', 'true');
-      addBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.callbacks.onAddChildFrame?.([...node.rigPath], node.frameName);
-      });
-      this.framePillEl.appendChild(addBtn);
+      // Inline `+` button to create a child custom TF frame right in 3D (attached rigs only)
+      if (!isFloorSelection) {
+        const addBtn = createEl('button', 'studio-pill-btn is-add', '+');
+        addBtn.type = 'button';
+        addBtn.title = `Add child TF frame parented to "${node.frameName}"`;
+        addBtn.setAttribute('aria-label', `Add child TF frame on ${node.frameName}`);
+        addBtn.setAttribute('data-pill-add', 'true');
+        addBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.callbacks.onAddChildFrame?.([...node.rigPath], node.frameName);
+        });
+        this.framePillEl.appendChild(addBtn);
+      }
 
       // Quick `Connect` / `Reconnect` button (click-to-connect or cancel)
-      const isWireSource = this.wireConnect?.sourceFrameId === node.id;
-      const connectBtn = createEl(
-        'button',
-        `studio-pill-btn is-connect${isWireSource ? ' is-active' : ''}`,
-        isWireSource ? 'Esc' : isMountSelection ? 'Reconnect' : 'Connect',
-      );
-      connectBtn.type = 'button';
-      connectBtn.title = isWireSource
-        ? 'Cancel wire connection (Esc)'
-        : isMountSelection
-          ? 'Click another rig TF frame to reconnect mount'
-          : 'Click another rig TF frame to connect/reparent';
-      connectBtn.setAttribute('data-pill-connect', 'true');
-      connectBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (this.wireConnect?.sourceFrameId === node.id) {
-          this.cancelWireConnect();
-        } else {
-          this.startWireConnect(node.id, 'click');
-        }
-      });
-      this.framePillEl.appendChild(connectBtn);
+      if (canWireConnect) {
+        const isWireSource = this.wireConnect?.sourceFrameId === node.id;
+        const connectBtn = createEl(
+          'button',
+          `studio-pill-btn is-connect${isWireSource ? ' is-active' : ''}`,
+          isWireSource ? 'Esc' : isMountSelection ? 'Reconnect' : 'Connect',
+        );
+        connectBtn.type = 'button';
+        connectBtn.title = isWireSource
+          ? 'Cancel wire connection (Esc)'
+          : isMountSelection
+            ? 'Click another rig TF frame to reconnect mount'
+            : isFloorSelection
+              ? 'Click a host rig TF frame to attach floor item'
+              : 'Click another rig TF frame to connect/reparent';
+        connectBtn.setAttribute('data-pill-connect', 'true');
+        connectBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.wireConnect?.sourceFrameId === node.id) {
+            this.cancelWireConnect();
+          } else {
+            this.startWireConnect(node.id, 'click');
+          }
+        });
+        this.framePillEl.appendChild(connectBtn);
+      }
 
-      // Delete button: detach mounted sub-rig for mount selections, or delete custom TF frames
-      if (isMountSelection && mountPath) {
+      // Delete button: detach mounted sub-rig, remove floor item, or delete custom TF frames
+      if (isFloorSelection && selectedFloorId) {
+        const floorName = this.selection.name;
+        const delBtn = createEl('button', 'studio-pill-btn is-danger', '×');
+        delBtn.type = 'button';
+        delBtn.title = `Remove floor item "${floorName}"`;
+        delBtn.setAttribute('aria-label', `Remove floor item ${floorName}`);
+        delBtn.setAttribute('data-pill-delete', 'true');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.cancelWireConnect();
+          this.callbacks.onDeleteFloorItem?.(selectedFloorId);
+        });
+        this.framePillEl.appendChild(delBtn);
+      } else if (isMountSelection && mountPath) {
         const mountName = mountPath[mountPath.length - 1] ?? this.selection.name;
         const delBtn = createEl('button', 'studio-pill-btn is-danger', '×');
         delBtn.type = 'button';
@@ -4504,6 +4668,10 @@ export class StudioViewport {
     this.tetherReadoutEl.style.display = 'none';
     this.rosAxesGroup.visible = false;
     this.hoverRosAxesGroup.visible = false;
+    if (this.floorItemVisuals.length > 0) {
+      this.rebuildTfGraphFromCurrentWrappers();
+      this.rebuildTfTreeVisuals();
+    }
     this.syncSelectionVisuals(true);
     this.syncEmptyCanvasHint();
     this.renderOnce();
@@ -4727,6 +4895,7 @@ export class StudioViewport {
 
     for (const item of this.floorItems) {
       const visuals: LineArtRigVisual[] = [];
+      const subRigVisuals: FloorItemVisual['subRigVisuals'] = [];
       const pickMeshes: THREE.Mesh[] = [];
       const wrapper = new THREE.Group();
       wrapper.name = `floor:${item.id}`;
@@ -4740,6 +4909,7 @@ export class StudioViewport {
           glbCache: this.glbCache,
           uniformColor: true,
           renderStyle: this.renderStyle,
+          baseUrl: this.baseUrl,
           fetchImpl: this.fetchImpl,
         },
       );
@@ -4750,8 +4920,10 @@ export class StudioViewport {
         }
         return;
       }
+      const floorRootRigKey = makeFloorRigKey(item.id);
       for (const pm of rootVisual.pickMeshes) {
         pm.userData.floorItemId = item.id;
+        pm.userData.rigKey = floorRootRigKey;
       }
       visuals.push(rootVisual);
       pickMeshes.push(...rootVisual.pickMeshes);
@@ -4775,6 +4947,7 @@ export class StudioViewport {
               glbCache: this.glbCache,
               uniformColor: true,
               renderStyle: this.renderStyle,
+              baseUrl: this.baseUrl,
               fetchImpl: this.fetchImpl,
             },
           );
@@ -4782,8 +4955,10 @@ export class StudioViewport {
             subVisual.dispose();
             return false;
           }
+          const subRigKey = makeFloorRigKey(item.id, nextPath);
           for (const pm of subVisual.pickMeshes) {
             pm.userData.floorItemId = item.id;
+            pm.userData.rigKey = subRigKey;
           }
           const parentFrameMat =
             parentFrames.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
@@ -4802,6 +4977,11 @@ export class StudioViewport {
           subWrap.scale.copy(scale);
           subWrap.add(subVisual.group);
           wrapper.add(subWrap);
+          subRigVisuals.push({
+            mountPath: nextPath,
+            visual: subVisual,
+            localMatrix: composedMat.clone(),
+          });
           visuals.push(subVisual);
           pickMeshes.push(...subVisual.pickMeshes);
 
@@ -4842,6 +5022,8 @@ export class StudioViewport {
         name: item.name,
         item,
         wrapper,
+        rootVisual,
+        subRigVisuals,
         visuals,
         pickMeshes,
         localMinY,
@@ -4861,6 +5043,8 @@ export class StudioViewport {
     for (const fv of builtVisuals) {
       this.floorGroup.add(fv.wrapper);
     }
+    this.rebuildTfGraphFromCurrentWrappers();
+    this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOutlineWidths();
     this.updateOverlayPositions();
@@ -4883,6 +5067,8 @@ export class StudioViewport {
         this.applyFloorVisualTransform(fv);
       }
     }
+    this.rebuildTfGraphFromCurrentWrappers();
+    this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
     this.renderOnce();
@@ -5137,9 +5323,18 @@ export class StudioViewport {
       sub.visual.applyStyle(palette, subState, this.renderStyle);
     }
     for (const fv of this.floorItemVisuals) {
+      const floorKey = makeFloorRigKey(fv.id);
       const isSelectedFloor =
         this.selection?.kind === 'floor' && this.selection.id === fv.id;
-      const floorState: RigHighlightState = isSelectedFloor ? 'highlighted' : 'normal';
+      const isHoveredFloor =
+        allowHoverGhost &&
+        this.hoveredRigKey !== null &&
+        (this.hoveredRigKey === floorKey || this.hoveredRigKey.startsWith(`${floorKey}/`));
+      const floorState: RigHighlightState = isHoveredFloor
+        ? 'ghosted'
+        : isSelectedFloor
+          ? 'highlighted'
+          : 'normal';
       for (const v of fv.visuals) {
         v.applyStyle(palette, floorState, this.renderStyle);
       }
