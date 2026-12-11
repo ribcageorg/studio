@@ -41,6 +41,8 @@ export interface RibcageGraphViewerOptions {
   height?: number | string;
   compact?: boolean;
   tf?: boolean;
+  framed?: boolean;
+  grid?: boolean;
 }
 
 export type GraphSelection =
@@ -156,6 +158,8 @@ export class RibcageGraphViewer {
   private theme: ThemeMode;
   private direction: GraphDirection;
   private compact: boolean;
+  private framed: boolean;
+  private grid: boolean;
   private tfExplicit: boolean | undefined;
   private showTfEdges: boolean;
   private explicitTitle: string;
@@ -235,6 +239,10 @@ export class RibcageGraphViewer {
     if (this.compact) {
       this.container.setAttribute('data-compact', 'true');
     }
+
+    this.framed = options.framed ?? parseBoolAttr(container.getAttribute('data-framed')) ?? false;
+    this.grid = options.grid ?? parseBoolAttr(container.getAttribute('data-grid')) ?? false;
+    this.applyChromeFlags();
 
     this.tfExplicit = options.tf ?? parseBoolAttr(container.getAttribute('data-tf'));
     this.showTfEdges = this.tfExplicit ?? true;
@@ -494,6 +502,22 @@ export class RibcageGraphViewer {
     }
   };
 
+  private applyChromeFlags(): void {
+    this.container.classList.toggle('is-framed', this.framed);
+    if (this.framed) {
+      this.container.setAttribute('data-framed', 'true');
+    } else {
+      this.container.removeAttribute('data-framed');
+    }
+
+    this.container.classList.toggle('has-grid', this.grid);
+    if (this.grid) {
+      this.container.setAttribute('data-grid', 'true');
+    } else {
+      this.container.removeAttribute('data-grid');
+    }
+  }
+
   private applyTheme(): void {
     this.container.setAttribute('data-theme', this.theme);
     applyWidgetThemeTokens(this.container, this.theme);
@@ -616,6 +640,24 @@ export class RibcageGraphViewer {
     if (this.graph) {
       this.relayoutAndRender(false);
     }
+  }
+
+  public isFramed(): boolean {
+    return this.framed;
+  }
+
+  public setFramed(framed: boolean): void {
+    this.framed = framed;
+    this.applyChromeFlags();
+  }
+
+  public hasGrid(): boolean {
+    return this.grid;
+  }
+
+  public setGrid(grid: boolean): void {
+    this.grid = grid;
+    this.applyChromeFlags();
   }
 
   public getSelection(): GraphSelection | null {

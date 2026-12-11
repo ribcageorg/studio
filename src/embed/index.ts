@@ -202,6 +202,10 @@ function mountGraphViewerElement(el: HTMLElement): RibcageGraphViewer {
   if (compact !== undefined) opts.compact = compact;
   const tf = parseBoolAttribute(el.getAttribute('data-tf'));
   if (tf !== undefined) opts.tf = tf;
+  const framed = parseBoolAttribute(el.getAttribute('data-framed'));
+  if (framed !== undefined) opts.framed = framed;
+  const grid = parseBoolAttribute(el.getAttribute('data-grid'));
+  if (grid !== undefined) opts.grid = grid;
   const instance = new RibcageGraphViewer(el, opts);
   mountedInstances.set(el, instance);
   return instance;

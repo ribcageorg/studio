@@ -302,11 +302,17 @@
   width: 100%;
   height: var(--rc-graph-height, 480px);
   min-height: 240px;
-  background: var(--rc-bg);
-  border: 1px solid var(--rc-border1);
+  background: transparent;
+  border: none;
   overflow: hidden;
   user-select: none;
   container-type: inline-size;
+}
+
+.ribcage-graph-viewer.is-framed,
+.ribcage-graph-viewer[data-framed='true'] {
+  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
 }
 
 .ribcage-graph-viewer[data-compact='true'] {
@@ -318,13 +324,25 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 7px 12px;
-  background: var(--rc-surface);
-  border-bottom: 1px solid var(--rc-border1);
+  padding: 4px 0 8px;
+  background: transparent;
+  border-bottom: none;
   flex-shrink: 0;
 }
 
 .ribcage-graph-viewer[data-compact='true'] .rc-gv-header {
+  padding: 2px 0 6px;
+}
+
+.ribcage-graph-viewer.is-framed .rc-gv-header,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-header {
+  padding: 7px 12px;
+  background: var(--rc-surface);
+  border-bottom: 1px solid var(--rc-border1);
+}
+
+.ribcage-graph-viewer.is-framed[data-compact='true'] .rc-gv-header,
+.ribcage-graph-viewer[data-framed='true'][data-compact='true'] .rc-gv-header {
   padding: 5px 10px;
 }
 
@@ -364,9 +382,27 @@
 .ribcage-graph-viewer .rc-gv-btn {
   padding: 3px 7px;
   min-width: 24px;
+  background: var(--rc-surface);
+  border-color: var(--rc-border2);
+  color: var(--rc-text2);
 }
 
-.ribcage-graph-viewer .rc-gv-btn[data-action='tf'][aria-pressed='true'] {
+.ribcage-graph-viewer.is-framed .rc-gv-btn,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-btn {
+  background: var(--rc-bg);
+}
+
+.ribcage-graph-viewer .rc-gv-btn:hover,
+.ribcage-graph-viewer.is-framed .rc-gv-btn:hover,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-btn:hover {
+  color: var(--rc-text);
+  border-color: var(--rc-border3);
+  background: var(--rc-bg2);
+}
+
+.ribcage-graph-viewer .rc-gv-btn[data-action='tf'][aria-pressed='true'],
+.ribcage-graph-viewer.is-framed .rc-gv-btn[data-action='tf'][aria-pressed='true'],
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-btn[data-action='tf'][aria-pressed='true'] {
   color: var(--rc-tf);
   border-color: var(--rc-tf);
   background: var(--rc-tf-tint);
@@ -385,12 +421,22 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  background-color: var(--rc-bg);
-  background-image: radial-gradient(var(--rc-border1) 1px, transparent 1px);
-  background-size: 18px 18px;
+  background-color: transparent;
+  background-image: none;
   cursor: grab;
   overflow: hidden;
   touch-action: none;
+}
+
+.ribcage-graph-viewer.is-framed .rc-gv-stage,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-stage {
+  background-color: var(--rc-bg);
+}
+
+.ribcage-graph-viewer.has-grid .rc-gv-stage,
+.ribcage-graph-viewer[data-grid='true'] .rc-gv-stage {
+  background-image: radial-gradient(var(--rc-border1) 1px, transparent 1px);
+  background-size: 18px 18px;
 }
 
 .ribcage-graph-viewer .rc-gv-stage.is-dragging {
@@ -410,9 +456,20 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  background: var(--rc-bg);
+  background: var(--rc-surface);
+  border: 1px solid var(--rc-border2);
   padding: 24px;
   z-index: 4;
+}
+
+.ribcage-graph-viewer .rc-gv-status.is-error {
+  border-color: color-mix(in srgb, var(--rc-danger) 45%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer.is-framed .rc-gv-status,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-status {
+  background: var(--rc-bg);
+  border: none;
 }
 
 /* Groups (activation gates & mux switch branches) */
@@ -755,11 +812,17 @@
   max-width: 44%;
   flex-shrink: 0;
   background: var(--rc-surface);
-  border-left: 1px solid var(--rc-border1);
+  border: 1px solid var(--rc-border2);
   display: flex;
   flex-direction: column;
   min-height: 0;
   user-select: text;
+}
+
+.ribcage-graph-viewer.is-framed .rc-gv-inspector,
+.ribcage-graph-viewer[data-framed='true'] .rc-gv-inspector {
+  border: none;
+  border-left: 1px solid var(--rc-border1);
 }
 
 .ribcage-graph-viewer .rc-gv-inspector[hidden] {
@@ -932,7 +995,12 @@
     width: 100%;
     max-width: 100%;
     max-height: 45%;
-    border-left: none;
+    border: 1px solid var(--rc-border2);
+  }
+
+  .ribcage-graph-viewer.is-framed .rc-gv-inspector,
+  .ribcage-graph-viewer[data-framed='true'] .rc-gv-inspector {
+    border: none;
     border-top: 1px solid var(--rc-border1);
   }
 }

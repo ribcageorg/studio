@@ -516,4 +516,112 @@ describe('RibcageGraphViewer (.ribcage-graph-viewer) embed widget', () => {
 
     viewer.destroy();
   });
+
+  it('mounts frameless and grid-free by default', () => {
+    const el = document.createElement('div');
+    el.className = 'ribcage-graph-viewer';
+    const script = document.createElement('script');
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(makeGo2GraphSpec());
+    el.appendChild(script);
+    document.body.appendChild(el);
+
+    const [viewer] = mountAll(document) as [RibcageGraphViewer];
+    expect(viewer).toBeInstanceOf(RibcageGraphViewer);
+    expect(viewer.isFramed()).toBe(false);
+    expect(viewer.hasGrid()).toBe(false);
+    expect(el.classList.contains('is-framed')).toBe(false);
+    expect(el.classList.contains('has-grid')).toBe(false);
+    expect(el.getAttribute('data-framed')).toBeNull();
+    expect(el.getAttribute('data-grid')).toBeNull();
+
+    unmount(el);
+  });
+
+  it('supports opt-in data-framed and data-grid via mountAll() attributes and programmatic options', () => {
+    // 1. HTML attributes via mountAll() (both enabled)
+    const bothEl = document.createElement('div');
+    bothEl.className = 'ribcage-graph-viewer';
+    bothEl.setAttribute('data-framed', 'true');
+    bothEl.setAttribute('data-grid', 'true');
+    const s1 = document.createElement('script');
+    s1.type = 'application/json';
+    s1.textContent = JSON.stringify(makeGo2GraphSpec());
+    bothEl.appendChild(s1);
+
+    // 2. HTML attributes independently (grid-only)
+    const gridOnlyEl = document.createElement('div');
+    gridOnlyEl.className = 'ribcage-graph-viewer';
+    gridOnlyEl.setAttribute('data-grid', 'true');
+    const s2 = document.createElement('script');
+    s2.type = 'application/json';
+    s2.textContent = JSON.stringify(makeGo2GraphSpec());
+    gridOnlyEl.appendChild(s2);
+
+    document.body.append(bothEl, gridOnlyEl);
+    const mounted = mountAll(document);
+    expect(mounted).toHaveLength(2);
+
+    const bothViewer = getInstance(bothEl) as RibcageGraphViewer;
+    expect(bothViewer.isFramed()).toBe(true);
+    expect(bothViewer.hasGrid()).toBe(true);
+    expect(bothEl.classList.contains('is-framed')).toBe(true);
+    expect(bothEl.classList.contains('has-grid')).toBe(true);
+    expect(bothEl.getAttribute('data-framed')).toBe('true');
+    expect(bothEl.getAttribute('data-grid')).toBe('true');
+
+    const gridOnlyViewer = getInstance(gridOnlyEl) as RibcageGraphViewer;
+    expect(gridOnlyViewer.isFramed()).toBe(false);
+    expect(gridOnlyViewer.hasGrid()).toBe(true);
+    expect(gridOnlyEl.classList.contains('is-framed')).toBe(false);
+    expect(gridOnlyEl.classList.contains('has-grid')).toBe(true);
+    expect(gridOnlyEl.getAttribute('data-framed')).toBeNull();
+    expect(gridOnlyEl.getAttribute('data-grid')).toBe('true');
+
+    // 3. Programmatic constructor options + runtime toggling
+    const progEl = document.createElement('div');
+    document.body.appendChild(progEl);
+    const progViewer = new RibcageGraphViewer(progEl, {
+      graph: makeGo2GraphSpec(),
+      framed: true,
+      grid: true,
+    });
+    expect(progViewer.isFramed()).toBe(true);
+    expect(progViewer.hasGrid()).toBe(true);
+    expect(progEl.classList.contains('is-framed')).toBe(true);
+    expect(progEl.classList.contains('has-grid')).toBe(true);
+    expect(progEl.getAttribute('data-framed')).toBe('true');
+    expect(progEl.getAttribute('data-grid')).toBe('true');
+
+    progViewer.setFramed(false);
+    progViewer.setGrid(false);
+    expect(progViewer.isFramed()).toBe(false);
+    expect(progViewer.hasGrid()).toBe(false);
+    expect(progEl.classList.contains('is-framed')).toBe(false);
+    expect(progEl.classList.contains('has-grid')).toBe(false);
+    expect(progEl.getAttribute('data-framed')).toBeNull();
+    expect(progEl.getAttribute('data-grid')).toBeNull();
+
+    // 4. Programmatic false overrides truthy HTML attributes
+    const overrideEl = document.createElement('div');
+    overrideEl.setAttribute('data-framed', 'true');
+    overrideEl.setAttribute('data-grid', 'true');
+    document.body.appendChild(overrideEl);
+    const overrideViewer = new RibcageGraphViewer(overrideEl, {
+      graph: makeGo2GraphSpec(),
+      framed: false,
+      grid: false,
+    });
+    expect(overrideViewer.isFramed()).toBe(false);
+    expect(overrideViewer.hasGrid()).toBe(false);
+    expect(overrideEl.classList.contains('is-framed')).toBe(false);
+    expect(overrideEl.classList.contains('has-grid')).toBe(false);
+    expect(overrideEl.getAttribute('data-framed')).toBeNull();
+    expect(overrideEl.getAttribute('data-grid')).toBeNull();
+
+    overrideViewer.destroy();
+    progViewer.destroy();
+    unmount(bothEl);
+    unmount(gridOnlyEl);
+  });
 });
