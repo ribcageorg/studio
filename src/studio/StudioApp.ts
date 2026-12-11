@@ -6,7 +6,7 @@ import {
   serializeRigSpecJson,
   validateRigSpec,
 } from '../spec/loader';
-import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
+import type { RigFrame, RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
 import {
   applyMeshExportFormat,
   composeJoinedUrdfForSpec,
@@ -47,6 +47,7 @@ import { generateRigPythonCode } from './pythonCodegen';
 import {
   addCustomFrame,
   addCustomFrameAtPath,
+  addOpticalFrameAtPath,
   attachSubRig,
   attachSubRigAtPath,
   createFloorItem,
@@ -1232,12 +1233,11 @@ export class RibcageStudioApp {
     }
   }
 
-  private handleAddCustomFrame(
+  private resolveAddFrameTarget(
     parentName?: string,
     rigPath?: string[],
-    opts?: { focusInlineName?: boolean },
-  ): void {
-    if (!this.spec) return;
+  ): { rigPath: string[]; parent: string } | null {
+    if (!this.spec) return null;
     const resolvedRigPath =
       rigPath ??
       (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
@@ -1249,13 +1249,16 @@ export class RibcageStudioApp {
       (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
         ? this.selection.name
         : ownerRig.root_link);
+    return { rigPath: resolvedRigPath, parent: targetParent };
+  }
 
-    const { spec: nextSpec, frame } = addCustomFrameAtPath(this.spec, resolvedRigPath, {
-      name: `${targetParent}_mount`,
-      parent: targetParent,
-      xyz: [0, 0, 0.06],
-      rpy_deg: [0, 0, 0],
-    });
+  private commitAddedFrame(
+    nextSpec: RigSpec,
+    frame: RigFrame,
+    resolvedRigPath: string[],
+    toastMessage: string,
+    opts?: { focusInlineName?: boolean },
+  ): void {
     this.recordHistoryCheckpoint();
     this.spec = nextSpec;
     this.buildPersistence.saveNow(this.spec);
@@ -1273,7 +1276,45 @@ export class RibcageStudioApp {
     if (opts?.focusInlineName) {
       this.viewport.focusInlineFrameNameInput();
     }
-    this.showToast(`Added TF frame ${frame.name} on ${frame.parent}`);
+    this.showToast(toastMessage);
+  }
+
+  private handleAddCustomFrame(
+    parentName?: string,
+    rigPath?: string[],
+    opts?: { focusInlineName?: boolean },
+  ): void {
+    const target = this.resolveAddFrameTarget(parentName, rigPath);
+    if (!target || !this.spec) return;
+
+    const { spec: nextSpec, frame } = addCustomFrameAtPath(this.spec, target.rigPath, {
+      name: `${target.parent}_mount`,
+      parent: target.parent,
+      xyz: [0, 0, 0.06],
+      rpy_deg: [0, 0, 0],
+    });
+    this.commitAddedFrame(
+      nextSpec,
+      frame,
+      target.rigPath,
+      `Added TF frame ${frame.name} on ${frame.parent}`,
+      opts,
+    );
+  }
+
+  private handleAddOpticalFrame(parentName?: string, rigPath?: string[]): void {
+    const target = this.resolveAddFrameTarget(parentName, rigPath);
+    if (!target || !this.spec) return;
+
+    const { spec: nextSpec, frame } = addOpticalFrameAtPath(this.spec, target.rigPath, {
+      parent: target.parent,
+    });
+    this.commitAddedFrame(
+      nextSpec,
+      frame,
+      target.rigPath,
+      `Added optical TF frame ${frame.name} on ${frame.parent}`,
+    );
   }
 
   private handleRenameCustomFrame(
@@ -2473,7 +2514,9 @@ export class RibcageStudioApp {
     });
 
     const canAddFrame =
-      this.selection?.kind === 'link' || this.selection?.kind === 'frame';
+      this.spec !== null &&
+      (this.selection?.kind === 'link' || this.selection?.kind === 'frame');
+    const actionRow = createEl('div', 'studio-tree-actions');
     const addFrameBtn = createEl('button', 'st-btn is-amber', '+ TF Frame');
     addFrameBtn.type = 'button';
     addFrameBtn.disabled = !canAddFrame;
@@ -2482,7 +2525,17 @@ export class RibcageStudioApp {
       : 'Select a link or TF frame to add a child frame';
     addFrameBtn.addEventListener('click', () => this.handleAddCustomFrame());
 
-    controls.append(searchInput, addFrameBtn);
+    const addOpticalBtn = createEl('button', 'st-btn is-amber', '+ Optical');
+    addOpticalBtn.type = 'button';
+    addOpticalBtn.setAttribute('data-action', 'add-optical-frame');
+    addOpticalBtn.disabled = !canAddFrame;
+    addOpticalBtn.title = canAddFrame
+      ? `Add REP-103 optical TF frame (${this.selection!.name}.optical, RPY -90°/0°/-90°)`
+      : 'Select a link or TF frame to add an optical frame';
+    addOpticalBtn.addEventListener('click', () => this.handleAddOpticalFrame());
+
+    actionRow.append(addFrameBtn, addOpticalBtn);
+    controls.append(searchInput, actionRow);
     this.leftBodyEl.appendChild(controls);
 
     const treeList = createEl('div', 'studio-tree-list');
@@ -2987,6 +3040,15 @@ export class RibcageStudioApp {
       );
       actions.appendChild(addTfBtn);
 
+      const addOpticalBtn = createEl('button', 'st-btn is-amber', '+ Optical');
+      addOpticalBtn.type = 'button';
+      addOpticalBtn.setAttribute('data-action', 'add-optical-frame');
+      addOpticalBtn.title = `Add REP-103 optical TF frame (${this.spec!.root_link}.optical, RPY -90°/0°/-90°)`;
+      addOpticalBtn.addEventListener('click', () =>
+        this.handleAddOpticalFrame(this.spec!.root_link, []),
+      );
+      actions.appendChild(addOpticalBtn);
+
       const quickEntry = this.findQuickAttachEntry(this.spec!, undefined, true);
       if (quickEntry) {
         const attachQuickBtn = createEl(
@@ -3214,6 +3276,13 @@ export class RibcageStudioApp {
         this.handleAddCustomFrame(sel.name, rigPath, { focusInlineName: true }),
       );
       actions.appendChild(addTfBtn);
+
+      const addOpticalBtn = createEl('button', 'st-btn is-amber', '+ Optical');
+      addOpticalBtn.type = 'button';
+      addOpticalBtn.setAttribute('data-action', 'add-optical-frame');
+      addOpticalBtn.title = `Add REP-103 optical TF frame (${sel.name}.optical, RPY -90°/0°/-90°)`;
+      addOpticalBtn.addEventListener('click', () => this.handleAddOpticalFrame(sel.name, rigPath));
+      actions.appendChild(addOpticalBtn);
 
       if (selFrameId) {
         const wireBtn = createEl('button', 'st-btn', 'Connect Wire');
@@ -3478,6 +3547,15 @@ export class RibcageStudioApp {
       );
       actions.appendChild(addChildBtn);
 
+      const addOpticalBtn = createEl('button', 'st-btn is-amber', '+ Optical');
+      addOpticalBtn.type = 'button';
+      addOpticalBtn.setAttribute('data-action', 'add-optical-frame');
+      addOpticalBtn.title = `Add REP-103 optical TF frame (${item.name}.optical, RPY -90°/0°/-90°)`;
+      addOpticalBtn.addEventListener('click', () =>
+        this.handleAddOpticalFrame(item.name, frameRigPath),
+      );
+      actions.appendChild(addOpticalBtn);
+
       if (selFrameId) {
         const wireBtn = createEl('button', 'st-btn', 'Connect Wire');
         wireBtn.type = 'button';
@@ -3522,6 +3600,15 @@ export class RibcageStudioApp {
         this.handleAddCustomFrame(sel.name, hostRigPath, { focusInlineName: true }),
       );
       hostActions.appendChild(addTfBtn);
+
+      const addOpticalBtn = createEl('button', 'st-btn is-amber', '+ Optical');
+      addOpticalBtn.type = 'button';
+      addOpticalBtn.setAttribute('data-action', 'add-optical-frame');
+      addOpticalBtn.title = `Add REP-103 optical TF frame (${sel.name}.optical, RPY -90°/0°/-90°)`;
+      addOpticalBtn.addEventListener('click', () =>
+        this.handleAddOpticalFrame(sel.name, hostRigPath),
+      );
+      hostActions.appendChild(addOpticalBtn);
 
       if (hostLinkFrameId) {
         const wireBtn = createEl('button', 'st-btn', 'Connect Wire');

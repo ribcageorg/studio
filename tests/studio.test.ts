@@ -24,13 +24,21 @@ import type { RigSpec, Vec3 } from '../src/spec/types';
 import { fetchStudioCatalog } from '../src/studio/catalog';
 import { aggregateComposedContract } from '../src/studio/contract';
 import { StudioHistory } from '../src/studio/history';
-import { generateRigPythonCode } from '../src/studio/pythonCodegen';
+import {
+  formatPythonTransformExpr,
+  generateRigPythonCode,
+  isOpticalRotationDeg,
+} from '../src/studio/pythonCodegen';
 import { RibcageStudioApp } from '../src/studio/StudioApp';
 import { restyleRotateGizmo, STUDIO_CATALOG_MIME, StudioViewport } from '../src/studio/StudioViewport';
 import {
   addCustomFrame,
+  addOpticalFrame,
+  addOpticalFrameAtPath,
   attachSubRig,
   getValidParentsForFrame,
+  OPTICAL_FRAME_RPY_DEG,
+  OPTICAL_FRAME_XYZ,
   removeCustomFrame,
   removeMount,
   resolveActiveMountForSelection,
@@ -317,6 +325,54 @@ describe('Studio custom TF frames, cycle-safe reparenting & child mount inherita
     // Removing mount cleans up mounts & links
     const step6 = removeMount(step5, 'lidar');
     expect(step6.mounts).toHaveLength(0);
+  });
+
+  it('creates REP-103 optical TF frames with <parent>.optical naming, deduplication, and nested rig path support (#468)', () => {
+    const go2 = loadCatalogSpecFromDisk('go2_webrtc.rig.json');
+    const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+
+    // First optical frame on `front_camera`
+    const opt1 = addOpticalFrame(go2, { parent: 'front_camera' });
+    expect(opt1.frame).toEqual({
+      name: 'front_camera.optical',
+      parent: 'front_camera',
+      xyz: [...OPTICAL_FRAME_XYZ],
+      rpy_deg: [...OPTICAL_FRAME_RPY_DEG],
+    });
+    expect(opt1.frame.xyz).toEqual([0, 0, 0]);
+    expect(opt1.frame.rpy_deg).toEqual([-90, 0, -90]);
+
+    // Deduplicates cleanly as <parent>.optical_2, <parent>.optical_3
+    const opt2 = addOpticalFrame(opt1.spec, { parent: 'front_camera' });
+    expect(opt2.frame.name).toBe('front_camera.optical_2');
+    expect(opt2.frame.parent).toBe('front_camera');
+    expect(opt2.frame.xyz).toEqual([0, 0, 0]);
+    expect(opt2.frame.rpy_deg).toEqual([-90, 0, -90]);
+
+    const opt3 = addOpticalFrame(opt2.spec, { parent: 'front_camera' });
+    expect(opt3.frame.name).toBe('front_camera.optical_3');
+
+    // Falls back to root_link if parent is unknown
+    const fallback = addOpticalFrame(go2, { parent: 'nonexistent_link' });
+    expect(fallback.frame.parent).toBe(go2.root_link);
+    expect(fallback.frame.name).toBe(`${go2.root_link}.optical`);
+
+    // Works on nested mounted sub-rigs via addOpticalFrameAtPath
+    const mounted = attachSubRig(go2, mid360, {
+      name: 'lidar',
+      parent: 'front_camera',
+      xyz: [0, 0, 0.05],
+      rpy_deg: [0, 0, 0],
+    }).spec;
+    const nestedOpt = addOpticalFrameAtPath(mounted, ['lidar'], { parent: 'mid360_base' });
+    expect(nestedOpt.frame).toEqual({
+      name: 'mid360_base.optical',
+      parent: 'mid360_base',
+      xyz: [0, 0, 0],
+      rpy_deg: [-90, 0, -90],
+    });
+    expect(nestedOpt.spec.mounts[0]!.rig.frames).toEqual([nestedOpt.frame]);
+    expect(nestedOpt.spec.frames).toEqual([]);
   });
 });
 
@@ -801,6 +857,104 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(composedCode).toContain('arm_2 = rc.Rig.from_urdf(robots.piper)');
     expect(composedCode).toContain('rig.attach(lidar_1, parent="body", name="lidar"');
     expect(composedCode).toContain('rig.attach(arm_2, parent="body", name="arm"');
+  });
+
+  it('emits idiomatic .add_optical_frame() and Transform.optical() in Python codegen (#468)', () => {
+    const go2 = loadCatalogSpecFromDisk('go2_webrtc.rig.json');
+    const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+
+    // 1. Default <parent>.optical emits .frame(parent).add_optical_frame() with NO Transform import
+    const withOpt = addOpticalFrame(go2, { parent: 'front_camera' }).spec;
+    const code1 = generateRigPythonCode(withOpt);
+    expect(code1).toContain('rig.frame("front_camera").add_optical_frame()');
+    expect(code1).not.toContain('from ribcage.msgs import Transform');
+    expect(code1).not.toContain('.add_optical(');
+    expect(code1).not.toContain('rig.add_frame("front_camera.optical"');
+
+    // 2. Deduplicated <parent>.optical_2 emits .frame(parent).add_optical_frame(name="optical_2") without Transform import
+    const withOpt2 = addOpticalFrame(withOpt, { parent: 'front_camera' }).spec;
+    const code2 = generateRigPythonCode(withOpt2);
+    expect(code2).toContain('rig.frame("front_camera").add_optical_frame()');
+    expect(code2).toContain('rig.frame("front_camera").add_optical_frame(name="optical_2")');
+    expect(code2).not.toContain('from ribcage.msgs import Transform');
+
+    // 3. Arbitrary non-prefixed optical frame and dotted suffix fall back to add_frame(..., transform=Transform.optical())
+    const withCustomNamed = addCustomFrame(go2, {
+      name: 'cam_optical',
+      parent: 'front_camera',
+      xyz: [0, 0, 0],
+      rpy_deg: [-90, 0, -90],
+    }).spec;
+    const withDottedSuffix = addCustomFrame(withCustomNamed, {
+      name: 'front_camera.sub.optical',
+      parent: 'front_camera',
+      xyz: [0, 0, 0],
+      rpy_deg: [-90, 0, -90],
+    }).spec;
+    const codeCustom = generateRigPythonCode(withDottedSuffix);
+    expect(codeCustom).toContain('from ribcage.msgs import Transform');
+    expect(codeCustom).toContain(
+      'rig.add_frame("cam_optical", parent="front_camera", transform=Transform.optical())',
+    );
+    expect(codeCustom).toContain(
+      'rig.add_frame("front_camera.sub.optical", parent="front_camera", transform=Transform.optical())',
+    );
+
+    // 4. Non-zero translation or non-optical rotation stays on add_frame(...)
+    const withTranslatedOpt = addCustomFrame(go2, {
+      name: 'front_camera.optical',
+      parent: 'front_camera',
+      xyz: [0.05, 0, 0],
+      rpy_deg: [-90, 0, -90],
+    }).spec;
+    const codeTranslated = generateRigPythonCode(withTranslatedOpt);
+    expect(codeTranslated).toContain('from ribcage.msgs import Transform');
+    expect(codeTranslated).toContain(
+      'rig.add_frame("front_camera.optical", parent="front_camera", transform=Transform.from_xyz(x=0.05) * Transform.optical())',
+    );
+
+    const withNonOptical = addCustomFrame(go2, {
+      name: 'front_camera.optical',
+      parent: 'front_camera',
+      xyz: [0, 0, 0],
+      rpy_deg: [-90.02, 0, -90],
+    }).spec;
+    const codeNonOptical = generateRigPythonCode(withNonOptical);
+    expect(codeNonOptical).toContain('from ribcage.msgs import Transform');
+    expect(codeNonOptical).toContain(
+      'rig.add_frame("front_camera.optical", parent="front_camera", transform=Transform.from_rpy(roll=-90.02, yaw=-90.0, degrees=True))',
+    );
+
+    // 5. Floating-point tolerance, 360° angle wrap, and Euler dual [90, 180, 90] all match optical rotation
+    expect(isOpticalRotationDeg([-90, 0, -90])).toBe(true);
+    expect(isOpticalRotationDeg([-90.0004, 0.0002, -89.9996])).toBe(true);
+    expect(isOpticalRotationDeg([270, 0, 270])).toBe(true);
+    expect(isOpticalRotationDeg([90, 180, 90])).toBe(true);
+    expect(isOpticalRotationDeg([-90, 0, -89.99])).toBe(false);
+    expect(formatPythonTransformExpr([0, 0, 0], [-90, 0, -90])).toBe('Transform.optical()');
+
+    const withJitter = addCustomFrame(go2, {
+      name: 'front_camera.optical',
+      parent: 'front_camera',
+      xyz: [1e-7, -5e-7, 2e-7],
+      rpy_deg: [270.0003, -0.0002, -89.9997],
+    }).spec;
+    const codeJitter = generateRigPythonCode(withJitter);
+    expect(codeJitter).toContain('rig.frame("front_camera").add_optical_frame()');
+    expect(codeJitter).not.toContain('from ribcage.msgs import Transform');
+
+    // 6. Nested mounted sub-rig emits childVar.frame(...).add_optical_frame()
+    const mounted = attachSubRig(go2, mid360, {
+      name: 'lidar',
+      parent: 'front_camera',
+      xyz: [0, 0, 0],
+      rpy_deg: [0, 0, 0],
+    }).spec;
+    const nestedOpt = addOpticalFrameAtPath(mounted, ['lidar'], { parent: 'mid360_base' }).spec;
+    const nestedCode = generateRigPythonCode(nestedOpt);
+    expect(nestedCode).toContain('lidar_1 = Mid360()');
+    expect(nestedCode).toContain('lidar_1.frame("mid360_base").add_optical_frame()');
+    expect(nestedCode).not.toContain('from ribcage.msgs import Transform');
   });
 });
 
@@ -2627,6 +2781,118 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     await flushStudioAsync();
     expect(app.getFloorItems().length).toBe(1);
     expect(app.getSpec()?.mounts.length).toBe(1);
+
+    app.destroy();
+    rootEl.remove();
+  });
+
+  it('wires 1-click + Optical preset in TF tree & inspector with selection, deduplication, and undo/redo (#468)', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      links: ['base', 'front_camera'],
+      base: {
+        kind: 'primitives',
+        links: ['base', 'front_camera'],
+        bodies: [
+          { name: 'body', link: 'base', shape: { kind: 'box', size: [0.4, 0.2, 0.1] } },
+          { name: 'cam', link: 'front_camera', shape: { kind: 'box', size: [0.04, 0.06, 0.04] } },
+        ],
+        joints: [
+          {
+            name: 'front_cam_joint',
+            parent: 'base',
+            child: 'front_camera',
+            joint_type: 'fixed',
+            xyz: [0.2, 0, 0.05],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const app = new RibcageStudioApp(rootEl, { initialTheme: 'dark' });
+    await flushStudioAsync();
+
+    const appInternal = app as unknown as {
+      spec: RigSpec | null;
+      select: (sel: unknown) => void;
+      viewport: {
+        setSpec: (s: RigSpec, opts?: { selection?: null }) => Promise<void>;
+      };
+    };
+
+    appInternal.spec = structuredClone(spec);
+    await appInternal.viewport.setSpec(appInternal.spec, { selection: null });
+    appInternal.select(null);
+
+    // Switch left pane to Hierarchy / TF Tree tab
+    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
+      (b) => b.textContent?.includes('Hierarchy'),
+    )!;
+    hierarchyTab.click();
+
+    // When nothing is selected: TF tree + Optical button is disabled (matching + TF Frame)
+    const treeOpticalDisabled = rootEl.querySelector<HTMLButtonElement>(
+      '.studio-tree-controls button[data-action="add-optical-frame"]',
+    );
+    expect(treeOpticalDisabled).not.toBeNull();
+    expect(treeOpticalDisabled!.disabled).toBe(true);
+
+    // Inspector idle card still offers + Optical targeting root_link
+    const idleOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
+      '.studio-inspector-stack button[data-action="add-optical-frame"]',
+    );
+    expect(idleOpticalBtn).not.toBeNull();
+    expect(idleOpticalBtn!.textContent).toBe('+ Optical');
+
+    // Select `front_camera` link -> TF tree + Optical is enabled
+    appInternal.select({ kind: 'link', name: 'front_camera' });
+    const treeOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
+      '.studio-tree-controls button[data-action="add-optical-frame"]',
+    )!;
+    expect(treeOpticalBtn.disabled).toBe(false);
+
+    // Click + Optical -> creates front_camera.optical ([0,0,0], [-90,0,-90]) and selects it
+    treeOpticalBtn.click();
+    expect(app.getSpec()!.frames).toEqual([
+      {
+        name: 'front_camera.optical',
+        parent: 'front_camera',
+        xyz: [0, 0, 0],
+        rpy_deg: [-90, 0, -90],
+      },
+    ]);
+    expect(app.getSelection()).toEqual({ kind: 'frame', name: 'front_camera.optical' });
+
+    // Re-select `front_camera` and click Inspector + Optical -> deduplicates as front_camera.optical_2
+    appInternal.select({ kind: 'link', name: 'front_camera' });
+    const inspectorOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
+      '.studio-inspector-stack button[data-action="add-optical-frame"]',
+    )!;
+    inspectorOpticalBtn.click();
+    expect(app.getSpec()!.frames.map((f) => f.name)).toEqual([
+      'front_camera.optical',
+      'front_camera.optical_2',
+    ]);
+    expect(app.getSelection()).toEqual({ kind: 'frame', name: 'front_camera.optical_2' });
+
+    // Undo / Redo works cleanly
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getSpec()!.frames.map((f) => f.name)).toEqual(['front_camera.optical']);
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getSpec()!.frames).toEqual([]);
+    await app.handleRedo();
+    await flushStudioAsync();
+    expect(app.getSpec()!.frames.map((f) => f.name)).toEqual(['front_camera.optical']);
 
     app.destroy();
     rootEl.remove();

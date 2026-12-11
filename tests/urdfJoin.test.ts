@@ -3,7 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { parseRigSpecJson, resolveAssetUrl, serializeRigSpecJson } from '../src/spec/loader';
-import { addCustomFrameAtPath, attachSubRigAtPath } from '../src/studio/state';
+import { addCustomFrameAtPath, addOpticalFrameAtPath, attachSubRigAtPath } from '../src/studio/state';
 import type { RigSpec } from '../src/spec/types';
 import {
   applyMeshExportFormat,
@@ -1652,5 +1652,70 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     expect(zipFiles.get(`${joined.robotName}/${duckRef.archivePath}`)).toEqual(duckFootBytes);
     const bhlRef = joined.meshes.find((m) => m.url === bhlPelvisUrl)!;
     expect(zipFiles.get(`${joined.robotName}/${bhlRef.archivePath}`)).toEqual(bhlPelvisBytes);
+  });
+
+  it('exports + Optical TF frames as <link> + fixed <joint> with REP-103 optical rpy in Joined URDF (#468)', async () => {
+    const { fetchImpl } = createDiskCatalogFetch();
+    const catalog = await fetchStudioCatalog({
+      fetchImpl,
+      apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
+      staticUrl: `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+    });
+    const go2Entry = catalog.entries.find((e) => e.id === 'go2_webrtc')!;
+    const mid360Entry = catalog.entries.find((e) => e.id === 'mid360')!;
+
+    const go2Spec = await loadCatalogEntrySpec(catalog, go2Entry, { fetchImpl });
+    const mid360Spec = await loadCatalogEntrySpec(catalog, mid360Entry, { fetchImpl });
+
+    const step1 = addOpticalFrameAtPath(go2Spec, [], { parent: 'front_camera' });
+    const step2 = attachSubRigAtPath(step1.spec, [], mid360Spec, {
+      name: 'lidar',
+      parent: 'front_camera',
+      xyz: [0, 0, 0.05],
+      rpy_deg: [0, 0, 0],
+    });
+    const step3 = addOpticalFrameAtPath(step2.spec, ['lidar'], { parent: 'mid360_base' });
+
+    const joined = await composeJoinedUrdfForSpec(step3.spec, {
+      catalog,
+      fetchImpl,
+      robotName: 'go2_optical_test',
+    });
+
+    const robot = parseUrdfXml(joined.urdfXml);
+    const links = getChildrenByTag(robot, 'link');
+    const joints = getChildrenByTag(robot, 'joint');
+
+    // Root rig optical frame: front_camera -> front_camera.optical
+    expect(links.some((l) => l.attrs.name === 'front_camera.optical')).toBe(true);
+    const rootOptJoint = joints.find(
+      (j) => j.children.find((c) => c.tag === 'child')?.attrs.link === 'front_camera.optical',
+    );
+    expect(rootOptJoint).toBeDefined();
+    expect(rootOptJoint!.attrs.type).toBe('fixed');
+    expect(rootOptJoint!.children.find((c) => c.tag === 'parent')?.attrs.link).toBe('front_camera');
+    const rootOrigin = rootOptJoint!.children.find((c) => c.tag === 'origin')!;
+    expect(rootOrigin.attrs.xyz).toBe('0 0 0');
+    const rootRpy = rootOrigin.attrs.rpy!.split(/\s+/).map(Number);
+    expect(rootRpy[0]).toBeCloseTo(-Math.PI / 2, 6);
+    expect(rootRpy[1]).toBeCloseTo(0, 6);
+    expect(rootRpy[2]).toBeCloseTo(-Math.PI / 2, 6);
+
+    // Mounted sub-rig optical frame: lidar__mid360_base -> lidar__mid360_base.optical
+    expect(links.some((l) => l.attrs.name === 'lidar__mid360_base.optical')).toBe(true);
+    const nestedOptJoint = joints.find(
+      (j) => j.children.find((c) => c.tag === 'child')?.attrs.link === 'lidar__mid360_base.optical',
+    );
+    expect(nestedOptJoint).toBeDefined();
+    expect(nestedOptJoint!.attrs.type).toBe('fixed');
+    expect(nestedOptJoint!.children.find((c) => c.tag === 'parent')?.attrs.link).toBe(
+      'lidar__mid360_base',
+    );
+    const nestedOrigin = nestedOptJoint!.children.find((c) => c.tag === 'origin')!;
+    expect(nestedOrigin.attrs.xyz).toBe('0 0 0');
+    const nestedRpy = nestedOrigin.attrs.rpy!.split(/\s+/).map(Number);
+    expect(nestedRpy[0]).toBeCloseTo(-Math.PI / 2, 6);
+    expect(nestedRpy[1]).toBeCloseTo(0, 6);
+    expect(nestedRpy[2]).toBeCloseTo(-Math.PI / 2, 6);
   });
 });

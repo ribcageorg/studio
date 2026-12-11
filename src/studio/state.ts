@@ -199,6 +199,9 @@ export function generateUniqueMountName(spec: RigSpec, baseName: string): string
   return `${cleanBase}_${i}`;
 }
 
+export const OPTICAL_FRAME_XYZ: Readonly<Vec3> = [0, 0, 0];
+export const OPTICAL_FRAME_RPY_DEG: Readonly<Vec3> = [-90, 0, -90];
+
 export function addCustomFrame(
   spec: RigSpec,
   options: {
@@ -224,6 +227,23 @@ export function addCustomFrame(
   next.frames.push(frame);
   next.links = collectRigLinks(next);
   return { spec: next, frame };
+}
+
+export function addOpticalFrame(
+  spec: RigSpec,
+  options: {
+    parent: string;
+    name?: string;
+  },
+): { spec: RigSpec; frame: RigFrame } {
+  const validParents = new Set(getAllConnectionPoints(spec));
+  const parent = validParents.has(options.parent) ? options.parent : spec.root_link;
+  return addCustomFrame(spec, {
+    name: options.name ?? `${parent}.optical`,
+    parent,
+    xyz: [...OPTICAL_FRAME_XYZ],
+    rpy_deg: [...OPTICAL_FRAME_RPY_DEG],
+  });
 }
 
 export function updateCustomFrame(
@@ -696,6 +716,25 @@ export function addCustomFrameAtPath(
     throw new Error(`Rig path "${rigPath.join('/')}" not found`);
   }
   const res = addCustomFrame(targetRig, options);
+  return {
+    spec: replaceRigSpecAtPath(root, rigPath, res.spec),
+    frame: res.frame,
+  };
+}
+
+export function addOpticalFrameAtPath(
+  root: RigSpec,
+  rigPath: readonly string[],
+  options: {
+    parent: string;
+    name?: string;
+  },
+): { spec: RigSpec; frame: RigFrame } {
+  const targetRig = getRigSpecAtPath(root, rigPath);
+  if (!targetRig) {
+    throw new Error(`Rig path "${rigPath.join('/')}" not found`);
+  }
+  const res = addOpticalFrame(targetRig, options);
   return {
     spec: replaceRigSpecAtPath(root, rigPath, res.spec),
     frame: res.frame,

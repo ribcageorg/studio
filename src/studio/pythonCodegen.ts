@@ -3,6 +3,7 @@ import type { CatalogEntry } from './catalog';
 
 const ZERO_EPS = 1e-6;
 const RPY_EPS = 1e-4;
+const OPTICAL_ANGLE_EPS_DEG = 1e-3;
 const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PY_IMPORT_SYMBOL_RE = /\bimport\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/;
@@ -174,6 +175,63 @@ function pyTupleStrings(items: readonly string[]): string {
   return parts.length === 1 ? `(${parts[0]},)` : `(${parts.join(', ')})`;
 }
 
+function angularDiffDeg(a: number, b: number): number {
+  const diff = ((((a - b) % 360) + 540) % 360) - 180;
+  return Math.abs(diff);
+}
+
+function isZeroTranslation(xyz: Readonly<Vec3>): boolean {
+  return (
+    Math.abs(xyz[0] ?? 0) <= ZERO_EPS &&
+    Math.abs(xyz[1] ?? 0) <= ZERO_EPS &&
+    Math.abs(xyz[2] ?? 0) <= ZERO_EPS
+  );
+}
+
+/**
+ * Checks whether an extrinsic XYZ (intrinsic ZYX) RPY rotation in degrees matches
+ * REP-103 `Transform.optical()` (`rpy_deg = [-90, 0, -90]`) within `1e-3` deg,
+ * accounting for 360° angle wrapping and Euler-angle duals (e.g. `[90, 180, 90]`).
+ */
+export function isOpticalRotationDeg(rpyDeg: Readonly<Vec3>): boolean {
+  const roll = rpyDeg[0] ?? 0;
+  const pitch = rpyDeg[1] ?? 0;
+  const yaw = rpyDeg[2] ?? 0;
+  if (
+    angularDiffDeg(roll, -90) <= OPTICAL_ANGLE_EPS_DEG &&
+    angularDiffDeg(pitch, 0) <= OPTICAL_ANGLE_EPS_DEG &&
+    angularDiffDeg(yaw, -90) <= OPTICAL_ANGLE_EPS_DEG
+  ) {
+    return true;
+  }
+
+  const halfRad = Math.PI / 360;
+  const cr = Math.cos(roll * halfRad);
+  const sr = Math.sin(roll * halfRad);
+  const cp = Math.cos(pitch * halfRad);
+  const sp = Math.sin(pitch * halfRad);
+  const cy = Math.cos(yaw * halfRad);
+  const sy = Math.sin(yaw * halfRad);
+
+  const qx = sr * cp * cy - cr * sp * sy;
+  const qy = cr * sp * cy + sr * cp * sy;
+  const qz = cr * cp * sy - sr * sp * cy;
+  const qw = cr * cp * cy + sr * sp * sy;
+
+  // Unit quaternion for Transform.optical(): Rz(-90°) * Rx(-90°) -> (-0.5, 0.5, -0.5, 0.5)
+  const dot = -0.5 * qx + 0.5 * qy - 0.5 * qz + 0.5 * qw;
+  const sign = dot < 0 ? -1 : 1;
+  const ox = -0.5 * sign;
+  const oy = 0.5 * sign;
+  const oz = -0.5 * sign;
+  const ow = 0.5 * sign;
+
+  const diffNorm = Math.hypot(qx - ox, qy - oy, qz - oz, qw - ow);
+  const sumNorm = Math.hypot(qx + ox, qy + oy, qz + oz, qw + ow);
+  const angleDeg = 4 * Math.atan2(diffNorm, sumNorm) * (180 / Math.PI);
+  return angleDeg <= OPTICAL_ANGLE_EPS_DEG;
+}
+
 export function formatPythonTransformExpr(
   xyz: Readonly<Vec3>,
   rpyDeg: Readonly<Vec3>,
@@ -187,22 +245,27 @@ export function formatPythonTransformExpr(
     }
   }
 
-  const rpyAxes = ['roll', 'pitch', 'yaw'] as const;
-  const rpyParts: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    const val = rpyDeg[i] ?? 0;
-    if (Math.abs(val) > ZERO_EPS) {
-      rpyParts.push(`${rpyAxes[i]}=${fmtNum(val)}`);
-    }
-  }
-
   const exprs: string[] = [];
   if (xyzParts.length > 0) {
     exprs.push(`Transform.from_xyz(${xyzParts.join(', ')})`);
   }
-  if (rpyParts.length > 0) {
-    exprs.push(`Transform.from_rpy(${rpyParts.join(', ')}, degrees=True)`);
+
+  if (isOpticalRotationDeg(rpyDeg)) {
+    exprs.push('Transform.optical()');
+  } else {
+    const rpyAxes = ['roll', 'pitch', 'yaw'] as const;
+    const rpyParts: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const val = rpyDeg[i] ?? 0;
+      if (Math.abs(val) > ZERO_EPS) {
+        rpyParts.push(`${rpyAxes[i]}=${fmtNum(val)}`);
+      }
+    }
+    if (rpyParts.length > 0) {
+      exprs.push(`Transform.from_rpy(${rpyParts.join(', ')}, degrees=True)`);
+    }
   }
+
   if (exprs.length === 0) return null;
   return exprs.join(' * ');
 }
@@ -537,6 +600,23 @@ function emitRigCode(
 
   // Emit custom TF frames
   for (const frame of spec.frames) {
+    if (isZeroTranslation(frame.xyz) && isOpticalRotationDeg(frame.rpy_deg)) {
+      const opticalPrefix = `${frame.parent}.`;
+      if (frame.name === `${opticalPrefix}optical`) {
+        lines.push(`${varName}.frame(${pyStr(frame.parent)}).add_optical_frame()`);
+        continue;
+      }
+      if (frame.name.startsWith(opticalPrefix)) {
+        const suffix = frame.name.slice(opticalPrefix.length);
+        if (suffix.length > 0 && !suffix.includes('.')) {
+          lines.push(
+            `${varName}.frame(${pyStr(frame.parent)}).add_optical_frame(name=${pyStr(suffix)})`,
+          );
+          continue;
+        }
+      }
+    }
+
     const tfExpr = formatPythonTransformExpr(frame.xyz, frame.rpy_deg);
     const fArgs = [pyStr(frame.name), `parent=${pyStr(frame.parent)}`];
     if (tfExpr) {

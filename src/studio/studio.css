@@ -681,8 +681,19 @@ body.is-catalog-dragging *,
 
 .studio-tree-controls {
   display: flex;
+  flex-direction: column;
   gap: 6px;
   margin-bottom: 8px;
+}
+
+.studio-tree-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.studio-tree-actions > .st-btn {
+  flex: 1 1 0;
+  justify-content: center;
 }
 
 .studio-search-input {
