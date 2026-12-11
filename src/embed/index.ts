@@ -28,6 +28,24 @@ import {
   type TfVisibilityMode,
   type WheelZoomMode,
 } from './RigViewerEmbed';
+import {
+  RibcageTerminal,
+  ansi256ToColor,
+  ansiColorToCss,
+  decodeLiteralAnsiEscapes,
+  isDefaultAnsiStyle,
+  normalizeEmbeddedTerminalText,
+  parseAnsiSgr,
+  parseTerminalThemeAttribute,
+  renderAnsiToFragment,
+  stripAnsi,
+  type AnsiColor,
+  type AnsiNamedColorIndex,
+  type AnsiSpan,
+  type AnsiStyle,
+  type RibcageTerminalOptions,
+  type TerminalThemeSetting,
+} from './TerminalEmbed';
 import { parseRigRenderStyle, type RigRenderStyle } from '../viewer/lineArt';
 import {
   computeFrameTransformsThree,
@@ -41,7 +59,7 @@ import {
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
 import '../styles/widgets.css';
 
-export type MountedWidgetInstance = RibcageRigViewer;
+export type MountedWidgetInstance = RibcageRigViewer | RibcageTerminal;
 
 const mountedInstances = new WeakMap<HTMLElement, MountedWidgetInstance>();
 
@@ -100,12 +118,134 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   return instance;
 }
 
+function mountTerminalElement(el: HTMLElement, opts?: RibcageTerminalOptions): RibcageTerminal {
+  const existing = mountedInstances.get(el);
+  if (existing instanceof RibcageTerminal) return existing;
+  const instance = new RibcageTerminal(el, opts);
+  mountedInstances.set(el, instance);
+  return instance;
+}
+
+function readAttrFromCandidates(
+  candidates: ReadonlyArray<HTMLElement | null | undefined>,
+  name: string,
+): string | undefined {
+  for (const el of candidates) {
+    const val = el?.getAttribute(name)?.trim();
+    if (val) return val;
+  }
+  return undefined;
+}
+
+function resolveAnsiCodeOuterTarget(el: HTMLElement): {
+  outer: HTMLElement;
+  codeEl: HTMLElement;
+} | null {
+  if (el.closest('.ribcage-terminal') || mountedInstances.has(el) || isWidgetMounted(el)) {
+    return null;
+  }
+
+  if (el.matches('code.language-ansi')) {
+    const pre = el.closest('pre');
+    if (!pre) return null;
+    const parent = pre.parentElement;
+    const isHighlightWrapper =
+      parent instanceof HTMLDivElement &&
+      (parent.classList.contains('highlight') || parent.classList.contains('language-ansi')) &&
+      parent.querySelectorAll('pre').length === 1;
+    const outer = isHighlightWrapper ? parent : pre;
+    if (outer.closest('.ribcage-terminal') || mountedInstances.has(outer) || isWidgetMounted(outer)) {
+      return null;
+    }
+    return { outer, codeEl: el };
+  }
+
+  if (el.matches('pre.language-ansi')) {
+    const codeEl = el.querySelector<HTMLElement>('code') ?? el;
+    const parent = el.parentElement;
+    const isHighlightWrapper =
+      parent instanceof HTMLDivElement &&
+      (parent.classList.contains('highlight') || parent.classList.contains('language-ansi')) &&
+      parent.querySelectorAll('pre').length === 1;
+    const outer = isHighlightWrapper ? parent : el;
+    if (outer.closest('.ribcage-terminal') || mountedInstances.has(outer) || isWidgetMounted(outer)) {
+      return null;
+    }
+    return { outer, codeEl };
+  }
+
+  if (el.matches('.language-ansi')) {
+    const codeEl =
+      el.querySelector<HTMLElement>('pre code') ?? el.querySelector<HTMLElement>('pre');
+    if (!codeEl) return null;
+    return { outer: el, codeEl };
+  }
+
+  return null;
+}
+
+function upgradeAnsiCodeBlock(
+  candidate: HTMLElement,
+  upgradedOuters: WeakSet<HTMLElement>,
+): RibcageTerminal | null {
+  const resolved = resolveAnsiCodeOuterTarget(candidate);
+  if (!resolved) return null;
+  const { outer, codeEl } = resolved;
+  if (upgradedOuters.has(outer)) return null;
+  const preEl = codeEl.closest('pre');
+
+  const rawText = normalizeEmbeddedTerminalText(codeEl.textContent ?? '');
+  const unescapeRaw = readAttrFromCandidates([outer, preEl, codeEl], 'data-unescape');
+  const shouldUnescape = unescapeRaw?.toLowerCase() !== 'false';
+  const content = shouldUnescape ? decodeLiteralAnsiEscapes(rawText) : rawText;
+
+  const filenameTitle = outer.querySelector<HTMLElement>('.filename')?.textContent?.trim();
+  const title = readAttrFromCandidates([outer, preEl, codeEl], 'data-title') ?? filenameTitle;
+  const command = readAttrFromCandidates([outer, preEl, codeEl], 'data-command');
+  const themeAttr = readAttrFromCandidates([outer, preEl, codeEl], 'data-theme');
+  const theme = parseTerminalThemeAttribute(themeAttr);
+
+  const opts: RibcageTerminalOptions = {
+    content,
+    unescapeLiteralEscapes: false,
+  };
+  if (title) opts.title = title;
+  if (command) opts.command = command;
+  if (theme) opts.theme = theme;
+
+  let hostEl: HTMLElement;
+  if (outer.parentNode) {
+    const doc = outer.ownerDocument ?? document;
+    hostEl = doc.createElement('div');
+    hostEl.className = 'ribcage-terminal';
+    if (outer.id) hostEl.id = outer.id;
+    if (title) hostEl.setAttribute('data-title', title);
+    if (command) hostEl.setAttribute('data-command', command);
+    if (themeAttr) hostEl.setAttribute('data-theme', themeAttr);
+    outer.replaceWith(hostEl);
+  } else if (outer.tagName === 'DIV') {
+    outer.classList.add('ribcage-terminal');
+    hostEl = outer;
+  } else {
+    return null;
+  }
+
+  upgradedOuters.add(outer);
+  return mountTerminalElement(hostEl, opts);
+}
+
 export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
   const mounted: MountedWidgetInstance[] = [];
 
   if (root instanceof HTMLElement) {
     if (root.matches('.ribcage-rig-viewer') && !mountedInstances.has(root) && !isWidgetMounted(root)) {
       mounted.push(mountViewerElement(root));
+    } else if (
+      root.matches('.ribcage-terminal') &&
+      !mountedInstances.has(root) &&
+      !isWidgetMounted(root)
+    ) {
+      mounted.push(mountTerminalElement(root));
     }
   }
 
@@ -114,6 +254,34 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
       mounted.push(mountViewerElement(el));
     }
   });
+
+  root.querySelectorAll<HTMLElement>('.ribcage-terminal').forEach((el) => {
+    if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
+      mounted.push(mountTerminalElement(el));
+    }
+  });
+
+  const ansiCandidates = new Set<HTMLElement>();
+  if (
+    root instanceof HTMLElement &&
+    (root.matches('.language-ansi') || root.matches('pre.language-ansi'))
+  ) {
+    ansiCandidates.add(root);
+  }
+  root
+    .querySelectorAll<HTMLElement>('.language-ansi, pre code.language-ansi')
+    .forEach((el) => ansiCandidates.add(el));
+
+  const upgradedOuters = new WeakSet<HTMLElement>();
+  for (const candidate of ansiCandidates) {
+    if (candidate !== root && !candidate.isConnected && root instanceof Node && !root.contains(candidate)) {
+      continue;
+    }
+    const instance = upgradeAnsiCodeBlock(candidate, upgradedOuters);
+    if (instance) {
+      mounted.push(instance);
+    }
+  }
 
   return mounted;
 }
@@ -150,7 +318,7 @@ export function startAutoMount(): void {
           if (node instanceof HTMLElement) {
             unmount(node);
             node
-              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer')
+              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-terminal')
               .forEach((child) => unmount(child));
           }
         }
@@ -168,6 +336,13 @@ export function startAutoMount(): void {
 
 export const RibcageWidgets = {
   RibcageRigViewer,
+  RibcageTerminal,
+  parseAnsiSgr,
+  stripAnsi,
+  ansi256ToColor,
+  ansiColorToCss,
+  renderAnsiToFragment,
+  parseTerminalThemeAttribute,
   mountAll,
   getInstance,
   unmount,
@@ -202,9 +377,23 @@ export type {
   CameraViewPreset,
   FloorGridStyle,
   TfVisibilityMode,
+  RibcageTerminalOptions,
+  TerminalThemeSetting,
+  AnsiColor,
+  AnsiNamedColorIndex,
+  AnsiSpan,
+  AnsiStyle,
 };
 export {
   RibcageRigViewer,
+  RibcageTerminal,
+  parseAnsiSgr,
+  stripAnsi,
+  ansi256ToColor,
+  ansiColorToCss,
+  isDefaultAnsiStyle,
+  renderAnsiToFragment,
+  parseTerminalThemeAttribute,
   DEFAULT_DRIVER_ENVS,
   parseCameraAttribute,
   parseCameraProjectionMode,

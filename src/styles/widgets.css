@@ -62,3 +62,223 @@
 .rc-status-msg.is-error {
   color: var(--rc-danger, rgb(248 113 113));
 }
+
+/* ============================================================================
+ * RibcageTerminal (.ribcage-terminal & upgraded fenced `ansi` code blocks)
+ * ============================================================================ */
+
+.ribcage-terminal {
+  --rc-term-bg: var(--rc-bg0, rgb(12 13 15));
+  --rc-term-header-bg: var(--rc-bg1, rgb(19 21 25));
+  --rc-term-border: var(--rc-border2, rgb(48 52 61));
+  --rc-term-border-subtle: var(--rc-border1, rgb(34 37 43));
+  --rc-term-fg: var(--rc-text1, rgb(236 235 230));
+  --rc-term-muted: var(--rc-text2, rgb(161 164 173));
+  --rc-term-subtle: var(--rc-text3, rgb(107 112 122));
+
+  /* 16-color ANSI palette mapped to canonical Ribcage semantic & data tokens */
+  --rc-term-ansi-0: var(--rc-bg3, rgb(35 39 46));
+  --rc-term-ansi-1: var(--rc-danger, rgb(248 113 113));
+  --rc-term-ansi-2: var(--rc-ok, rgb(74 222 128));
+  --rc-term-ansi-3: var(--rc-in, rgb(251 191 36));
+  --rc-term-ansi-4: var(--rc-axis-z, rgb(96 165 250));
+  --rc-term-ansi-5: var(--rc-tf, rgb(167 139 250));
+  --rc-term-ansi-6: var(--rc-out, rgb(45 212 191));
+  --rc-term-ansi-7: var(--rc-text2, rgb(161 164 173));
+
+  --rc-term-ansi-8: var(--rc-text3, rgb(107 112 122));
+  --rc-term-ansi-9: var(--rc-primary, rgb(255 107 53));
+  --rc-term-ansi-10: var(--rc-data-9, rgb(163 230 53));
+  --rc-term-ansi-11: var(--rc-data-10, rgb(251 146 60));
+  --rc-term-ansi-12: var(--rc-data-11, rgb(129 140 248));
+  --rc-term-ansi-13: var(--rc-data-6, rgb(244 114 182));
+  --rc-term-ansi-14: var(--rc-data-8, rgb(56 189 248));
+  --rc-term-ansi-15: var(--rc-text1, rgb(236 235 230));
+
+  box-sizing: border-box;
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--rc-term-border);
+  background: var(--rc-term-bg);
+  color: var(--rc-term-fg);
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace));
+  border-radius: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ribcage-terminal[data-theme='light'] {
+  --rc-term-bg: var(--rc-bg1, rgb(247 247 245));
+  --rc-term-header-bg: var(--rc-bg2, rgb(238 238 236));
+  --rc-term-border: var(--rc-border2, rgb(200 203 209));
+  --rc-term-border-subtle: var(--rc-border1, rgb(226 228 232));
+  --rc-term-ansi-0: var(--rc-text1, rgb(17 19 23));
+}
+
+.ribcage-terminal *,
+.ribcage-terminal *::before,
+.ribcage-terminal *::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+.ribcage-terminal .rc-term-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 5px 10px 5px 12px;
+  background: var(--rc-term-header-bg);
+  border-bottom: 1px solid var(--rc-term-border-subtle);
+}
+
+.ribcage-terminal .rc-term-header.is-compact {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 2;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border-bottom: 0;
+  pointer-events: none;
+}
+
+.ribcage-terminal .rc-term-header.is-compact .rc-term-actions {
+  pointer-events: auto;
+}
+
+.ribcage-terminal .rc-term-header.is-compact .rc-term-copy {
+  opacity: 0.78;
+  background: var(--rc-term-header-bg);
+}
+
+.ribcage-terminal:hover .rc-term-header.is-compact .rc-term-copy,
+.ribcage-terminal .rc-term-header.is-compact .rc-term-copy:hover,
+.ribcage-terminal .rc-term-header.is-compact .rc-term-copy:focus-visible,
+.ribcage-terminal .rc-term-header.is-compact .rc-term-copy.is-active {
+  opacity: 1;
+}
+
+.ribcage-terminal .rc-term-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ribcage-terminal .rc-term-meta[hidden],
+.ribcage-terminal .rc-term-title[hidden],
+.ribcage-terminal .rc-term-sep[hidden],
+.ribcage-terminal .rc-term-command[hidden],
+.ribcage-terminal .rc-term-status[hidden],
+.ribcage-terminal .rc-term-body[hidden] {
+  display: none;
+}
+
+.ribcage-terminal .rc-term-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rc-term-muted);
+  flex-shrink: 0;
+}
+
+.ribcage-terminal .rc-term-sep {
+  color: var(--rc-term-subtle);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.ribcage-terminal .rc-term-command {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--rc-term-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ribcage-terminal .rc-term-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ribcage-terminal .rc-term-copy {
+  min-width: 52px;
+  text-align: center;
+}
+
+.ribcage-terminal .rc-term-copy:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ribcage-terminal .rc-term-status {
+  padding: 14px 16px;
+  font-size: 12px;
+}
+
+.ribcage-terminal .rc-term-body {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rc-border2, rgb(48 52 61)) transparent;
+}
+
+.ribcage-terminal .rc-term-pre {
+  margin: 0;
+  padding: 14px 16px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 4;
+  white-space: pre;
+  overflow: visible;
+  font-variant-ligatures: none;
+}
+
+.ribcage-terminal.is-compact .rc-term-pre {
+  padding-right: 76px;
+}
+
+.ribcage-terminal .rc-term-code {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: inherit;
+}
+
+.ribcage-terminal .rc-term-span.is-bold {
+  font-weight: 600;
+}
+
+.ribcage-terminal .rc-term-span.is-dim {
+  opacity: 0.62;
+}
+
+.ribcage-terminal .rc-term-span.is-italic {
+  font-style: italic;
+}
+
+.ribcage-terminal .rc-term-span.is-underline {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
