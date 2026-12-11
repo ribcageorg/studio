@@ -49,6 +49,7 @@ if (rootEl) {
     initialTheme,
     initialPreset: params.get('preset'),
     initialRigId: params.get('rig'),
+    initialRigUrl: params.get('spec'),
     initialExploded,
     initialModal,
     initialTab,

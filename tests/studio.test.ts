@@ -854,6 +854,7 @@ async function flushStudioAsync(): Promise<void> {
 describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Redo (#8042, #8067)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.removeItem('ribcage.studio.lastBuild.v1');
     document.body.innerHTML = '';
   });
 

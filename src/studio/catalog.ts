@@ -34,17 +34,23 @@ export interface CatalogEntry {
   urdf_manifest?: string;
   python_attr?: string;
   urdf_source?: CatalogUrdfSource;
+  is_target?: boolean;
 }
 
 export interface CatalogDocument {
   schema_version: string;
   entries: CatalogEntry[];
+  target_rig?: string | null;
+  targetRigId?: string | null;
+  default_rig?: string | null;
+  defaultRigId?: string | null;
 }
 
 export interface LoadedCatalog {
   source: 'api' | 'remote' | 'static';
   baseUrl: string;
   entries: CatalogEntry[];
+  targetRigId?: string | null;
 }
 
 export type CoreCatalogCategory =
@@ -271,12 +277,17 @@ export async function fetchStudioCatalog(options?: {
       if (isValidCatalogDoc(data) && data.entries.length > 0) {
         const base = apiRes.url || apiUrl;
         const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+        const targetRigId =
+          [data.target_rig, data.targetRigId, data.default_rig, data.defaultRigId].find(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0,
+          ) ?? null;
         return {
           source: 'api',
           baseUrl: normalizedBase,
           entries: data.entries.map((entry) =>
             resolveCatalogEntryUrdfAssets(entry, normalizedBase),
           ),
+          ...(targetRigId ? { targetRigId } : {}),
         };
       }
     }

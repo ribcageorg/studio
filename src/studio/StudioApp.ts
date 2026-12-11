@@ -1,5 +1,11 @@
 import { threeMatrixToRosTransform } from '../spec/coords';
-import { parseRigSpecJson, serializeRigSpecJson } from '../spec/loader';
+import {
+  loadRigSpec,
+  parseRigSpecJson,
+  resolveAssetUrl,
+  serializeRigSpecJson,
+  validateRigSpec,
+} from '../spec/loader';
 import type { RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
 import {
   applyMeshExportFormat,
@@ -10,6 +16,12 @@ import {
 import { bundleJoinedUrdfZip } from '../spec/zipWriter';
 import { createEl } from '../shared/dom';
 import { applyThemeTokens } from '../shared/theme';
+import {
+  BuildPersistenceController,
+  loadPersistedRigBuild,
+  rehydratePersistedRigSpec,
+  resolveApiTargetEntry,
+} from './buildPersistence';
 import {
   CatalogSpecLoader,
   computeCatalogCategoryPills,
@@ -76,6 +88,8 @@ type ModalMode = 'import' | 'export' | 'urdf' | 'python' | null;
 
 export interface StudioAppOptions {
   initialTheme?: ThemeMode;
+  initialSpec?: RigSpec | null;
+  initialRigUrl?: string | null;
   initialPreset?: string | null;
   initialRigId?: string | null;
   initialExploded?: boolean;
@@ -180,6 +194,8 @@ export class RibcageStudioApp {
   private pointerCatalogDrag: ActivePointerCatalogDrag | null = null;
   private destroyed = false;
   private readonly catalogLoader: CatalogSpecLoader;
+  private readonly buildPersistence: BuildPersistenceController;
+  private restoreBannerText = '';
   private readonly loadingCatalogIds = new Map<
     string,
     { bannerText: string; cardLabel: string; loaded: number; total: number }
@@ -244,6 +260,9 @@ export class RibcageStudioApp {
     this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
     this.catalogCategory = options.initialCatalogCategory?.trim().toLowerCase() || 'all';
     this.catalogLoader = new CatalogSpecLoader({ fetchImpl: options.fetchImpl });
+    this.buildPersistence = new BuildPersistenceController({
+      getBaseUrl: () => this.catalog?.baseUrl,
+    });
 
     this.applyTheme(this.theme);
     this.buildShell();
@@ -568,20 +587,115 @@ export class RibcageStudioApp {
 
     this.renderLeftPane();
 
-    // Determine initial rig load
-    const preset = this.options.initialPreset?.toLowerCase();
-    if (preset === 'go2_demo') {
+    // Determine initial rig load:
+    // 1. Explicit overrides (`initialSpec`, `initialRigUrl` / `?spec=`, `initialPreset` / `?preset=`,
+    //    `initialRigId` / `?rig=`, or local `ribcage studio <path>` target rig) take precedence
+    //    and never clobber localStorage until the user edits.
+    // 2. Otherwise restore the last persisted build from localStorage (with remote URDF re-hydration).
+    // 3. Fall back to the default starter rig (`go2_webrtc_mid360` -> first catalog entry).
+    const loadDefaultStartupRig = async (): Promise<void> => {
+      if (!this.catalog || this.destroyed) return;
+      const defaultEntry =
+        this.catalog.entries.find((e) => e.id === 'go2_webrtc_mid360') ??
+        this.catalog.entries.find((e) => e.python_attr === 'go2_webrtc_mid360') ??
+        this.catalog.entries[0];
+      if (defaultEntry) {
+        await this.loadCatalogEntryAsBase(defaultEntry, {
+          silent: true,
+          recordHistory: false,
+          persist: false,
+        });
+      }
+    };
+
+    const preset = this.options.initialPreset?.trim().toLowerCase();
+    const explicitRigId = this.options.initialRigId?.trim();
+    const explicitRigUrl = this.options.initialRigUrl?.trim();
+    const apiTargetEntry = resolveApiTargetEntry(this.catalog);
+
+    if (this.options.initialSpec) {
+      try {
+        const validated = validateRigSpec(
+          structuredClone(this.options.initialSpec),
+          'rig',
+          this.catalog.baseUrl,
+        );
+        await this.applyRestoredOrOverrideSpec(validated);
+      } catch (err) {
+        this.showToast(
+          `Invalid initial spec: ${err instanceof Error ? err.message : String(err)}`,
+          { variant: 'error', durationMs: 4500 },
+        );
+        await loadDefaultStartupRig();
+      }
+    } else if (explicitRigUrl) {
+      try {
+        let loadedSpec: RigSpec;
+        if (explicitRigUrl.startsWith('{')) {
+          loadedSpec = parseRigSpecJson(explicitRigUrl, this.catalog.baseUrl);
+        } else {
+          const resolvedUrl = resolveAssetUrl(explicitRigUrl, this.catalog.baseUrl);
+          loadedSpec = (
+            await loadRigSpec(resolvedUrl, {
+              baseUrl: resolvedUrl,
+              fetchImpl: this.options.fetchImpl,
+            })
+          ).spec;
+        }
+        await this.applyRestoredOrOverrideSpec(loadedSpec);
+      } catch (err) {
+        this.showToast(
+          `Error loading spec "${explicitRigUrl}": ${err instanceof Error ? err.message : String(err)}`,
+          { variant: 'error', durationMs: 4500 },
+        );
+        await loadDefaultStartupRig();
+      }
+    } else if (preset === 'go2_demo') {
       await this.loadGo2DemoComposition();
-    } else {
-      const requestedId = this.options.initialRigId || 'go2_webrtc_mid360';
+    } else if (explicitRigId) {
       const entry =
-        this.catalog.entries.find((e) => e.id === requestedId) ??
-        this.catalog.entries.find((e) => e.python_attr === requestedId) ??
+        this.catalog.entries.find((e) => e.id === explicitRigId) ??
+        this.catalog.entries.find((e) => e.python_attr === explicitRigId) ??
         this.catalog.entries[0];
       if (entry) {
-        await this.loadCatalogEntryAsBase(entry, { silent: true, recordHistory: false });
+        await this.loadCatalogEntryAsBase(entry, {
+          silent: true,
+          recordHistory: false,
+          persist: false,
+        });
+      }
+    } else if (apiTargetEntry) {
+      await this.loadCatalogEntryAsBase(apiTargetEntry, {
+        silent: true,
+        recordHistory: false,
+        persist: false,
+      });
+    } else {
+      const persisted = loadPersistedRigBuild({ baseUrl: this.catalog.baseUrl });
+      if (persisted.status === 'ok') {
+        try {
+          const { warnings } = await this.applyRestoredOrOverrideSpec(persisted.build.spec, {
+            showRestoreProgress: true,
+          });
+          if (!this.destroyed && this.spec) {
+            if (warnings.length > 0) {
+              const failedNames = warnings.map((w) => w.rigName).join(', ');
+              this.showToast(
+                `Restored last build: ${this.spec.name} (offline URDF unavailable: ${failedNames})`,
+                { variant: 'error', durationMs: 4500 },
+              );
+            } else {
+              this.showToast(`Restored last build: ${this.spec.name}`);
+            }
+          }
+        } catch {
+          await loadDefaultStartupRig();
+        }
+      } else {
+        await loadDefaultStartupRig();
       }
     }
+    if (this.destroyed) return;
     this.history.clear();
     this.syncToolbarButtons();
 
@@ -740,7 +854,7 @@ export class RibcageStudioApp {
   }
 
   private syncStatusBanner(): void {
-    let activeMessage = '';
+    let activeMessage = this.restoreBannerText;
     for (const state of this.loadingCatalogIds.values()) {
       if (state.bannerText) {
         activeMessage = state.bannerText;
@@ -755,13 +869,71 @@ export class RibcageStudioApp {
     }
   }
 
+  private async applyRestoredOrOverrideSpec(
+    rawSpec: RigSpec,
+    opts?: { showRestoreProgress?: boolean },
+  ): Promise<{ warnings: Array<{ rigName: string; mountPath: string[]; reason: string }> }> {
+    const seq = ++this.baseLoadSeq;
+    let rehydratedSpec = rawSpec;
+    let warnings: Array<{ rigName: string; mountPath: string[]; reason: string }> = [];
+
+    try {
+      const rehydrated = await rehydratePersistedRigSpec(rawSpec, {
+        catalog: this.catalog,
+        catalogLoader: this.catalogLoader,
+        fetchImpl: this.options.fetchImpl,
+        onProgress: opts?.showRestoreProgress
+          ? (rigName, loaded, total, label) => {
+              if (this.destroyed) return;
+              this.restoreBannerText =
+                total > 0
+                  ? `Restoring ${rigName} (${loaded}/${total}) — ${label}`
+                  : `Restoring ${rigName} — ${label}`;
+              this.syncStatusBanner();
+            }
+          : undefined,
+      });
+      rehydratedSpec = rehydrated.spec;
+      warnings = rehydrated.warnings;
+    } finally {
+      if (this.restoreBannerText) {
+        this.restoreBannerText = '';
+        this.syncStatusBanner();
+      }
+    }
+
+    if (this.destroyed || seq !== this.baseLoadSeq) {
+      return { warnings };
+    }
+
+    this.spec = rehydratedSpec;
+    this.selection = null;
+    this.inspectorError = null;
+    this.updateRigBadge();
+    await this.viewport.setSpec(this.spec, {
+      selection: this.selection,
+      resetCamera: true,
+    });
+    if (this.destroyed) return { warnings };
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+    return { warnings };
+  }
+
   private async loadGo2DemoComposition(): Promise<void> {
     if (!this.catalog) return;
     const go2Entry = this.catalog.entries.find((e) => e.id === 'go2_webrtc');
     const midEntry = this.catalog.entries.find((e) => e.id === 'mid360');
     if (!go2Entry || !midEntry) {
       const fallback = this.catalog.entries[0];
-      if (fallback) await this.loadCatalogEntryAsBase(fallback, { silent: true });
+      if (fallback) {
+        await this.loadCatalogEntryAsBase(fallback, {
+          silent: true,
+          recordHistory: false,
+          persist: false,
+        });
+      }
       return;
     }
 
@@ -798,7 +970,7 @@ export class RibcageStudioApp {
 
   private async loadCatalogEntryAsBase(
     entry: CatalogEntry,
-    opts?: { silent?: boolean; recordHistory?: boolean },
+    opts?: { silent?: boolean; recordHistory?: boolean; persist?: boolean },
   ): Promise<void> {
     if (!this.catalog) return;
     const seq = ++this.baseLoadSeq;
@@ -806,13 +978,16 @@ export class RibcageStudioApp {
       const loadedSpec = await this.fetchCatalogEntrySpecWithStatus(entry, {
         showBanner: !opts?.silent || isLazyCatalogEntry(entry),
       });
-      if (seq !== this.baseLoadSeq) {
+      if (seq !== this.baseLoadSeq || this.destroyed) {
         return;
       }
       if (opts?.recordHistory !== false) {
         this.recordHistoryCheckpoint();
       }
       this.spec = loadedSpec;
+      if (opts?.persist !== false) {
+        this.buildPersistence.saveNow(this.spec);
+      }
       this.inspectorError = null;
       this.selection = null;
       this.updateRigBadge();
@@ -898,6 +1073,7 @@ export class RibcageStudioApp {
 
       this.recordHistoryCheckpoint();
       this.spec = nextSpec;
+      this.buildPersistence.saveNow(this.spec);
       this.selection = { kind: 'mount', name: mount.name, mountPath };
       this.inspectorError = null;
       this.updateRigBadge();
@@ -946,6 +1122,7 @@ export class RibcageStudioApp {
     });
     this.recordHistoryCheckpoint();
     this.spec = nextSpec;
+    this.buildPersistence.saveNow(this.spec);
     this.selection = {
       kind: 'frame',
       name: frame.name,
@@ -973,6 +1150,7 @@ export class RibcageStudioApp {
       const res = updateCustomFrameAtPath(this.spec, rigPath, currentName, { name: nextName });
       this.recordHistoryCheckpoint();
       this.spec = res.spec;
+      this.buildPersistence.saveNow(this.spec);
       this.selection = {
         kind: 'frame',
         name: res.frame.name,
@@ -1005,6 +1183,7 @@ export class RibcageStudioApp {
       });
       this.recordHistoryCheckpoint();
       this.spec = res.spec;
+      this.buildPersistence.saveNow(this.spec);
       this.inspectorError = null;
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
       this.renderLeftPane();
@@ -1022,6 +1201,7 @@ export class RibcageStudioApp {
     const prev = ownerRig?.frames.find((f) => f.name === frameName);
     this.recordHistoryCheckpoint();
     this.spec = removeCustomFrameAtPath(this.spec, rigPath, frameName);
+    this.buildPersistence.saveNow(this.spec);
     if (
       this.selection?.kind === 'frame' &&
       this.selection.name === frameName &&
@@ -1060,6 +1240,7 @@ export class RibcageStudioApp {
       );
       this.recordHistoryCheckpoint();
       this.spec = nextSpec;
+      this.buildPersistence.saveNow(this.spec);
       this.selection = { kind: 'mount', name: mount.name, mountPath };
       this.inspectorError = null;
       this.updateRigBadge();
@@ -1083,6 +1264,7 @@ export class RibcageStudioApp {
     const resolvedPath = mountPath && mountPath.length > 0 ? mountPath : [mountName];
     this.recordHistoryCheckpoint();
     this.spec = removeMountAtPath(this.spec, resolvedPath);
+    this.buildPersistence.saveNow(this.spec);
     if (
       (this.selection?.kind === 'mount' &&
         getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')) ||
@@ -1109,6 +1291,7 @@ export class RibcageStudioApp {
     const removedName = this.spec.name;
     this.recordHistoryCheckpoint();
     this.spec = null;
+    this.buildPersistence.clear();
     this.selection = null;
     this.inspectorError = null;
     this.viewport.clearSpec();
@@ -1157,6 +1340,7 @@ export class RibcageStudioApp {
     const snap = this.numericPreEditSnapshot;
     this.numericPreEditSnapshot = null;
     this.history.push(snap);
+    this.buildPersistence.flush();
     this.syncToolbarButtons();
   }
 
@@ -1184,6 +1368,7 @@ export class RibcageStudioApp {
     const prevSpec = this.spec;
     const wasEmpty = prevSpec === null;
     this.spec = snapshot.spec ? structuredClone(snapshot.spec) : null;
+    this.buildPersistence.saveNow(this.spec);
     this.selection = snapshot.selection ? cloneHistorySnapshot(snapshot).selection : null;
     this.inspectorError = null;
     this.updateRigBadge();
@@ -1271,6 +1456,7 @@ export class RibcageStudioApp {
     if (this.numericInputs.roll) this.numericInputs.roll.value = formatCoord(rpyDeg[0], 2);
     if (this.numericInputs.pitch) this.numericInputs.pitch.value = formatCoord(rpyDeg[1], 2);
     if (this.numericInputs.yaw) this.numericInputs.yaw.value = formatCoord(rpyDeg[2], 2);
+    this.buildPersistence.scheduleSave(this.spec);
   }
 
   private handleCommitViewportTransform(
@@ -1283,6 +1469,9 @@ export class RibcageStudioApp {
       this.history.push(this.gizmoPreDragSnapshot);
       this.gizmoPreDragSnapshot = null;
       this.syncToolbarButtons();
+    }
+    if (this.spec) {
+      this.buildPersistence.saveNow(this.spec);
     }
   }
 
@@ -2477,6 +2666,7 @@ export class RibcageStudioApp {
           });
         }
         this.inspectorError = null;
+        this.buildPersistence.saveNow(this.spec);
         this.updateRigBadge();
         this.renderLeftPane();
         this.renderRightPane();
@@ -2515,6 +2705,7 @@ export class RibcageStudioApp {
             }).spec;
         this.recordHistoryCheckpoint();
         this.spec = nextSpec;
+        this.buildPersistence.saveNow(this.spec);
         this.inspectorError = null;
         this.viewport.updateTransformsFromSpec(this.spec, this.selection);
         this.renderLeftPane();
@@ -2552,6 +2743,7 @@ export class RibcageStudioApp {
       } else {
         this.spec = updateMountAtPath(this.spec, mountPath, { xyz, rpy_deg }).spec;
       }
+      this.buildPersistence.scheduleSave(this.spec);
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
       this.syncToolbarButtons();
     };
@@ -2989,6 +3181,7 @@ export class RibcageStudioApp {
           const parsed = parseRigSpecJson(area.value, this.catalog?.baseUrl);
           this.recordHistoryCheckpoint();
           this.spec = parsed;
+          this.buildPersistence.saveNow(this.spec);
           this.selection = null;
           this.inspectorError = null;
           this.updateRigBadge();
@@ -3300,6 +3493,7 @@ export class RibcageStudioApp {
 
   public destroy(): void {
     this.destroyed = true;
+    this.buildPersistence.dispose();
     this.endPointerCatalogDrag();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
