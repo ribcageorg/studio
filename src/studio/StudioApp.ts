@@ -932,6 +932,19 @@ export class RibcageStudioApp {
       }
     } else if (preset === 'go2_demo') {
       await this.loadGo2DemoComposition();
+    } else if (preset) {
+      const presetEntry =
+        this.catalog.entries.find((e) => e.id.toLowerCase() === preset) ??
+        this.catalog.entries.find((e) => e.python_attr?.toLowerCase() === preset);
+      if (presetEntry) {
+        await this.loadCatalogEntryAsBase(presetEntry, {
+          silent: true,
+          recordHistory: false,
+          persist: false,
+        });
+      } else {
+        await loadDefaultStartupRig();
+      }
     } else if (explicitRigId) {
       const entry =
         this.catalog.entries.find((e) => e.id === explicitRigId) ??

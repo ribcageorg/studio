@@ -1049,3 +1049,23 @@ export function composeDefaultGo2StartupRig(parts: DefaultComposedGo2Parts): Rig
     rpy_deg: [0, 0, 0],
   }).spec;
 }
+
+export interface ComposedGo2RealSenseParts {
+  go2: RigSpec;
+  realsense: RigSpec;
+}
+
+/**
+ * Composes a Unitree Go2 (WebRTC) with an Intel RealSense D435i mounted on `front_camera`.
+ */
+export function composeGo2RealSenseRig(
+  parts: ComposedGo2RealSenseParts,
+  transform?: { xyz?: Vec3; rpy_deg?: Vec3 },
+): RigSpec {
+  return attachSubRig(parts.go2, parts.realsense, {
+    name: 'realsense',
+    parent: 'front_camera',
+    xyz: transform?.xyz ?? [0, 0, 0.025],
+    rpy_deg: transform?.rpy_deg ?? [0, 0, 0],
+  }).spec;
+}

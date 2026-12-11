@@ -1057,6 +1057,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'respeaker',
       'realsense_d435i',
       'realsense_d455',
+      'go2_compute_mid360_respeaker',
+      'go2_realsense_d435i',
     ]);
     const upstreamRobotIds = new Set([
       'go2_webrtc',
@@ -1078,7 +1080,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     ]);
 
     const bundledEntries = catalog.entries.filter((e) => !e.lazy);
-    expect(bundledEntries.length).toBe(18);
+    expect(bundledEntries.length).toBe(20);
 
     for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });

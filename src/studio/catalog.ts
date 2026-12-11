@@ -5,8 +5,15 @@ import {
   registerResolvedAssetOriginalPath,
   resolveAssetUrl,
 } from '../spec/loader';
-import type { BuiltinMountSpec, CatalogUrdfSource, MountHintSpec, RigSpec } from '../spec/types';
+import type {
+  BuiltinMountSpec,
+  CatalogUrdfSource,
+  MountHintSpec,
+  RigSpec,
+  Vec3,
+} from '../spec/types';
 import { cloneUrdfSource, resolveUrdfUrl } from '../spec/urdfUrlUtils';
+import { attachSubRig } from './state';
 
 export type { CatalogUrdfSource };
 
@@ -15,6 +22,20 @@ export type CatalogLoadProgressCallback = (loaded: number, total: number, label:
 export interface CatalogEntryTierBadge {
   label: 'BUNDLED' | 'URDF · ON DEMAND' | 'CACHED';
   kind: 'bundled' | 'on-demand' | 'cached';
+}
+
+export interface ComposedPresetMountSpec {
+  entryId: string;
+  name: string;
+  parent: string;
+  xyz?: Vec3;
+  rpy_deg?: Vec3;
+  mounts?: ComposedPresetMountSpec[];
+}
+
+export interface ComposedPresetSpec {
+  baseEntryId: string;
+  mounts: ComposedPresetMountSpec[];
 }
 
 export interface CatalogEntry {
@@ -47,6 +68,7 @@ export interface CatalogEntry {
   mount_hints?: MountHintSpec[];
   python_preset?: string | null;
   python_import?: string | null;
+  composition?: ComposedPresetSpec;
 }
 
 export interface CatalogDocument {
@@ -118,6 +140,199 @@ const ATTACHABLE_TAGS = new Set([
   'bracket',
 ]);
 
+export interface BuiltInComposedPresetDefinition {
+  id: string;
+  title: string;
+  description: string;
+  maker?: string | null;
+  tags: string[];
+  composition: ComposedPresetSpec;
+}
+
+export const BUILT_IN_COMPOSED_PRESETS: readonly BuiltInComposedPresetDefinition[] = [
+  {
+    id: 'go2_compute_mid360_respeaker',
+    title: 'Go2 + Compute + Mid360 + ReSpeaker',
+    description:
+      'Unitree Go2 (WebRTC) with Go2 Compute deck, Livox Mid-360 on `lidar_mount`, and reSpeaker XVF3800 on `top_mount`.',
+    maker: 'UNITREE Robotics',
+    tags: ['quadruped', 'go2', 'compute', 'mid360', 'lidar', 'respeaker', 'composed'],
+    composition: {
+      baseEntryId: 'go2_webrtc',
+      mounts: [
+        {
+          entryId: 'go2_compute',
+          name: 'compute',
+          parent: 'base',
+          xyz: [0, 0, 0],
+          rpy_deg: [0, 0, 0],
+          mounts: [
+            {
+              entryId: 'mid360',
+              name: 'lidar',
+              parent: 'lidar_mount',
+              xyz: [0, 0, 0],
+              rpy_deg: [0, 0, 0],
+            },
+            {
+              entryId: 'respeaker',
+              name: 'respeaker',
+              parent: 'top_mount',
+              xyz: [0, 0, 0],
+              rpy_deg: [0, 0, 0],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'go2_realsense_d435i',
+    title: 'Go2 + RealSense D435i',
+    description:
+      'Unitree Go2 (WebRTC) with Intel RealSense D435i RGB-D + IMU mounted on `front_camera`.',
+    maker: 'UNITREE Robotics',
+    tags: ['quadruped', 'go2', 'realsense', 'd435i', 'camera', 'rgbd', 'depth', 'imu', 'composed'],
+    composition: {
+      baseEntryId: 'go2_webrtc',
+      mounts: [
+        {
+          entryId: 'realsense_d435i',
+          name: 'realsense',
+          parent: 'front_camera',
+          xyz: [0, 0, 0.025],
+          rpy_deg: [0, 0, 0],
+        },
+      ],
+    },
+  },
+];
+
+function collectCompositionEntryIds(
+  composition: ComposedPresetSpec,
+  out: string[] = [],
+): string[] {
+  out.push(composition.baseEntryId);
+  const visitMounts = (mounts: readonly ComposedPresetMountSpec[]): void => {
+    for (const m of mounts) {
+      out.push(m.entryId);
+      if (m.mounts?.length) {
+        visitMounts(m.mounts);
+      }
+    }
+  };
+  visitMounts(composition.mounts);
+  return out;
+}
+
+function countCompositionMounts(mounts: readonly ComposedPresetMountSpec[]): number {
+  let total = 0;
+  for (const m of mounts) {
+    total += 1;
+    if (m.mounts?.length) {
+      total += countCompositionMounts(m.mounts);
+    }
+  }
+  return total;
+}
+
+export function isComposedCatalogEntry(
+  entry: Pick<CatalogEntry, 'composition'>,
+): entry is CatalogEntry & { composition: ComposedPresetSpec } {
+  return Boolean(
+    entry.composition &&
+      typeof entry.composition.baseEntryId === 'string' &&
+      entry.composition.baseEntryId.trim().length > 0 &&
+      Array.isArray(entry.composition.mounts),
+  );
+}
+
+/**
+ * Augments a loaded catalog entry list with declarative studio-level composed presets
+ * whenever all constituent stock component entries are present and the preset id is not
+ * already defined in the catalog. Reuses existing GLB/URDF assets without duplicating files.
+ */
+export function augmentCatalogWithComposedPresets(
+  entries: readonly CatalogEntry[],
+): CatalogEntry[] {
+  const byId = new Map<string, CatalogEntry>();
+  for (const entry of entries) {
+    byId.set(entry.id, entry);
+  }
+
+  const synthesized: CatalogEntry[] = [];
+  for (const preset of BUILT_IN_COMPOSED_PRESETS) {
+    if (byId.has(preset.id)) {
+      continue;
+    }
+    const requiredIds = collectCompositionEntryIds(preset.composition);
+    const resolvedParts: CatalogEntry[] = [];
+    let missingPart = false;
+    for (const partId of requiredIds) {
+      const found = byId.get(partId);
+      if (!found) {
+        missingPart = true;
+        break;
+      }
+      resolvedParts.push(found);
+    }
+    if (missingPart) {
+      continue;
+    }
+
+    const baseEntry = resolvedParts[0]!;
+    const uniqueParts = new Map<string, CatalogEntry>();
+    for (const part of resolvedParts) {
+      uniqueParts.set(part.id, part);
+    }
+    let totalGlbBytes = 0;
+    for (const part of uniqueParts.values()) {
+      totalGlbBytes += Math.max(0, part.glb_bytes || 0);
+    }
+    const totalLinks = resolvedParts.reduce(
+      (sum, part) => sum + Math.max(0, part.link_count || 0),
+      0,
+    );
+    const anyLazy = resolvedParts.some((part) => Boolean(part.lazy));
+
+    const entry: CatalogEntry = {
+      id: preset.id,
+      title: preset.title,
+      category: 'composed',
+      description: preset.description,
+      spec: '',
+      glb: baseEntry.glb,
+      glb_bytes: totalGlbBytes,
+      source_hash: baseEntry.source_hash,
+      link_count: totalLinks,
+      mount_count: countCompositionMounts(preset.composition.mounts),
+      maker: preset.maker ?? baseEntry.maker ?? null,
+      dof: baseEntry.dof ?? null,
+      tags: [...preset.tags],
+      attachable: false,
+      ...(anyLazy ? { lazy: true } : {}),
+      composition: structuredClone(preset.composition),
+    };
+    synthesized.push(entry);
+    byId.set(entry.id, entry);
+  }
+
+  if (synthesized.length === 0) {
+    return [...entries];
+  }
+
+  // Insert right after the existing `go2_webrtc_mid360` composed starter if present
+  const anchorIdx = entries.findIndex((e) => e.id === 'go2_webrtc_mid360');
+  if (anchorIdx >= 0) {
+    return [
+      ...entries.slice(0, anchorIdx + 1),
+      ...synthesized,
+      ...entries.slice(anchorIdx + 1),
+    ];
+  }
+  return [...entries, ...synthesized];
+}
+
 function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
   return (
     typeof raw === 'object' &&
@@ -129,7 +344,8 @@ function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
         e !== null &&
         typeof e.id === 'string' &&
         (typeof e.spec === 'string' ||
-          (typeof e.urdf_source === 'object' && e.urdf_source !== null)),
+          (typeof e.urdf_source === 'object' && e.urdf_source !== null) ||
+          (typeof e.composition === 'object' && e.composition !== null)),
     )
   );
 }
@@ -291,7 +507,9 @@ export async function fetchStudioCatalog(options?: {
     return {
       source: 'remote',
       baseUrl,
-      entries: remoteData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, baseUrl)),
+      entries: augmentCatalogWithComposedPresets(
+        remoteData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, baseUrl)),
+      ),
     };
   }
 
@@ -311,8 +529,8 @@ export async function fetchStudioCatalog(options?: {
         return {
           source: 'api',
           baseUrl: normalizedBase,
-          entries: data.entries.map((entry) =>
-            resolveCatalogEntryUrdfAssets(entry, normalizedBase),
+          entries: augmentCatalogWithComposedPresets(
+            data.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, normalizedBase)),
           ),
           ...(target_rig ? { target_rig } : {}),
         };
@@ -338,7 +556,9 @@ export async function fetchStudioCatalog(options?: {
   return {
     source: 'static',
     baseUrl: staticBase,
-    entries: staticData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, staticBase)),
+    entries: augmentCatalogWithComposedPresets(
+      staticData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, staticBase)),
+    ),
   };
 }
 
@@ -381,10 +601,11 @@ function synthesizeUrdfSourceFromUrl(urdfUrl: string): CatalogUrdfSource {
  * rather than an on-demand library robot. Remains stable after an on-demand robot is cached.
  */
 export function isBundledCatalogEntry(
-  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy'>,
+  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'composition'>,
 ): boolean {
   if (entry.lazy) return false;
   if (entry.glb_bytes > 0) return true;
+  if (isComposedCatalogEntry(entry)) return true;
   const specPath = resolveCatalogEntrySpecPath(entry);
   return (
     specPath.length > 0 &&
@@ -400,8 +621,9 @@ export function isBundledCatalogEntry(
  */
 export function isRemoteUrdfCatalogEntry(
   catalog: Pick<LoadedCatalog, 'source'>,
-  entry: Pick<CatalogEntry, 'spec' | 'lazy' | 'urdf_source' | 'urdf'>,
+  entry: Pick<CatalogEntry, 'spec' | 'lazy' | 'urdf_source' | 'urdf' | 'composition'>,
 ): boolean {
+  if (isComposedCatalogEntry(entry)) return false;
   const hasRemoteSource = Boolean(entry.urdf_source || entry.urdf?.trim());
   if (!hasRemoteSource) return false;
   const specPath = resolveCatalogEntrySpecPath(entry);
@@ -441,14 +663,109 @@ function mergeDeclarativeCatalogMetadata(spec: RigSpec, entry: CatalogEntry): vo
   }
 }
 
+async function composeCatalogPresetSpec(
+  catalog: LoadedCatalog,
+  entry: CatalogEntry & { composition: ComposedPresetSpec },
+  loadComponent: (
+    partEntry: CatalogEntry,
+    visitedIds: ReadonlySet<string>,
+  ) => Promise<RigSpec>,
+  visitedIds: ReadonlySet<string>,
+): Promise<RigSpec> {
+  if (visitedIds.has(entry.id)) {
+    throw new Error(`Cyclic composed catalog preset detected at "${entry.id}"`);
+  }
+  const nextVisited = new Set(visitedIds);
+  nextVisited.add(entry.id);
+
+  const byId = new Map<string, CatalogEntry>();
+  for (const item of catalog.entries) {
+    byId.set(item.id, item);
+  }
+
+  const resolveEntry = (partId: string): CatalogEntry => {
+    const found = byId.get(partId);
+    if (!found) {
+      throw new Error(
+        `Composed preset "${entry.id}" references missing catalog entry "${partId}"`,
+      );
+    }
+    if (nextVisited.has(found.id)) {
+      throw new Error(
+        `Cyclic composed catalog preset detected: "${entry.id}" -> "${found.id}"`,
+      );
+    }
+    return found;
+  };
+
+  const loadMountTree = async (mountDef: ComposedPresetMountSpec): Promise<RigSpec> => {
+    const partEntry = resolveEntry(mountDef.entryId);
+    const [partSpec, childSpecs] = await Promise.all([
+      loadComponent(partEntry, nextVisited),
+      Promise.all((mountDef.mounts ?? []).map((child) => loadMountTree(child))),
+    ]);
+    let composed = partSpec;
+    const childDefs = mountDef.mounts ?? [];
+    for (let i = 0; i < childDefs.length; i += 1) {
+      const childDef = childDefs[i]!;
+      const childSpec = childSpecs[i]!;
+      composed = attachSubRig(composed, childSpec, {
+        name: childDef.name,
+        parent: childDef.parent,
+        xyz: childDef.xyz ?? [0, 0, 0],
+        rpy_deg: childDef.rpy_deg ?? [0, 0, 0],
+      }).spec;
+    }
+    return composed;
+  };
+
+  const baseEntry = resolveEntry(entry.composition.baseEntryId);
+  const [baseSpec, topMountSpecs] = await Promise.all([
+    loadComponent(baseEntry, nextVisited),
+    Promise.all(entry.composition.mounts.map((mountDef) => loadMountTree(mountDef))),
+  ]);
+
+  let composed = baseSpec;
+  for (let i = 0; i < entry.composition.mounts.length; i += 1) {
+    const mountDef = entry.composition.mounts[i]!;
+    const childSpec = topMountSpecs[i]!;
+    composed = attachSubRig(composed, childSpec, {
+      name: mountDef.name,
+      parent: mountDef.parent,
+      xyz: mountDef.xyz ?? [0, 0, 0],
+      rpy_deg: mountDef.rpy_deg ?? [0, 0, 0],
+    }).spec;
+  }
+
+  return composed;
+}
+
 export async function loadCatalogEntrySpec(
   catalog: LoadedCatalog,
   entry: CatalogEntry,
   options?: {
     fetchImpl?: typeof fetch;
     onProgress?: CatalogLoadProgressCallback;
+    loadComponent?: (
+      partEntry: CatalogEntry,
+      visitedIds: ReadonlySet<string>,
+    ) => Promise<RigSpec>;
+    visitedIds?: ReadonlySet<string>;
   },
 ): Promise<RigSpec> {
+  if (isComposedCatalogEntry(entry)) {
+    const visited = options?.visitedIds ?? new Set<string>();
+    const loadPart =
+      options?.loadComponent ??
+      ((partEntry: CatalogEntry, nextVisited: ReadonlySet<string>) =>
+        loadCatalogEntrySpec(catalog, partEntry, {
+          fetchImpl: options?.fetchImpl,
+          onProgress: options?.onProgress,
+          visitedIds: nextVisited,
+        }));
+    return composeCatalogPresetSpec(catalog, entry, loadPart, visited);
+  }
+
   if (isRemoteUrdfCatalogEntry(catalog, entry)) {
     const resolvedEntry = resolveCatalogEntryUrdfAssets(entry, catalog.baseUrl);
     const resolvedUrdf = resolvedEntry.urdf ?? '';
@@ -510,6 +827,23 @@ export async function loadCatalogEntrySpec(
   return spec;
 }
 
+function countRecursiveSpecLinks(spec: RigSpec): number {
+  const selfCount = spec.assets?.link_nodes?.length ?? spec.links?.length ?? 0;
+  let total = selfCount;
+  for (const mount of spec.mounts ?? []) {
+    total += countRecursiveSpecLinks(mount.rig);
+  }
+  return total;
+}
+
+function countRecursiveSpecMounts(spec: RigSpec): number {
+  let total = 0;
+  for (const mount of spec.mounts ?? []) {
+    total += 1 + countRecursiveSpecMounts(mount.rig);
+  }
+  return total;
+}
+
 /**
  * Updates a catalog entry in-place after its spec has been fetched and decimated
  * on demand so subsequent renders mark it ready/cached with live link counts.
@@ -517,12 +851,16 @@ export async function loadCatalogEntrySpec(
 export function markCatalogEntryReady(entry: CatalogEntry, spec: RigSpec): CatalogEntry {
   entry.lazy = false;
   entry.cached = true;
-  const linkCount = spec.assets?.link_nodes?.length ?? spec.links?.length ?? 0;
+  const linkCount = isComposedCatalogEntry(entry)
+    ? countRecursiveSpecLinks(spec)
+    : (spec.assets?.link_nodes?.length ?? spec.links?.length ?? 0);
   if (linkCount > 0) {
     entry.link_count = linkCount;
   }
   if (Array.isArray(spec.mounts)) {
-    entry.mount_count = spec.mounts.length;
+    entry.mount_count = isComposedCatalogEntry(entry)
+      ? countRecursiveSpecMounts(spec)
+      : spec.mounts.length;
   }
   if (!entry.glb && spec.assets?.glb) {
     entry.glb = spec.assets.glb;
@@ -573,8 +911,14 @@ export class CatalogSpecLoader {
   async load(
     catalog: LoadedCatalog,
     entry: CatalogEntry,
-    options?: { onProgress?: CatalogLoadProgressCallback },
+    options?: {
+      onProgress?: CatalogLoadProgressCallback;
+      visitedIds?: ReadonlySet<string>;
+    },
   ): Promise<RigSpec> {
+    if (options?.visitedIds?.has(entry.id)) {
+      throw new Error(`Cyclic composed catalog preset detected at "${entry.id}"`);
+    }
     const cached = this.cache.get(entry.id);
     if (cached) {
       return structuredClone(cached);
@@ -623,6 +967,9 @@ export class CatalogSpecLoader {
     const promise = loadCatalogEntrySpec(catalog, entry, {
       fetchImpl: this.fetchImpl,
       onProgress: emitProgress,
+      visitedIds: options?.visitedIds,
+      loadComponent: (partEntry, nextVisited) =>
+        this.load(catalog, partEntry, { onProgress: emitProgress, visitedIds: nextVisited }),
     })
       .then((spec) => {
         this.cache.set(entry.id, spec);
