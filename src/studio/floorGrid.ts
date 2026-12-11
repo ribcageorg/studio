@@ -1,41 +1,47 @@
 import * as THREE from 'three';
 import type { ThemePalette } from '../shared/theme';
 
-export type FloorGridStyle = 'cross' | 'grid' | 'dots' | 'off';
+export type FloorGridStyle = 'grid' | 'off';
 
-export const FLOOR_GRID_STYLES: readonly FloorGridStyle[] = [
-  'cross',
-  'grid',
-  'dots',
-  'off',
-];
+export const FLOOR_GRID_STYLES: readonly FloorGridStyle[] = ['grid', 'off'];
 
-export const DEFAULT_FLOOR_GRID_STYLE: FloorGridStyle = 'cross';
+export const DEFAULT_FLOOR_GRID_STYLE: FloorGridStyle = 'grid';
 
 export function parseFloorGridStyle(raw: string | null | undefined): FloorGridStyle | undefined {
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase();
   switch (normalized) {
+    case 'grid':
+    case 'lines':
+    case 'full':
     case 'cross':
     case 'crosses':
     case 'plus':
     case '+':
-      return 'cross';
-    case 'grid':
-    case 'lines':
-    case 'full':
-      return 'grid';
     case 'dots':
     case 'dot':
     case 'points':
-      return 'dots';
+    case 'on':
+    case 'true':
+    case '1':
+      return 'grid';
     case 'off':
     case 'none':
     case 'hidden':
+    case 'false':
+    case '0':
       return 'off';
     default:
       return undefined;
   }
+}
+
+export function normalizeFloorGridStyle(
+  style: unknown,
+  fallback: FloorGridStyle = DEFAULT_FLOOR_GRID_STYLE,
+): FloorGridStyle {
+  if (typeof style !== 'string') return fallback;
+  return parseFloorGridStyle(style) ?? fallback;
 }
 
 export interface StudioFloorGrid {
@@ -54,21 +60,6 @@ export const FLOOR_MINOR_STEP = 0.25;
 export const FLOOR_MAJOR_EVERY = 2; // 0.5 m major intervals
 export const FLOOR_MAJOR_STEP = FLOOR_MINOR_STEP * FLOOR_MAJOR_EVERY;
 const GRID_STEPS = Math.round(FLOOR_RADIUS / FLOOR_MINOR_STEP);
-
-export const FLOOR_CROSS_MINOR_ARM = 0.024;
-export const FLOOR_CROSS_MAJOR_ARM = 0.045;
-export const FLOOR_CROSS_ORIGIN_ARM = 0.068;
-
-// KiCad / Nostromo-style 5x5 two-tier sharp square dot matrix
-export const FLOOR_DOT_MINOR_STEP = 0.1;
-export const FLOOR_DOT_MAJOR_EVERY = 5;
-export const FLOOR_DOT_MAJOR_STEP = FLOOR_DOT_MINOR_STEP * FLOOR_DOT_MAJOR_EVERY; // 0.5 m
-export const FLOOR_DOT_MAJOR_RADIUS = FLOOR_RADIUS;
-export const FLOOR_DOT_MAJOR_FADE_INNER = FLOOR_FADE_INNER_RADIUS;
-export const FLOOR_DOT_MINOR_RADIUS = 3.2;
-export const FLOOR_DOT_MINOR_FADE_INNER = 1.2;
-export const FLOOR_DOT_MAJOR_SIZE = 4.8;
-export const FLOOR_DOT_MINOR_SIZE = 1.8;
 
 /**
  * Plateaued radial fade: stays at full 1.0 opacity across the core workspace
@@ -89,78 +80,20 @@ export function radialFade(
   return u * u * (3 - 2 * u);
 }
 
-function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
-  const isLight = palette.theme === 'light';
-  const minorBase = new THREE.Color(palette.text3Hex);
-  const majorBase = new THREE.Color(palette.text2Hex);
-  const axisXBase = new THREE.Color(palette.axesHex.x);
-  const axisYBase = new THREE.Color(palette.axesHex.y);
-
-  const minorStrength = isLight ? 0.62 : 0.62;
-  const majorStrength = isLight ? 0.9 : 0.9;
-  const axisAlpha = isLight ? 0.85 : 0.84;
-
-  const positions: number[] = [];
-  const colors: number[] = [];
-
-  const pushSeg = (
-    x1: number,
-    z1: number,
-    x2: number,
-    z2: number,
-    col: THREE.Color,
-    alpha: number,
-  ) => {
-    positions.push(x1, 0, z1, x2, 0, z2);
-    colors.push(col.r, col.g, col.b, alpha, col.r, col.g, col.b, alpha);
-  };
-
-  for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
-    const x = ix * FLOOR_MINOR_STEP;
-    for (let iz = -GRID_STEPS; iz <= GRID_STEPS; iz++) {
-      const z = iz * FLOOR_MINOR_STEP;
-      const fade = radialFade(x, z, FLOOR_RADIUS, FLOOR_FADE_INNER_RADIUS);
-      if (fade < 0.015) continue;
-
-      const isOrigin = ix === 0 && iz === 0;
-      const isMajor = ix % FLOOR_MAJOR_EVERY === 0 && iz % FLOOR_MAJOR_EVERY === 0;
-
-      if (isOrigin) {
-        const arm = FLOOR_CROSS_ORIGIN_ARM;
-        // +X forward (ROS X) & +Y left (Three -Z) subtle tinted origin cross
-        pushSeg(0, 0, arm, 0, axisXBase, axisAlpha);
-        pushSeg(-arm, 0, 0, 0, majorBase, majorStrength);
-
-        pushSeg(0, 0, 0, -arm, axisYBase, axisAlpha);
-        pushSeg(0, 0, 0, arm, majorBase, majorStrength);
-        continue;
-      }
-
-      const arm = isMajor ? FLOOR_CROSS_MAJOR_ARM : FLOOR_CROSS_MINOR_ARM;
-      const alpha = (isMajor ? majorStrength : minorStrength) * fade;
-      const col = isMajor ? majorBase : minorBase;
-
-      pushSeg(x - arm, z, x + arm, z, col, alpha);
-      pushSeg(x, z - arm, x, z + arm, col, alpha);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  return geo;
-}
-
 function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const minorBase = new THREE.Color(palette.text3Hex);
-  const majorBase = new THREE.Color(palette.text2Hex);
+  const coolTint = new THREE.Color(palette.accent4Hex).lerp(
+    new THREE.Color(palette.axesHex.z),
+    0.45,
+  );
+  const minorBase = new THREE.Color(palette.text3Hex).lerp(coolTint, isLight ? 0.34 : 0.36);
+  const majorBase = new THREE.Color(palette.text2Hex).lerp(coolTint, isLight ? 0.38 : 0.42);
   const axisXBase = new THREE.Color(palette.axesHex.x);
   const axisYBase = new THREE.Color(palette.axesHex.y);
 
-  const minorStrength = isLight ? 0.42 : 0.42;
-  const majorStrength = isLight ? 0.68 : 0.68;
-  const axisStrength = isLight ? 0.75 : 0.72;
+  const minorStrength = isLight ? 0.2 : 0.22;
+  const majorStrength = isLight ? 0.36 : 0.38;
+  const axisStrength = isLight ? 0.56 : 0.54;
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -216,69 +149,9 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
   return geo;
 }
 
-function buildDotMajorGeometry(palette: ThemePalette): THREE.BufferGeometry {
-  const isLight = palette.theme === 'light';
-  const majorBase = new THREE.Color(palette.text2Hex)
-    .lerp(new THREE.Color(palette.text1Hex), isLight ? 0.25 : 0.35)
-    .lerp(new THREE.Color(palette.accent2Hex), isLight ? 0.08 : 0.12);
-  const majorStrength = isLight ? 0.88 : 0.9;
-
-  const majorSteps = Math.round(FLOOR_DOT_MAJOR_RADIUS / FLOOR_DOT_MAJOR_STEP);
-  const positions: number[] = [];
-  const colors: number[] = [];
-
-  for (let ix = -majorSteps; ix <= majorSteps; ix++) {
-    const x = Math.round(ix * FLOOR_DOT_MAJOR_STEP * 10000) / 10000;
-    for (let iz = -majorSteps; iz <= majorSteps; iz++) {
-      const z = Math.round(iz * FLOOR_DOT_MAJOR_STEP * 10000) / 10000;
-      const fade = radialFade(x, z, FLOOR_DOT_MAJOR_RADIUS, FLOOR_DOT_MAJOR_FADE_INNER);
-      if (fade < 0.015) continue;
-      positions.push(x, 0, z);
-      colors.push(majorBase.r, majorBase.g, majorBase.b, majorStrength * fade);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  return geo;
-}
-
-function buildDotMinorGeometry(palette: ThemePalette): THREE.BufferGeometry {
-  const isLight = palette.theme === 'light';
-  const minorBase = isLight
-    ? new THREE.Color(palette.text3Hex)
-    : new THREE.Color(palette.text3Hex).lerp(new THREE.Color(palette.text2Hex), 0.25);
-  const minorStrength = isLight ? 0.36 : 0.38;
-
-  const minorSteps = Math.round(FLOOR_DOT_MINOR_RADIUS / FLOOR_DOT_MINOR_STEP);
-  const positions: number[] = [];
-  const colors: number[] = [];
-
-  for (let ix = -minorSteps; ix <= minorSteps; ix++) {
-    const x = Math.round(ix * FLOOR_DOT_MINOR_STEP * 10000) / 10000;
-    const isMajorX = ix % FLOOR_DOT_MAJOR_EVERY === 0;
-    for (let iz = -minorSteps; iz <= minorSteps; iz++) {
-      if (isMajorX && iz % FLOOR_DOT_MAJOR_EVERY === 0) continue;
-      const z = Math.round(iz * FLOOR_DOT_MINOR_STEP * 10000) / 10000;
-      const fade = radialFade(x, z, FLOOR_DOT_MINOR_RADIUS, FLOOR_DOT_MINOR_FADE_INNER);
-      if (fade < 0.015) continue;
-      positions.push(x, 0, z);
-      colors.push(minorBase.r, minorBase.g, minorBase.b, minorStrength * fade);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  return geo;
-}
-
 /**
- * Creates a lightweight, theme-aware CAD studio floor with switchable styles:
- * - `'cross'`: crisp `+ +` crosshairs at 0.25 m minor / 0.5 m major intersections
- * - `'grid'`: plateau-faded CAD floor grid with 0.25 m minor / 0.5 m major lines
- * - `'dots'`: KiCad/Nostromo-style 5x5 two-tier sharp square dot matrix (0.5 m major + 0.1 m minor)
+ * Creates a lightweight, theme-aware CAD studio floor with toggleable grid lines:
+ * - `'grid'`: soft cool-tinted plateau-faded CAD floor grid (0.25 m minor / 0.5 m major lines)
  * - `'off'`: hidden (raycast floor placement remains active)
  */
 export function createStudioFloorGrid(
@@ -288,7 +161,10 @@ export function createStudioFloorGrid(
   const group = new THREE.Group();
   group.name = 'studio:floor_grid';
 
-  let currentStyle: FloorGridStyle = initialStyle;
+  let currentStyle: FloorGridStyle = normalizeFloorGridStyle(
+    initialStyle,
+    DEFAULT_FLOOR_GRID_STYLE,
+  );
   let currentPalette: ThemePalette = palette;
   let elevationY = 0;
 
@@ -321,63 +197,21 @@ export function createStudioFloorGrid(
     }
     group.visible = true;
 
-    if (currentStyle === 'cross' || currentStyle === 'grid') {
-      const geo =
-        currentStyle === 'cross'
-          ? buildCrossGeometry(currentPalette)
-          : buildLinesGeometry(currentPalette);
-      const mat = new THREE.LineBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 1,
-        depthWrite: false,
-      });
-      const lines = new THREE.LineSegments(geo, mat);
-      lines.name = `studio:floor_${currentStyle}`;
-      lines.renderOrder = -10;
-      lines.raycast = () => {};
-      group.add(lines);
-      activeObj = lines;
-      activeGeos = [geo];
-      activeMats = [mat];
-    } else if (currentStyle === 'dots') {
-      const dotsGroup = new THREE.Group();
-      dotsGroup.name = 'studio:floor_dots';
-
-      const minorGeo = buildDotMinorGeometry(currentPalette);
-      const minorMat = new THREE.PointsMaterial({
-        vertexColors: true,
-        size: FLOOR_DOT_MINOR_SIZE,
-        sizeAttenuation: false,
-        transparent: true,
-        opacity: 1,
-        depthWrite: false,
-      });
-      const minorPoints = new THREE.Points(minorGeo, minorMat);
-      minorPoints.name = 'studio:floor_dots_minor';
-      minorPoints.renderOrder = -11;
-      minorPoints.raycast = () => {};
-
-      const majorGeo = buildDotMajorGeometry(currentPalette);
-      const majorMat = new THREE.PointsMaterial({
-        vertexColors: true,
-        size: FLOOR_DOT_MAJOR_SIZE,
-        sizeAttenuation: false,
-        transparent: true,
-        opacity: 1,
-        depthWrite: false,
-      });
-      const majorPoints = new THREE.Points(majorGeo, majorMat);
-      majorPoints.name = 'studio:floor_dots_major';
-      majorPoints.renderOrder = -10;
-      majorPoints.raycast = () => {};
-
-      dotsGroup.add(minorPoints, majorPoints);
-      group.add(dotsGroup);
-      activeObj = dotsGroup;
-      activeGeos = [minorGeo, majorGeo];
-      activeMats = [minorMat, majorMat];
-    }
+    const geo = buildLinesGeometry(currentPalette);
+    const mat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.name = 'studio:floor_grid';
+    lines.renderOrder = -10;
+    lines.raycast = () => {};
+    group.add(lines);
+    activeObj = lines;
+    activeGeos = [geo];
+    activeMats = [mat];
   };
 
   rebuild();
@@ -385,8 +219,9 @@ export function createStudioFloorGrid(
   return {
     group,
     setStyle: (style: FloorGridStyle) => {
-      if (style === currentStyle) return;
-      currentStyle = style;
+      const next = normalizeFloorGridStyle(style, DEFAULT_FLOOR_GRID_STYLE);
+      if (next === currentStyle) return;
+      currentStyle = next;
       rebuild();
     },
     getStyle: () => currentStyle,

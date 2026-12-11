@@ -1350,8 +1350,9 @@ describe('Issue #426: unified StudioViewport read-only embed viewer', () => {
     expect(vp.getRenderStyle()).toBe('cad');
     expect(viewer.getTfMode()).toBe('all');
     expect(vp.getTfMode()).toBe('all');
-    expect(viewer.getFloorGridStyle()).toBe('dots');
-    expect(vp.getFloorGridStyle()).toBe('dots');
+    // Legacy 'dots' attribute normalizes cleanly to simplified 'grid' mode
+    expect(viewer.getFloorGridStyle()).toBe('grid');
+    expect(vp.getFloorGridStyle()).toBe('grid');
     expect(viewer.getCameraProjection()).toBe('persp');
     expect(vp.getCameraProjection()).toBe('persp');
     expect(viewer.isExploded()).toBe(true);
@@ -1407,10 +1408,10 @@ describe('Issue #426: unified StudioViewport read-only embed viewer', () => {
     const explodeBtn = el.querySelector<HTMLButtonElement>('button[data-action="explode"]')!;
     expect(explodeBtn.hidden).toBe(true);
 
-    // Defaults: shaded, tf off, grid cross (+), camera ortho
+    // Defaults: shaded, tf off, grid on ('grid'), camera ortho
     expect(viewer.getRenderStyle()).toBe('shaded');
     expect(viewer.getTfMode()).toBe('off');
-    expect(viewer.getFloorGridStyle()).toBe('cross');
+    expect(viewer.getFloorGridStyle()).toBe('grid');
     expect(viewer.getCameraProjection()).toBe('ortho');
 
     viewer.destroy();

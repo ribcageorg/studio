@@ -2517,7 +2517,7 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     rootEl.remove();
   });
 
-  it('supports floor grid styles (+/grid/dots/off), Ortho/Persp toggle, unattached floor placement, non-custom sub-rig TF control, and directory-tree Hierarchy', async () => {
+  it('supports floor grid on/off toggle, Ortho/Persp toggle, unattached floor placement, non-custom sub-rig TF control, and directory-tree Hierarchy', async () => {
     const rootEl = document.createElement('div');
     document.body.appendChild(rootEl);
 
@@ -2656,16 +2656,34 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     viewportStage.getBoundingClientRect = () => mockRect;
     canvasEl.getBoundingClientRect = () => mockRect;
 
-    // 1. Floor grid style toggles default to 'cross' (+ +) and switch cleanly
-    expect(app.getFloorGridStyle()).toBe('cross');
-    const gridLinesBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="grid"]')!;
-    const gridDotsBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="dots"]')!;
-    const gridOffBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="off"]')!;
-    gridLinesBtn.click();
+    // 1. Floor grid single on/off toggle defaults to 'grid' and switches cleanly between 'grid' and 'off'
     expect(app.getFloorGridStyle()).toBe('grid');
-    gridDotsBtn.click();
-    expect(app.getFloorGridStyle()).toBe('dots');
-    gridOffBtn.click();
+    const gridToggleGroup = rootEl.querySelector<HTMLElement>('[data-floor-grid-toggle="true"]')!;
+    const gridToggleBtns = gridToggleGroup.querySelectorAll<HTMLButtonElement>('button');
+    expect(gridToggleBtns).toHaveLength(1);
+    const gridToggleBtn = gridToggleBtns[0]!;
+    expect(gridToggleBtn.textContent).toBe('Grid');
+    expect(gridToggleBtn.classList.contains('is-active')).toBe(true);
+    expect(gridToggleBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(gridToggleBtn.getAttribute('data-floor-grid')).toBe('grid');
+
+    gridToggleBtn.click();
+    expect(app.getFloorGridStyle()).toBe('off');
+    expect(gridToggleBtn.classList.contains('is-active')).toBe(false);
+    expect(gridToggleBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(gridToggleBtn.getAttribute('data-floor-grid')).toBe('off');
+
+    gridToggleBtn.click();
+    expect(app.getFloorGridStyle()).toBe('grid');
+    expect(gridToggleBtn.classList.contains('is-active')).toBe(true);
+    expect(gridToggleBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Legacy programmatic values normalize cleanly to 'grid'
+    app.setFloorGridStyle('cross' as unknown as 'grid');
+    expect(app.getFloorGridStyle()).toBe('grid');
+    app.setFloorGridStyle('dots' as unknown as 'grid');
+    expect(app.getFloorGridStyle()).toBe('grid');
+    app.setFloorGridStyle('off');
     expect(app.getFloorGridStyle()).toBe('off');
 
     // 2. Ortho <-> Persp camera toggle via button and 'P' keyboard shortcut (with input focus guard)

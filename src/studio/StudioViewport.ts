@@ -53,6 +53,7 @@ import {
   createStudioFloorGrid,
   DEFAULT_FLOOR_GRID_STYLE,
   FLOOR_GRID_STYLES,
+  normalizeFloorGridStyle,
   parseFloorGridStyle,
   type FloorGridStyle,
   type StudioFloorGrid,
@@ -205,7 +206,12 @@ export function parseCameraAttribute(
 }
 
 export type { ViewCubeTargetId, FloorGridStyle };
-export { FLOOR_GRID_STYLES, DEFAULT_FLOOR_GRID_STYLE, parseFloorGridStyle };
+export {
+  FLOOR_GRID_STYLES,
+  DEFAULT_FLOOR_GRID_STYLE,
+  normalizeFloorGridStyle,
+  parseFloorGridStyle,
+};
 
 export const STUDIO_CATALOG_MIME = 'application/x-ribcage-catalog-id';
 
@@ -720,7 +726,7 @@ export class StudioViewport {
   private styleToggleEl!: HTMLElement;
   private styleButtons = new Map<RigRenderStyle, HTMLButtonElement>();
   private gridToggleEl!: HTMLElement;
-  private gridButtons = new Map<FloorGridStyle, HTMLButtonElement>();
+  private gridToggleBtn: HTMLButtonElement | null = null;
   private cameraToggleEl!: HTMLElement;
   private cameraButtons = new Map<CameraProjectionMode, HTMLButtonElement>();
   private tfToggleEl!: HTMLElement;
@@ -885,7 +891,10 @@ export class StudioViewport {
     this.snapEnabled = options.snapEnabled ?? false;
     this.tfMode = options.tfMode ?? 'auto';
     this.renderStyle = options.renderStyle ?? DEFAULT_RIG_RENDER_STYLE;
-    this.floorGridStyle = options.floorGridStyle ?? DEFAULT_FLOOR_GRID_STYLE;
+    this.floorGridStyle = normalizeFloorGridStyle(
+      options.floorGridStyle,
+      DEFAULT_FLOOR_GRID_STYLE,
+    );
     this.cameraProjection = options.cameraProjection ?? DEFAULT_CAMERA_PROJECTION;
     const initialView = parseCameraView(options.cameraView);
     if (initialView) {
@@ -967,38 +976,20 @@ export class StudioViewport {
     this.syncStyleButtons();
     styleControl.appendChild(this.styleToggleEl);
 
-    // Floor Grid style control (+ + crossings, full grid, dots, off)
+    // Floor Grid on/off toggle
     const gridControl = createEl('div', 'studio-viewport-control');
-    gridControl.appendChild(createEl('span', 'studio-viewport-control-label', 'GRID'));
     this.gridToggleEl = createEl('div', 'studio-viewport-grid-toggle');
-    this.gridToggleEl.setAttribute('role', 'group');
-    this.gridToggleEl.setAttribute('aria-label', 'Floor Grid Style');
     this.gridToggleEl.setAttribute('data-floor-grid-toggle', 'true');
-    const gridLabels: Record<FloorGridStyle, string> = {
-      cross: '+',
-      grid: 'Grid',
-      dots: 'Dots',
-      off: 'Off',
-    };
-    for (const gridStyle of FLOOR_GRID_STYLES) {
-      const btn = createEl('button', 'studio-grid-toggle-btn', gridLabels[gridStyle]);
-      btn.type = 'button';
-      btn.setAttribute('data-floor-grid', gridStyle);
-      btn.title =
-        gridStyle === 'cross'
-          ? 'Light + + crosshairs on floor intersections'
-          : gridStyle === 'grid'
-            ? 'Light full floor grid'
-            : gridStyle === 'dots'
-              ? 'Minimal floor dots'
-              : 'Hide floor grid';
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.setFloorGridStyle(gridStyle);
-      });
-      this.gridButtons.set(gridStyle, btn);
-      this.gridToggleEl.appendChild(btn);
-    }
+    const gridBtn = createEl('button', 'studio-grid-toggle-btn', 'Grid');
+    gridBtn.type = 'button';
+    gridBtn.setAttribute('data-floor-grid-toggle-btn', 'true');
+    gridBtn.setAttribute('aria-label', 'Toggle floor grid');
+    gridBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setFloorGridStyle(this.floorGridStyle === 'grid' ? 'off' : 'grid');
+    });
+    this.gridToggleBtn = gridBtn;
+    this.gridToggleEl.appendChild(gridBtn);
     this.syncGridButtons();
     gridControl.appendChild(this.gridToggleEl);
 
@@ -1202,10 +1193,12 @@ export class StudioViewport {
   }
 
   private syncGridButtons(): void {
-    for (const [style, btn] of this.gridButtons) {
-      const active = style === this.floorGridStyle;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    const active = this.floorGridStyle === 'grid';
+    if (this.gridToggleBtn) {
+      this.gridToggleBtn.classList.toggle('is-active', active);
+      this.gridToggleBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      this.gridToggleBtn.setAttribute('data-floor-grid', this.floorGridStyle);
+      this.gridToggleBtn.title = active ? 'Hide floor grid' : 'Show floor grid';
     }
     this.container.setAttribute('data-floor-grid', this.floorGridStyle);
   }
@@ -5910,15 +5903,16 @@ export class StudioViewport {
   }
 
   public setFloorGridStyle(style: FloorGridStyle): void {
-    if (this.floorGridStyle === style) {
+    const next = normalizeFloorGridStyle(style, DEFAULT_FLOOR_GRID_STYLE);
+    if (this.floorGridStyle === next) {
       this.syncGridButtons();
       return;
     }
-    this.floorGridStyle = style;
-    this.floorGrid?.setStyle(style);
+    this.floorGridStyle = next;
+    this.floorGrid?.setStyle(next);
     this.syncGridButtons();
     this.renderOnce();
-    this.callbacks.onFloorGridStyleChange?.(style);
+    this.callbacks.onFloorGridStyleChange?.(next);
   }
 
   public getCameraProjection(): CameraProjectionMode {

@@ -57,24 +57,18 @@ import {
 import { mountAll, unmount } from '../src/embed/index';
 import { getThemePalette } from '../src/shared/theme';
 import {
-  FLOOR_CROSS_MAJOR_ARM,
-  FLOOR_CROSS_MINOR_ARM,
-  FLOOR_CROSS_ORIGIN_ARM,
-  FLOOR_DOT_MAJOR_EVERY,
-  FLOOR_DOT_MAJOR_RADIUS,
-  FLOOR_DOT_MAJOR_SIZE,
-  FLOOR_DOT_MAJOR_STEP,
-  FLOOR_DOT_MINOR_FADE_INNER,
-  FLOOR_DOT_MINOR_RADIUS,
-  FLOOR_DOT_MINOR_SIZE,
-  FLOOR_DOT_MINOR_STEP,
+  DEFAULT_FLOOR_GRID_STYLE,
   FLOOR_FADE_INNER_RADIUS,
+  FLOOR_GRID_STYLES,
   FLOOR_MAJOR_EVERY,
   FLOOR_MAJOR_STEP,
   FLOOR_MINOR_STEP,
   FLOOR_RADIUS,
   createStudioFloorGrid,
+  normalizeFloorGridStyle,
+  parseFloorGridStyle,
   radialFade,
+  type FloorGridStyle,
 } from '../src/studio/floorGrid';
 
 const DEFAULT_AZIMUTH = Math.PI * 0.25;
@@ -500,11 +494,7 @@ describe('Issue #429: borderless transparent .ribcage-rig-viewer embed defaults'
   });
 });
 
-describe('Issue #442: floor grid visibility, 0.25m/0.5m resolution, and 5x5 two-tier sharp square dots', () => {
-  const srgbLuminance = (c: THREE.Color): number => {
-    const s = c.clone().convertLinearToSRGB();
-    return 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b;
-  };
+describe('Floor grid visibility, 0.25m/0.5m resolution, cool violet/blueish tint, and grid/off toggle', () => {
 
   it('uses a plateaued radial fade (1.0 across core workspace, smooth fade to 0 at outer edge)', () => {
     expect(FLOOR_FADE_INNER_RADIUS).toBeGreaterThanOrEqual(1.2);
@@ -523,256 +513,114 @@ describe('Issue #442: floor grid visibility, 0.25m/0.5m resolution, and 5x5 two-
     expect(radialFade(FLOOR_RADIUS + 1, 0, FLOOR_RADIUS)).toBe(0);
   });
 
-  it('tightens Cross (+) and Grid to 0.25 m minor / 0.5 m major with legible arm sizes and RGBA attributes', () => {
+  it('simplifies floor grid styles to grid/off while preserving backwards-compatible parsing and normalization', () => {
+    expect(FLOOR_GRID_STYLES).toEqual(['grid', 'off']);
+    expect(DEFAULT_FLOOR_GRID_STYLE).toBe('grid');
+
+    for (const raw of ['grid', 'GRID', ' lines ', 'full', 'cross', 'CROSS', 'crosses', 'plus', '+', 'dots', 'DOTS', 'dot', 'points', 'on', 'true', '1']) {
+      expect(parseFloorGridStyle(raw)).toBe('grid');
+    }
+    for (const raw of ['off', 'OFF', ' none ', 'hidden', 'false', '0']) {
+      expect(parseFloorGridStyle(raw)).toBe('off');
+    }
+    expect(parseFloorGridStyle(null)).toBeUndefined();
+    expect(parseFloorGridStyle('')).toBeUndefined();
+    expect(parseFloorGridStyle('unknown')).toBeUndefined();
+
+    expect(normalizeFloorGridStyle('cross')).toBe('grid');
+    expect(normalizeFloorGridStyle('dots')).toBe('grid');
+    expect(normalizeFloorGridStyle('off')).toBe('off');
+    expect(normalizeFloorGridStyle(undefined)).toBe('grid');
+  });
+
+  it('renders softened cool violet/blueish floor grid lines in Dark and Light modes with clean toggle disposal', () => {
     expect(FLOOR_MINOR_STEP).toBeCloseTo(0.25, 6);
     expect(FLOOR_MAJOR_EVERY).toBe(2);
     expect(FLOOR_MAJOR_STEP).toBeCloseTo(0.5, 6);
-    expect(FLOOR_CROSS_MINOR_ARM).toBeGreaterThanOrEqual(0.022);
-    expect(FLOOR_CROSS_MINOR_ARM).toBeLessThanOrEqual(0.026);
-    expect(FLOOR_CROSS_MAJOR_ARM).toBeGreaterThanOrEqual(0.042);
-    expect(FLOOR_CROSS_MAJOR_ARM).toBeLessThanOrEqual(0.048);
-    expect(FLOOR_CROSS_ORIGIN_ARM).toBeGreaterThanOrEqual(0.06);
-    expect(FLOOR_CROSS_ORIGIN_ARM).toBeLessThanOrEqual(0.07);
 
     for (const mode of ['dark', 'light'] as const) {
       const palette = getThemePalette(mode);
+      const neutralMinor = new THREE.Color(palette.text3Hex);
+      const neutralMajor = new THREE.Color(palette.text2Hex);
 
-      // Cross (+) mode checks
-      const crossGrid = createStudioFloorGrid(palette, 'cross');
-      const crossLines = crossGrid.group.children[0] as THREE.LineSegments;
-      expect(crossLines).toBeInstanceOf(THREE.LineSegments);
-      const crossMat = crossLines.material as THREE.LineBasicMaterial;
-      expect(crossMat.vertexColors).toBe(true);
-      expect(crossMat.transparent).toBe(true);
-      expect(crossMat.depthWrite).toBe(false);
+      // Legacy 'cross'/'dots' passed programmatically normalize to 'grid'
+      const legacyGrid = createStudioFloorGrid(palette, 'cross' as unknown as FloorGridStyle);
+      expect(legacyGrid.getStyle()).toBe('grid');
+      legacyGrid.setStyle('dots' as unknown as FloorGridStyle);
+      expect(legacyGrid.getStyle()).toBe('grid');
+      legacyGrid.dispose();
 
-      const pos = crossLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const col = crossLines.geometry.getAttribute('color') as THREE.BufferAttribute;
-      expect(col.itemSize).toBe(4);
-
-      // Inspect horizontal segment half-lengths at minor (0.25, 0) and major (0.5, 0)
-      let minorArmFound: number | null = null;
-      let majorArmFound: number | null = null;
-      let minorAlpha = 0;
-      let majorAlpha = 0;
-      for (let i = 0; i < pos.count; i += 2) {
-        const x1 = pos.getX(i);
-        const z1 = pos.getZ(i);
-        const x2 = pos.getX(i + 1);
-        const z2 = pos.getZ(i + 1);
-        if (Math.abs(z1) < 1e-5 && Math.abs(z2) < 1e-5) {
-          const cx = (x1 + x2) / 2;
-          const halfLen = Math.abs(x2 - x1) / 2;
-          if (Math.abs(cx - 0.25) < 1e-4) {
-            minorArmFound = halfLen;
-            minorAlpha = col.getW(i);
-          } else if (Math.abs(cx - 0.5) < 1e-4) {
-            majorArmFound = halfLen;
-            majorAlpha = col.getW(i);
-          }
-        }
-      }
-      expect(minorArmFound).toBeCloseTo(FLOOR_CROSS_MINOR_ARM, 4);
-      expect(majorArmFound).toBeCloseTo(FLOOR_CROSS_MAJOR_ARM, 4);
-      expect(majorAlpha).toBeGreaterThan(minorAlpha);
-      expect(minorAlpha).toBeGreaterThanOrEqual(0.5);
-      crossGrid.dispose();
-
-      // Grid mode checks: 0.25 m minor vs 0.5 m major line alpha distinction
       const lineGrid = createStudioFloorGrid(palette, 'grid');
+      expect(lineGrid.group.visible).toBe(true);
+      expect(lineGrid.group.children).toHaveLength(1);
       const gridLines = lineGrid.group.children[0] as THREE.LineSegments;
       expect(gridLines).toBeInstanceOf(THREE.LineSegments);
+      expect(gridLines.name).toBe('studio:floor_grid');
+
+      const mat = gridLines.material as THREE.LineBasicMaterial;
+      expect(mat.vertexColors).toBe(true);
+      expect(mat.transparent).toBe(true);
+      expect(mat.depthWrite).toBe(false);
+
       const gPos = gridLines.geometry.getAttribute('position') as THREE.BufferAttribute;
       const gCol = gridLines.geometry.getAttribute('color') as THREE.BufferAttribute;
       expect(gCol.itemSize).toBe(4);
 
       let lineMinorAlpha = 0;
       let lineMajorAlpha = 0;
+      let axisXAlpha = 0;
+      const minorRgb = new THREE.Color();
+      const majorRgb = new THREE.Color();
       for (let i = 0; i < gPos.count; i += 2) {
         const x1 = gPos.getX(i);
         const z1 = gPos.getZ(i);
         const x2 = gPos.getX(i + 1);
         const z2 = gPos.getZ(i + 1);
-        // Horizontal segment from x=0 to x=0.25 at z=0.25 (minor) and z=0.5 (major)
+        // Horizontal segment from x=0 to x=0.25 at z=0 (+X axis), z=0.25 (minor), and z=0.5 (major)
         if (Math.abs(x1) < 1e-4 && Math.abs(x2 - 0.25) < 1e-4) {
-          if (Math.abs(z1 - 0.25) < 1e-4 && Math.abs(z2 - 0.25) < 1e-4) {
+          if (Math.abs(z1) < 1e-4 && Math.abs(z2) < 1e-4) {
+            axisXAlpha = gCol.getW(i);
+          } else if (Math.abs(z1 - 0.25) < 1e-4 && Math.abs(z2 - 0.25) < 1e-4) {
             lineMinorAlpha = gCol.getW(i);
+            minorRgb.setRGB(gCol.getX(i), gCol.getY(i), gCol.getZ(i));
           } else if (Math.abs(z1 - 0.5) < 1e-4 && Math.abs(z2 - 0.5) < 1e-4) {
             lineMajorAlpha = gCol.getW(i);
+            majorRgb.setRGB(gCol.getX(i), gCol.getY(i), gCol.getZ(i));
           }
         }
       }
-      expect(lineMinorAlpha).toBeGreaterThanOrEqual(0.35);
-      expect(lineMajorAlpha).toBeGreaterThan(lineMinorAlpha * 1.35);
+
+      // Softened opacities that sit calmly behind CAD/Muted/Wireframe rigs
+      expect(lineMinorAlpha).toBeGreaterThanOrEqual(0.14);
+      expect(lineMinorAlpha).toBeLessThanOrEqual(0.28);
+      expect(lineMajorAlpha).toBeGreaterThanOrEqual(0.28);
+      expect(lineMajorAlpha).toBeLessThanOrEqual(0.45);
+      expect(lineMajorAlpha).toBeGreaterThan(lineMinorAlpha * 1.4);
+      expect(axisXAlpha).toBeGreaterThan(lineMajorAlpha);
+      expect(axisXAlpha).toBeLessThanOrEqual(0.65);
+
+      // Subtle cool violet/blueish tint derived from theme tokens (blue channel clearly dominant)
+      expect(minorRgb.b).toBeGreaterThan(minorRgb.r);
+      expect(minorRgb.b).toBeGreaterThan(minorRgb.g);
+      expect(majorRgb.b).toBeGreaterThan(majorRgb.r);
+      expect(majorRgb.b).toBeGreaterThan(majorRgb.g);
+      expect(minorRgb.b - minorRgb.g).toBeGreaterThan(neutralMinor.b - neutralMinor.g + 0.04);
+      expect(majorRgb.b - majorRgb.g).toBeGreaterThan(neutralMajor.b - neutralMajor.g + 0.04);
+
+      // Clean toggle off -> disposal -> toggle back on
+      const geoDispose = vi.spyOn(gridLines.geometry, 'dispose');
+      const matDispose = vi.spyOn(mat, 'dispose');
+
+      lineGrid.setStyle('off');
+      expect(lineGrid.group.visible).toBe(false);
+      expect(lineGrid.group.children).toHaveLength(0);
+      expect(geoDispose).toHaveBeenCalledTimes(1);
+      expect(matDispose).toHaveBeenCalledTimes(1);
+
+      lineGrid.setStyle('grid');
+      expect(lineGrid.group.visible).toBe(true);
+      expect(lineGrid.group.children).toHaveLength(1);
       lineGrid.dispose();
-    }
-  });
-
-  it('builds KiCad/Nostromo 5x5 two-tier sharp square Dots mode with two THREE.Points layers and zero overlap', () => {
-    expect(FLOOR_DOT_MINOR_STEP).toBeCloseTo(0.1, 6);
-    expect(FLOOR_DOT_MAJOR_EVERY).toBe(5);
-    expect(FLOOR_DOT_MAJOR_STEP).toBeCloseTo(0.5, 6);
-    expect(FLOOR_DOT_MAJOR_SIZE).toBeGreaterThanOrEqual(4.5);
-    expect(FLOOR_DOT_MAJOR_SIZE).toBeLessThanOrEqual(5.0);
-    expect(FLOOR_DOT_MINOR_SIZE).toBeGreaterThanOrEqual(1.5);
-    expect(FLOOR_DOT_MINOR_SIZE).toBeLessThanOrEqual(2.0);
-    expect(FLOOR_DOT_MINOR_RADIUS).toBeGreaterThanOrEqual(2.8);
-    expect(FLOOR_DOT_MINOR_RADIUS).toBeLessThanOrEqual(3.5);
-    expect(FLOOR_DOT_MINOR_RADIUS).toBeLessThan(FLOOR_DOT_MAJOR_RADIUS);
-
-    for (const mode of ['dark', 'light'] as const) {
-      const palette = getThemePalette(mode);
-      const grid = createStudioFloorGrid(palette, 'dots');
-
-      expect(grid.group.children).toHaveLength(1);
-      const dotsGroup = grid.group.children[0] as THREE.Group;
-      expect(dotsGroup).toBeInstanceOf(THREE.Group);
-      expect(dotsGroup.name).toBe('studio:floor_dots');
-
-      const pointsLayers = dotsGroup.children.filter((c): c is THREE.Points => c instanceof THREE.Points);
-      expect(pointsLayers).toHaveLength(2);
-
-      const minorLayer = pointsLayers.find((p) => p.name === 'studio:floor_dots_minor')!;
-      const majorLayer = pointsLayers.find((p) => p.name === 'studio:floor_dots_major')!;
-      expect(minorLayer).toBeDefined();
-      expect(majorLayer).toBeDefined();
-
-      const minorMat = minorLayer.material as THREE.PointsMaterial;
-      const majorMat = majorLayer.material as THREE.PointsMaterial;
-
-      // Sharp WebGL squares: NO sprite texture map
-      expect(majorMat.map).toBeNull();
-      expect(minorMat.map).toBeNull();
-      expect(majorMat.sizeAttenuation).toBe(false);
-      expect(minorMat.sizeAttenuation).toBe(false);
-      expect(majorMat.vertexColors).toBe(true);
-      expect(minorMat.vertexColors).toBe(true);
-      expect(majorMat.transparent).toBe(true);
-      expect(minorMat.transparent).toBe(true);
-      expect(majorMat.depthWrite).toBe(false);
-      expect(minorMat.depthWrite).toBe(false);
-      expect(majorMat.size).toBeGreaterThanOrEqual(4.5);
-      expect(majorMat.size).toBeLessThanOrEqual(5.0);
-      expect(minorMat.size).toBeGreaterThanOrEqual(1.5);
-      expect(minorMat.size).toBeLessThanOrEqual(2.0);
-
-      const majorPos = majorLayer.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const majorCol = majorLayer.geometry.getAttribute('color') as THREE.BufferAttribute;
-      const minorPos = minorLayer.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const minorCol = minorLayer.geometry.getAttribute('color') as THREE.BufferAttribute;
-      expect(majorCol.itemSize).toBe(4);
-      expect(minorCol.itemSize).toBe(4);
-
-      // Lean point count: ~2.5k–6k total, tighter minor radius
-      const totalPoints = majorPos.count + minorPos.count;
-      expect(totalPoints).toBeGreaterThanOrEqual(2500);
-      expect(totalPoints).toBeLessThanOrEqual(6000);
-
-      const key = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z * 100)}`;
-      const majorCoords = new Set<string>();
-      let majorMaxR = 0;
-      let majorCenterAlpha = 0;
-      const majorRgb = new THREE.Color();
-      for (let i = 0; i < majorPos.count; i++) {
-        const x = majorPos.getX(i);
-        const z = majorPos.getZ(i);
-        majorCoords.add(key(x, z));
-        majorMaxR = Math.max(majorMaxR, Math.hypot(x, z));
-        // Every major dot lies on a 0.5 m multiple
-        expect(Math.abs(Math.round(x / 0.5) * 0.5 - x)).toBeLessThan(1e-4);
-        expect(Math.abs(Math.round(z / 0.5) * 0.5 - z)).toBeLessThan(1e-4);
-        if (Math.hypot(x, z) < 0.01) {
-          majorCenterAlpha = majorCol.getW(i);
-          majorRgb.setRGB(majorCol.getX(i), majorCol.getY(i), majorCol.getZ(i));
-        }
-      }
-
-      const minorCoords = new Set<string>();
-      let minorMaxR = 0;
-      let minorCenterAlpha = 0;
-      const minorRgb = new THREE.Color();
-      for (let i = 0; i < minorPos.count; i++) {
-        const x = minorPos.getX(i);
-        const z = minorPos.getZ(i);
-        const k = key(x, z);
-        // Zero overlap with major coordinates
-        expect(majorCoords.has(k)).toBe(false);
-        minorCoords.add(k);
-        minorMaxR = Math.max(minorMaxR, Math.hypot(x, z));
-        // Every minor dot lies on a 0.1 m multiple
-        expect(Math.abs(Math.round(x / 0.1) * 0.1 - x)).toBeLessThan(1e-4);
-        expect(Math.abs(Math.round(z / 0.1) * 0.1 - z)).toBeLessThan(1e-4);
-        if (Math.hypot(x, z) <= FLOOR_DOT_MINOR_FADE_INNER && minorCenterAlpha === 0) {
-          minorCenterAlpha = minorCol.getW(i);
-          minorRgb.setRGB(minorCol.getX(i), minorCol.getY(i), minorCol.getZ(i));
-        }
-      }
-
-      // Exact 5x5 subdivision inside [0, 0.5] x [0, 0.5]:
-      // 4 minor dots between (0,0) and (0.5,0) along X, 4 along Z, and 16 interior dots
-      let axisXMinorCount = 0;
-      let axisZMinorCount = 0;
-      let interiorMinorCount = 0;
-      for (let ix = 0; ix <= 5; ix++) {
-        for (let iz = 0; iz <= 5; iz++) {
-          const x = ix * 0.1;
-          const z = iz * 0.1;
-          const isCorner = (ix === 0 || ix === 5) && (iz === 0 || iz === 5);
-          if (isCorner) {
-            expect(majorCoords.has(key(x, z))).toBe(true);
-            expect(minorCoords.has(key(x, z))).toBe(false);
-          } else {
-            expect(minorCoords.has(key(x, z))).toBe(true);
-            if (iz === 0 && ix > 0 && ix < 5) axisXMinorCount++;
-            if (ix === 0 && iz > 0 && iz < 5) axisZMinorCount++;
-            if (ix > 0 && ix < 5 && iz > 0 && iz < 5) interiorMinorCount++;
-          }
-        }
-      }
-      expect(axisXMinorCount).toBe(4);
-      expect(axisZMinorCount).toBe(4);
-      expect(interiorMinorCount).toBe(16);
-
-      // Minor dots have tighter fade radius than major dots
-      expect(minorMaxR).toBeLessThanOrEqual(FLOOR_DOT_MINOR_RADIUS);
-      expect(majorMaxR).toBeGreaterThan(minorMaxR + 1.5);
-
-      // Minor prominence is deliberately quieter (~35-45% of major alpha)
-      const alphaRatio = minorCenterAlpha / majorCenterAlpha;
-      expect(alphaRatio).toBeGreaterThanOrEqual(0.35);
-      expect(alphaRatio).toBeLessThanOrEqual(0.45);
-
-      // Legible contrast in Dark (brighter than bg) & Light (darker than bg)
-      const bgColor = new THREE.Color(palette.bg0Hex);
-      const majorLum = srgbLuminance(majorRgb);
-      const minorLum = srgbLuminance(minorRgb);
-      const bgLum = srgbLuminance(bgColor);
-      if (mode === 'dark') {
-        expect(majorLum).toBeGreaterThan(minorLum + 0.12);
-        expect(minorLum).toBeGreaterThan(bgLum + 0.25);
-      } else {
-        expect(majorLum).toBeLessThan(minorLum - 0.1);
-        expect(minorLum).toBeLessThan(bgLum - 0.35);
-      }
-
-      // Clean style switching & disposal
-      const majorGeoDispose = vi.spyOn(majorLayer.geometry, 'dispose');
-      const minorGeoDispose = vi.spyOn(minorLayer.geometry, 'dispose');
-      const majorMatDispose = vi.spyOn(majorMat, 'dispose');
-      const minorMatDispose = vi.spyOn(minorMat, 'dispose');
-
-      grid.setStyle('off');
-      expect(grid.group.visible).toBe(false);
-      expect(grid.group.children).toHaveLength(0);
-      expect(majorGeoDispose).toHaveBeenCalledTimes(1);
-      expect(minorGeoDispose).toHaveBeenCalledTimes(1);
-      expect(majorMatDispose).toHaveBeenCalledTimes(1);
-      expect(minorMatDispose).toHaveBeenCalledTimes(1);
-
-      grid.setStyle('dots');
-      expect(grid.group.visible).toBe(true);
-      expect(grid.group.children).toHaveLength(1);
-      grid.dispose();
     }
   });
 });

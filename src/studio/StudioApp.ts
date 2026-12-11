@@ -81,6 +81,7 @@ import {
 import {
   DEFAULT_CAMERA_PROJECTION,
   DEFAULT_FLOOR_GRID_STYLE,
+  normalizeFloorGridStyle,
   parseCameraProjectionMode,
   parseFloorGridStyle,
   STUDIO_CATALOG_MIME,
@@ -314,8 +315,10 @@ export class RibcageStudioApp {
     this.exploded = Boolean(options.initialExploded);
     this.renderStyle =
       options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_RIG_RENDER_STYLE;
-    this.floorGridStyle =
-      options.initialFloorGridStyle ?? loadSavedFloorGridStyle() ?? DEFAULT_FLOOR_GRID_STYLE;
+    this.floorGridStyle = normalizeFloorGridStyle(
+      options.initialFloorGridStyle ?? loadSavedFloorGridStyle(),
+      DEFAULT_FLOOR_GRID_STYLE,
+    );
     this.cameraProjection =
       options.initialCameraProjection ?? loadSavedCameraProjection() ?? DEFAULT_CAMERA_PROJECTION;
     this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
@@ -1762,9 +1765,10 @@ export class RibcageStudioApp {
   }
 
   public setFloorGridStyle(style: FloorGridStyle): void {
-    this.floorGridStyle = style;
-    saveFloorGridStyle(style);
-    this.viewport?.setFloorGridStyle(style);
+    const next = normalizeFloorGridStyle(style, DEFAULT_FLOOR_GRID_STYLE);
+    this.floorGridStyle = next;
+    saveFloorGridStyle(next);
+    this.viewport?.setFloorGridStyle(next);
   }
 
   public getCameraProjection(): CameraProjectionMode {

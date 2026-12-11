@@ -165,8 +165,9 @@ describe('Issue #455: minimal embed chrome omission & configurable viewer defaul
     expect(vp.getRenderStyle()).toBe('wireframe');
     expect(viewer.getTfMode()).toBe('auto');
     expect(vp.getTfMode()).toBe('auto');
-    expect(viewer.getFloorGridStyle()).toBe('dots');
-    expect(vp.getFloorGridStyle()).toBe('dots');
+    // Legacy 'dots' attribute maps cleanly to simplified 'grid' mode
+    expect(viewer.getFloorGridStyle()).toBe('grid');
+    expect(vp.getFloorGridStyle()).toBe('grid');
     expect(viewer.getCameraProjection()).toBe('persp');
     expect(vp.getCameraProjection()).toBe('persp');
 

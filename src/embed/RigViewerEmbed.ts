@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_CAMERA_PROJECTION,
   DEFAULT_FLOOR_GRID_STYLE,
+  normalizeFloorGridStyle,
   parseCameraAttribute,
   parseCameraProjectionMode,
   parseCameraView,
@@ -98,7 +99,7 @@ export interface RibcageRigViewerOptions {
   /** Clean alias for `tfMode` (`all` | `auto` | `off` | boolean). */
   tf?: TfVisibilityMode | boolean;
   floorGridStyle?: FloorGridStyle;
-  /** Clean alias for `floorGridStyle` (`cross` | `grid` | `dots` | `off`). */
+  /** Clean alias for `floorGridStyle` (`grid` | `off`). */
   grid?: FloorGridStyle;
   cameraProjection?: CameraProjectionMode;
   /** Clean alias supporting projection (`ortho` | `persp`), view preset (`iso`, `front`, ...), or `persp:iso` / `ortho:35,25`. */
@@ -365,11 +366,12 @@ export class RibcageRigViewer {
       'off';
     this.container.setAttribute('data-tf', this.tfMode);
 
-    this.floorGridStyle =
+    this.floorGridStyle = normalizeFloorGridStyle(
       options.floorGridStyle ??
-      options.grid ??
-      parseFloorGridStyle(container.getAttribute('data-grid')) ??
-      DEFAULT_FLOOR_GRID_STYLE;
+        options.grid ??
+        parseFloorGridStyle(container.getAttribute('data-grid')),
+      DEFAULT_FLOOR_GRID_STYLE,
+    );
     this.container.setAttribute('data-grid', this.floorGridStyle);
 
     const parsedOptCamera = parseCameraAttribute(options.camera);
@@ -1259,9 +1261,10 @@ export class RibcageRigViewer {
   }
 
   public setFloorGridStyle(style: FloorGridStyle): void {
-    this.floorGridStyle = style;
-    this.container.setAttribute('data-grid', style);
-    this.viewport?.setFloorGridStyle(style);
+    const next = normalizeFloorGridStyle(style, DEFAULT_FLOOR_GRID_STYLE);
+    this.floorGridStyle = next;
+    this.container.setAttribute('data-grid', next);
+    this.viewport?.setFloorGridStyle(next);
   }
 
   public getCameraProjection(): CameraProjectionMode {

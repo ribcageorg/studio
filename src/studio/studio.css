@@ -724,7 +724,7 @@ body.is-catalog-dragging *,
   justify-content: space-between;
   gap: 6px;
   min-height: 24px;
-  padding: 2px 6px;
+  padding: 0 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--rc-text1);
@@ -759,8 +759,8 @@ body.is-catalog-dragging *,
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   align-self: stretch;
 }
 
@@ -782,8 +782,8 @@ body.is-catalog-dragging *,
   content: '';
   position: absolute;
   left: 6px;
-  top: -3px;
-  bottom: -3px;
+  top: -1px;
+  bottom: -1px;
   width: 1px;
   background: var(--rc-border2);
 }
@@ -792,14 +792,14 @@ body.is-catalog-dragging *,
   content: '';
   position: absolute;
   left: 6px;
-  top: -3px;
-  bottom: -3px;
+  top: -1px;
+  bottom: -1px;
   width: 1px;
   background: var(--rc-border2);
 }
 
 .studio-tree-guide-branch.is-last::before {
-  bottom: 50%;
+  bottom: calc(50% - 1px);
 }
 
 .studio-tree-guide-branch::after {
@@ -874,6 +874,7 @@ body.is-catalog-dragging *,
 }
 
 .studio-tree-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
