@@ -8,8 +8,11 @@ import {
   unmarkWidgetMounted,
   type FlattenedRigNode,
 } from '../shared/dom';
-import { applyThemeTokens, observeHostColorScheme, resolveInitialTheme } from '../shared/theme';
-import '../styles/tokens.css';
+import {
+  applyWidgetThemeTokens,
+  observeHostColorScheme,
+  resolveInitialTheme,
+} from '../shared/theme';
 import '../styles/widgets.css';
 import './flow.css';
 
@@ -491,7 +494,7 @@ export class RibcageFlowGraph {
 
   private applyThemeAttribute(): void {
     this.container.setAttribute('data-theme', this.theme);
-    applyThemeTokens(this.container, this.theme);
+    applyWidgetThemeTokens(this.container, this.theme);
   }
 
   private updateThemeButtonLabel(): void {

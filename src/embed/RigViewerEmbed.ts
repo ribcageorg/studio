@@ -8,18 +8,23 @@ import {
   unmarkWidgetMounted,
 } from '../shared/dom';
 import {
-  applyThemeTokens,
+  applyWidgetThemeTokens,
   observeHostColorScheme,
   resolveInitialTheme,
 } from '../shared/theme';
 import {
   DEFAULT_CAMERA_PROJECTION,
   DEFAULT_FLOOR_GRID_STYLE,
+  parseCameraAttribute,
   parseCameraProjectionMode,
+  parseCameraView,
   parseFloorGridStyle,
   parseWheelZoomMode,
   StudioViewport,
   type CameraProjectionMode,
+  type CameraViewAngles,
+  type CameraViewInput,
+  type CameraViewPreset,
   type FloorGridStyle,
   type ProjectedRigAnchor,
   type ViewportRenderFrameInfo,
@@ -32,12 +37,25 @@ import {
   RIG_RENDER_STYLES,
   type RigRenderStyle,
 } from '../viewer/lineArt';
-import '../styles/tokens.css';
 import '../styles/widgets.css';
 import '../viewer/viewer.css';
 
-export type { CameraProjectionMode, FloorGridStyle, WheelZoomMode, TfVisibilityMode };
-export { parseCameraProjectionMode, parseFloorGridStyle, parseWheelZoomMode };
+export type {
+  CameraProjectionMode,
+  CameraViewAngles,
+  CameraViewInput,
+  CameraViewPreset,
+  FloorGridStyle,
+  WheelZoomMode,
+  TfVisibilityMode,
+};
+export {
+  parseCameraAttribute,
+  parseCameraProjectionMode,
+  parseCameraView,
+  parseFloorGridStyle,
+  parseWheelZoomMode,
+};
 
 export const DEFAULT_DRIVER_ENVS: readonly string[] = ['mujoco', 'real'];
 
@@ -50,6 +68,14 @@ const DRIVER_ENV_LABELS: Record<string, string> = {
   toy: 'Toy',
   sim: 'Sim',
 };
+
+export interface RibcageRigViewerChromeOptions {
+  showToolbar: boolean;
+  showViewCube: boolean;
+  showHome: boolean;
+  showHint: boolean;
+  showTitle: boolean;
+}
 
 export interface RibcageRigViewerOptions {
   spec?: RigSpec | string;
@@ -66,9 +92,31 @@ export interface RibcageRigViewerOptions {
   showcase?: boolean;
   wheelZoom?: WheelZoomMode;
   renderStyle?: RigRenderStyle;
+  /** Clean alias for `renderStyle` (`shaded` | `cad` | `muted` | `wireframe`). */
+  render?: RigRenderStyle;
   tfMode?: TfVisibilityMode;
+  /** Clean alias for `tfMode` (`all` | `auto` | `off` | boolean). */
+  tf?: TfVisibilityMode | boolean;
   floorGridStyle?: FloorGridStyle;
+  /** Clean alias for `floorGridStyle` (`cross` | `grid` | `dots` | `off`). */
+  grid?: FloorGridStyle;
   cameraProjection?: CameraProjectionMode;
+  /** Clean alias supporting projection (`ortho` | `persp`), view preset (`iso`, `front`, ...), or `persp:iso` / `ortho:35,25`. */
+  camera?: CameraProjectionMode | string;
+  /** Initial / Home camera view preset (`iso`, `front`, `top`, ...) or `{ azimuth, elevation }` / `"azDeg,elDeg"`. */
+  cameraView?: CameraViewInput;
+  /** Minimal embed mode: defaults chrome controls (`showToolbar`, `showViewCube`, `showHome`, `showHint`, `showTitle`) off and omits disabled chrome DOM cleanly. */
+  minimal?: boolean;
+  /** Show bottom control toolbar (`data-toolbar`). Defaults to `!minimal`. */
+  showToolbar?: boolean;
+  /** Show 3D ViewCube (`data-viewcube` / `data-view-cube`). Defaults to `!minimal`. */
+  showViewCube?: boolean;
+  /** Show Home camera reset button (`data-home`). Defaults to `!minimal`. */
+  showHome?: boolean;
+  /** Show bottom interaction hint (`data-hint`). Defaults to `!minimal`. */
+  showHint?: boolean;
+  /** Show top-left title badge when `title` is set (`data-show-title`). Defaults to `!minimal`. */
+  showTitle?: boolean;
   studioUrl?: string;
   /** Disable IntersectionObserver lazy WebGL mounting (defaults to true when IntersectionObserver exists). */
   lazy?: boolean;
@@ -198,6 +246,13 @@ export class RibcageRigViewer {
   private tfMode: TfVisibilityMode;
   private floorGridStyle: FloorGridStyle;
   private cameraProjection: CameraProjectionMode;
+  private cameraView: CameraViewAngles | undefined;
+  private readonly minimal: boolean;
+  private readonly showToolbar: boolean;
+  private readonly showViewCube: boolean;
+  private readonly showHome: boolean;
+  private readonly showHint: boolean;
+  private readonly showTitle: boolean;
   private exploded: boolean;
   private readonly hoverExplode: boolean;
   private readonly callouts: boolean;
@@ -227,12 +282,12 @@ export class RibcageRigViewer {
   private leftColEl: HTMLElement | null = null;
   private rightColEl: HTMLElement | null = null;
   private calloutEntries: CalloutCardEntry[] = [];
-  private hintEl!: HTMLElement;
+  private hintEl: HTMLElement | null = null;
   private styleButtons = new Map<RigRenderStyle, HTMLButtonElement>();
-  private tfBtnEl!: HTMLButtonElement;
-  private explodeBtnEl!: HTMLButtonElement;
-  private cameraBtnEl!: HTMLButtonElement;
-  private resetBtnEl!: HTMLButtonElement;
+  private tfBtnEl: HTMLButtonElement | null = null;
+  private explodeBtnEl: HTMLButtonElement | null = null;
+  private cameraBtnEl: HTMLButtonElement | null = null;
+  private resetBtnEl: HTMLButtonElement | null = null;
   private statusEl: HTMLElement | null = null;
 
   // Underlying unified viewport & lifecycle observers
@@ -260,29 +315,78 @@ export class RibcageRigViewer {
       'modifier';
     this.container.setAttribute('data-wheel-zoom', this.wheelZoom);
 
+    this.minimal =
+      options.minimal ??
+      parseBoolAttribute(container.getAttribute('data-minimal')) ??
+      false;
+    if (this.minimal) {
+      this.container.setAttribute('data-minimal', 'true');
+    } else if (container.hasAttribute('data-minimal')) {
+      this.container.setAttribute('data-minimal', 'false');
+    }
+
+    const defaultChrome = !this.minimal;
+    this.showToolbar =
+      options.showToolbar ??
+      parseBoolAttribute(container.getAttribute('data-toolbar')) ??
+      defaultChrome;
+    this.showViewCube =
+      options.showViewCube ??
+      parseBoolAttribute(container.getAttribute('data-viewcube')) ??
+      parseBoolAttribute(container.getAttribute('data-view-cube')) ??
+      defaultChrome;
+    this.showHome =
+      options.showHome ??
+      parseBoolAttribute(container.getAttribute('data-home')) ??
+      defaultChrome;
+    this.showHint =
+      options.showHint ??
+      parseBoolAttribute(container.getAttribute('data-hint')) ??
+      defaultChrome;
+    this.showTitle =
+      options.showTitle ??
+      parseBoolAttribute(container.getAttribute('data-show-title')) ??
+      defaultChrome;
+
     this.renderStyle =
       options.renderStyle ??
+      options.render ??
       parseRigRenderStyle(container.getAttribute('data-render-style')) ??
+      parseRigRenderStyle(container.getAttribute('data-render')) ??
       DEFAULT_RIG_RENDER_STYLE;
     this.container.setAttribute('data-render-style', this.renderStyle);
 
+    const optTf =
+      typeof options.tf === 'boolean' ? (options.tf ? 'all' : 'off') : options.tf;
     this.tfMode =
       options.tfMode ??
+      optTf ??
       parseTfAttribute(container.getAttribute('data-tf')) ??
       'off';
     this.container.setAttribute('data-tf', this.tfMode);
 
     this.floorGridStyle =
       options.floorGridStyle ??
+      options.grid ??
       parseFloorGridStyle(container.getAttribute('data-grid')) ??
       DEFAULT_FLOOR_GRID_STYLE;
     this.container.setAttribute('data-grid', this.floorGridStyle);
 
+    const parsedOptCamera = parseCameraAttribute(options.camera);
+    const parsedAttrCamera = parseCameraAttribute(container.getAttribute('data-camera'));
     this.cameraProjection =
       options.cameraProjection ??
-      parseCameraProjectionMode(container.getAttribute('data-camera')) ??
+      parsedOptCamera.projection ??
+      parsedAttrCamera.projection ??
       DEFAULT_CAMERA_PROJECTION;
     this.container.setAttribute('data-camera', this.cameraProjection);
+
+    this.cameraView =
+      parseCameraView(options.cameraView) ??
+      parsedOptCamera.view ??
+      parseCameraView(container.getAttribute('data-camera-view')) ??
+      parseCameraView(container.getAttribute('data-camera-angles')) ??
+      parsedAttrCamera.view;
 
     this.exploded =
       options.exploded ??
@@ -361,16 +465,17 @@ export class RibcageRigViewer {
     this.stageEl.appendChild(this.viewportHostEl);
     this.container.appendChild(this.stageEl);
 
+    const hasVisibleTitle = this.showTitle && this.title.length > 0;
     if (this.callouts) {
       this.container.classList.toggle('is-callouts-always', !this.hoverExplode);
-      this.container.classList.toggle('has-embed-title', this.title.length > 0);
+      this.container.classList.toggle('has-embed-title', hasVisibleTitle);
       this.leadersSvgEl = document.createElementNS(SVG_NS, 'svg');
       this.leadersSvgEl.setAttribute('class', 'rc-viewer-leaders');
       this.leadersSvgEl.setAttribute('aria-hidden', 'true');
       this.stageEl.appendChild(this.leadersSvgEl);
     }
 
-    if (this.title.length > 0) {
+    if (hasVisibleTitle) {
       const titleBadgeEl = createEl('div', 'rc-embed-title', this.title);
       titleBadgeEl.setAttribute('data-embed-title', 'true');
       this.stageEl.appendChild(titleBadgeEl);
@@ -383,98 +488,112 @@ export class RibcageRigViewer {
       this.stageEl.addEventListener('pointerleave', this.handleStagePointerLeave);
     }
 
-    const footerOverlay = createEl('div', 'rc-embed-overlay-bar');
-
-    this.hintEl = createEl('span', 'rc-viewer-hint', this.getHintText());
-
-    const controls = createEl('div', 'rc-embed-controls');
-    controls.setAttribute('role', 'toolbar');
-    controls.setAttribute('aria-label', 'Rig viewer controls');
-
-    // Render style segmented pills
-    const styleGroup = createEl('div', 'rc-embed-segmented');
-    styleGroup.setAttribute('role', 'group');
-    styleGroup.setAttribute('aria-label', 'Render style');
+    this.hintEl = null;
+    this.tfBtnEl = null;
+    this.explodeBtnEl = null;
+    this.cameraBtnEl = null;
+    this.resetBtnEl = null;
     this.styleButtons.clear();
-    for (const style of RIG_RENDER_STYLES) {
-      const btn = createEl('button', 'rc-btn rc-embed-seg-btn', RENDER_STYLE_LABELS[style]);
-      btn.type = 'button';
-      btn.setAttribute('data-action', 'render-style');
-      btn.setAttribute('data-render-style', style);
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.setRenderStyle(style);
-      });
-      this.styleButtons.set(style, btn);
-      styleGroup.appendChild(btn);
+
+    if (this.showHint || this.showToolbar) {
+      const footerOverlay = createEl('div', 'rc-embed-overlay-bar');
+
+      if (this.showHint) {
+        this.hintEl = createEl('span', 'rc-viewer-hint', this.getHintText());
+        footerOverlay.appendChild(this.hintEl);
+      }
+
+      if (this.showToolbar) {
+        const controls = createEl('div', 'rc-embed-controls');
+        controls.setAttribute('role', 'toolbar');
+        controls.setAttribute('aria-label', 'Rig viewer controls');
+
+        // Render style segmented pills
+        const styleGroup = createEl('div', 'rc-embed-segmented');
+        styleGroup.setAttribute('role', 'group');
+        styleGroup.setAttribute('aria-label', 'Render style');
+        for (const style of RIG_RENDER_STYLES) {
+          const btn = createEl('button', 'rc-btn rc-embed-seg-btn', RENDER_STYLE_LABELS[style]);
+          btn.type = 'button';
+          btn.setAttribute('data-action', 'render-style');
+          btn.setAttribute('data-render-style', style);
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.setRenderStyle(style);
+          });
+          this.styleButtons.set(style, btn);
+          styleGroup.appendChild(btn);
+        }
+
+        const sep1 = createEl('span', 'rc-embed-sep');
+        sep1.setAttribute('aria-hidden', 'true');
+
+        // TF toggle
+        this.tfBtnEl = createEl('button', 'rc-btn', 'TF');
+        this.tfBtnEl.type = 'button';
+        this.tfBtnEl.setAttribute('data-action', 'tf');
+        this.tfBtnEl.title = 'Toggle TF coordinate frames';
+        this.tfBtnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setTfMode(this.tfMode === 'all' ? 'off' : 'all');
+        });
+
+        // Explode toggle (hidden unless spec has mounted sub-rigs)
+        this.explodeBtnEl = createEl('button', 'rc-btn', 'EXPLODE');
+        this.explodeBtnEl.type = 'button';
+        this.explodeBtnEl.setAttribute('data-action', 'explode');
+        this.explodeBtnEl.title = 'Toggle exploded assembly view';
+        this.explodeBtnEl.hidden = true;
+        this.explodeBtnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setExploded(!this.exploded);
+        });
+
+        // Ortho / Persp toggle
+        this.cameraBtnEl = createEl('button', 'rc-btn', this.cameraProjection === 'persp' ? 'PERSP' : 'ORTHO');
+        this.cameraBtnEl.type = 'button';
+        this.cameraBtnEl.setAttribute('data-action', 'camera');
+        this.cameraBtnEl.title = 'Toggle Orthographic / Perspective projection';
+        this.cameraBtnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setCameraProjection(this.cameraProjection === 'ortho' ? 'persp' : 'ortho');
+        });
+
+        // Reset view button
+        this.resetBtnEl = createEl('button', 'rc-btn', 'RESET');
+        this.resetBtnEl.type = 'button';
+        this.resetBtnEl.setAttribute('data-action', 'reset');
+        this.resetBtnEl.title = 'Reset camera view';
+        this.resetBtnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.resetView();
+        });
+
+        controls.append(
+          styleGroup,
+          sep1,
+          this.tfBtnEl,
+          this.explodeBtnEl,
+          this.cameraBtnEl,
+          this.resetBtnEl,
+        );
+
+        if (this.studioUrl.length > 0) {
+          const sep2 = createEl('span', 'rc-embed-sep');
+          sep2.setAttribute('aria-hidden', 'true');
+          const link = createEl('a', 'rc-btn rc-embed-studio-link', 'OPEN IN STUDIO ↗');
+          link.href = this.studioUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.setAttribute('data-action', 'open-studio');
+          controls.append(sep2, link);
+        }
+
+        footerOverlay.appendChild(controls);
+      }
+
+      this.stageEl.appendChild(footerOverlay);
     }
-
-    const sep1 = createEl('span', 'rc-embed-sep');
-    sep1.setAttribute('aria-hidden', 'true');
-
-    // TF toggle
-    this.tfBtnEl = createEl('button', 'rc-btn', 'TF');
-    this.tfBtnEl.type = 'button';
-    this.tfBtnEl.setAttribute('data-action', 'tf');
-    this.tfBtnEl.title = 'Toggle TF coordinate frames';
-    this.tfBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setTfMode(this.tfMode === 'all' ? 'off' : 'all');
-    });
-
-    // Explode toggle (hidden unless spec has mounted sub-rigs)
-    this.explodeBtnEl = createEl('button', 'rc-btn', 'EXPLODE');
-    this.explodeBtnEl.type = 'button';
-    this.explodeBtnEl.setAttribute('data-action', 'explode');
-    this.explodeBtnEl.title = 'Toggle exploded assembly view';
-    this.explodeBtnEl.hidden = true;
-    this.explodeBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setExploded(!this.exploded);
-    });
-
-    // Ortho / Persp toggle
-    this.cameraBtnEl = createEl('button', 'rc-btn', this.cameraProjection === 'persp' ? 'PERSP' : 'ORTHO');
-    this.cameraBtnEl.type = 'button';
-    this.cameraBtnEl.setAttribute('data-action', 'camera');
-    this.cameraBtnEl.title = 'Toggle Orthographic / Perspective projection';
-    this.cameraBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setCameraProjection(this.cameraProjection === 'ortho' ? 'persp' : 'ortho');
-    });
-
-    // Reset view button
-    this.resetBtnEl = createEl('button', 'rc-btn', 'RESET');
-    this.resetBtnEl.type = 'button';
-    this.resetBtnEl.setAttribute('data-action', 'reset');
-    this.resetBtnEl.title = 'Reset camera view';
-    this.resetBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.resetView();
-    });
-
-    controls.append(
-      styleGroup,
-      sep1,
-      this.tfBtnEl,
-      this.explodeBtnEl,
-      this.cameraBtnEl,
-      this.resetBtnEl,
-    );
-
-    if (this.studioUrl.length > 0) {
-      const sep2 = createEl('span', 'rc-embed-sep');
-      sep2.setAttribute('aria-hidden', 'true');
-      const link = createEl('a', 'rc-btn rc-embed-studio-link', 'OPEN IN STUDIO ↗');
-      link.href = this.studioUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.setAttribute('data-action', 'open-studio');
-      controls.append(sep2, link);
-    }
-
-    footerOverlay.append(this.hintEl, controls);
-    this.stageEl.appendChild(footerOverlay);
 
     if (this.callouts) {
       this.cardsLayerEl = createEl('div', 'rc-cards-layer');
@@ -506,19 +625,27 @@ export class RibcageRigViewer {
       btn.setAttribute('aria-pressed', String(active));
     }
 
-    const tfActive = this.tfMode === 'all';
-    this.tfBtnEl.classList.toggle('is-active', tfActive);
-    this.tfBtnEl.setAttribute('aria-pressed', String(tfActive));
+    if (this.tfBtnEl) {
+      const tfActive = this.tfMode === 'all';
+      this.tfBtnEl.classList.toggle('is-active', tfActive);
+      this.tfBtnEl.setAttribute('aria-pressed', String(tfActive));
+    }
 
-    const hasMounts = countMountedSubRigs(this.spec) > 0;
-    this.explodeBtnEl.hidden = !hasMounts;
-    this.explodeBtnEl.classList.toggle('is-active', this.exploded);
-    this.explodeBtnEl.setAttribute('aria-pressed', String(this.exploded));
+    if (this.explodeBtnEl) {
+      const hasMounts = countMountedSubRigs(this.spec) > 0;
+      this.explodeBtnEl.hidden = !hasMounts;
+      this.explodeBtnEl.classList.toggle('is-active', this.exploded);
+      this.explodeBtnEl.setAttribute('aria-pressed', String(this.exploded));
+    }
 
-    this.cameraBtnEl.textContent = this.cameraProjection === 'persp' ? 'PERSP' : 'ORTHO';
-    this.cameraBtnEl.setAttribute('aria-pressed', String(this.cameraProjection === 'persp'));
+    if (this.cameraBtnEl) {
+      this.cameraBtnEl.textContent = this.cameraProjection === 'persp' ? 'PERSP' : 'ORTHO';
+      this.cameraBtnEl.setAttribute('aria-pressed', String(this.cameraProjection === 'persp'));
+    }
 
-    this.hintEl.textContent = this.getHintText();
+    if (this.hintEl) {
+      this.hintEl.textContent = this.getHintText();
+    }
   }
 
   private showStatus(message: string, isError = false): void {
@@ -572,6 +699,9 @@ export class RibcageRigViewer {
       tfMode: this.tfMode,
       floorGridStyle: this.floorGridStyle,
       cameraProjection: this.cameraProjection,
+      cameraView: this.cameraView,
+      showViewCube: this.showViewCube,
+      showHome: this.showHome,
       exploded: this.getEffectiveExplodeTarget(),
       wheelZoom: this.wheelZoom,
       paused: !this.isIntersecting,
@@ -991,7 +1121,7 @@ export class RibcageRigViewer {
 
   private applyThemeAttribute(): void {
     this.container.setAttribute('data-theme', this.theme);
-    applyThemeTokens(this.container, this.theme);
+    applyWidgetThemeTokens(this.container, this.theme);
   }
 
   public async setSpec(source: RigSpec | string): Promise<void> {
@@ -1145,6 +1275,34 @@ export class RibcageRigViewer {
     this.syncToolbarState();
   }
 
+  public getCameraView(): CameraViewAngles | undefined {
+    return this.cameraView ? { ...this.cameraView } : this.viewport?.getHomeCameraAngles();
+  }
+
+  public setCameraView(
+    view: CameraViewInput,
+    options?: { immediate?: boolean; updateHome?: boolean },
+  ): boolean {
+    const parsed = parseCameraView(view);
+    if (!parsed) return false;
+    this.cameraView = parsed;
+    return this.viewport ? this.viewport.setCameraView(parsed, options) : true;
+  }
+
+  public isMinimal(): boolean {
+    return this.minimal;
+  }
+
+  public getChromeOptions(): RibcageRigViewerChromeOptions {
+    return {
+      showToolbar: this.showToolbar,
+      showViewCube: this.showViewCube,
+      showHome: this.showHome,
+      showHint: this.showHint,
+      showTitle: this.showTitle,
+    };
+  }
+
   public setExploded(exploded: boolean, options?: { immediate?: boolean }): void {
     this.exploded = exploded;
     this.container.setAttribute('data-exploded', String(exploded));
@@ -1232,6 +1390,11 @@ export class RibcageRigViewer {
     this.cardsLayerEl = null;
     this.leftColEl = null;
     this.rightColEl = null;
+    this.hintEl = null;
+    this.tfBtnEl = null;
+    this.explodeBtnEl = null;
+    this.cameraBtnEl = null;
+    this.resetBtnEl = null;
     this.styleButtons.clear();
     unmarkWidgetMounted(this.container);
   }

@@ -120,6 +120,13 @@ export function parseWheelZoomMode(raw: string | null | undefined): WheelZoomMod
   return undefined;
 }
 
+export type CameraViewPreset = 'iso' | ViewCubeTargetId;
+export interface CameraViewAngles {
+  azimuth: number;
+  elevation: number;
+}
+export type CameraViewInput = CameraViewPreset | CameraViewAngles | string;
+
 export function parseCameraProjectionMode(
   raw: string | null | undefined,
 ): CameraProjectionMode | undefined {
@@ -128,6 +135,71 @@ export function parseCameraProjectionMode(
   if (normalized === 'ortho' || normalized === 'orthographic') return 'ortho';
   if (normalized === 'persp' || normalized === 'perspective') return 'persp';
   return undefined;
+}
+
+export function parseCameraView(
+  raw: CameraViewInput | null | undefined,
+): CameraViewAngles | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (typeof raw === 'object') {
+    if (Number.isFinite(raw.azimuth) && Number.isFinite(raw.elevation)) {
+      return {
+        azimuth: normalizeAngle(raw.azimuth),
+        elevation: Math.max(-VIEW_CUBE_MAX_ELEVATION, Math.min(VIEW_CUBE_MAX_ELEVATION, raw.elevation)),
+      };
+    }
+    return undefined;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === 'iso' || normalized === 'isometric' || normalized === 'home' || normalized === 'default') {
+    return { azimuth: DEFAULT_AZIMUTH, elevation: DEFAULT_ELEVATION };
+  }
+  const cubeAngles = resolveViewCubeAngles(normalized as ViewCubeTargetId, DEFAULT_AZIMUTH);
+  if (cubeAngles) {
+    return { azimuth: cubeAngles.azimuth, elevation: cubeAngles.elevation };
+  }
+  const parts = normalized.split(',').map((part) => part.trim().replace(/deg$/i, '').trim());
+  if (parts.length === 2) {
+    const azDeg = Number(parts[0]);
+    const elDeg = Number(parts[1]);
+    if (Number.isFinite(azDeg) && Number.isFinite(elDeg)) {
+      const azRad = normalizeAngle((azDeg * Math.PI) / 180);
+      const elRad = Math.max(
+        -VIEW_CUBE_MAX_ELEVATION,
+        Math.min(VIEW_CUBE_MAX_ELEVATION, (elDeg * Math.PI) / 180),
+      );
+      return { azimuth: azRad, elevation: elRad };
+    }
+  }
+  return undefined;
+}
+
+export function parseCameraAttribute(
+  raw: string | null | undefined,
+): { projection?: CameraProjectionMode; view?: CameraViewAngles } {
+  if (!raw) return {};
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const directProj = parseCameraProjectionMode(trimmed);
+  if (directProj) {
+    return { projection: directProj };
+  }
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx > 0) {
+    const left = trimmed.slice(0, colonIdx).trim();
+    const right = trimmed.slice(colonIdx + 1).trim();
+    const projection = parseCameraProjectionMode(left);
+    const view = parseCameraView(right);
+    if (projection || view) {
+      return { projection, view };
+    }
+  }
+  const directView = parseCameraView(trimmed);
+  if (directView) {
+    return { view: directView };
+  }
+  return {};
 }
 
 export type { ViewCubeTargetId, FloorGridStyle };
@@ -235,6 +307,12 @@ export interface StudioViewportOptions {
   baseUrl?: string;
   floorGridStyle?: FloorGridStyle;
   cameraProjection?: CameraProjectionMode;
+  /** Initial / Home camera view preset ('iso', 'front', 'top', ...) or angles ({ azimuth, elevation } rad or "azDeg,elDeg"). */
+  cameraView?: CameraViewInput;
+  /** Mount the 3D ViewCube navigation widget (defaults to true; when false, ViewCube DOM is omitted). */
+  showViewCube?: boolean;
+  /** Mount the Home camera reset button (defaults to true; when false, Home button DOM is omitted). */
+  showHome?: boolean;
   /** Lightweight inspect-only mode for docs embeds (disables gizmos, drag-to-mount, floor editing, catalog drops, and Studio editor HUD). */
   readOnly?: boolean;
   /** Render with a transparent WebGL background for seamless page blending (defaults to true in readOnly mode, false in full Studio). */
@@ -643,6 +721,7 @@ export class StudioViewport {
   private hudAxisLegendEl!: HTMLElement;
   private emptyHintEl!: HTMLElement;
   private viewCube: ViewCube | null = null;
+  private standaloneHomeBtnEl: HTMLButtonElement | null = null;
 
   // Inline pill state
   private pillRenderedKey: string | null = null;
@@ -691,6 +770,8 @@ export class StudioViewport {
   private orbitTarget = new THREE.Vector3(0, 0, 0);
   private baseOrbitRadius = 4.0;
   private orbitRadius = 4.0;
+  private homeAzimuth = DEFAULT_AZIMUTH;
+  private homeElevation = DEFAULT_ELEVATION;
   private azimuth = DEFAULT_AZIMUTH;
   private elevation = DEFAULT_ELEVATION;
   private cameraAnim: CameraSnapAnimation | null = null;
@@ -759,6 +840,8 @@ export class StudioViewport {
   private readonly hoverFocusDim: boolean;
   private readonly includeExplodedFraming: boolean;
   private readonly framingHorizontalInsetPx: number;
+  private readonly showViewCube: boolean;
+  private readonly showHome: boolean;
   private wheelZoom: WheelZoomMode;
   private rootAnchorLocal = new THREE.Vector3();
 
@@ -776,6 +859,8 @@ export class StudioViewport {
     this.hoverFocusDim = Boolean(options.hoverFocusDim);
     this.includeExplodedFraming = Boolean(options.includeExplodedFraming);
     this.framingHorizontalInsetPx = Math.max(0, options.framingHorizontalInsetPx ?? 0);
+    this.showViewCube = options.showViewCube ?? true;
+    this.showHome = options.showHome ?? true;
     this.wheelZoom = options.wheelZoom ?? (this.readOnly ? 'modifier' : 'always');
     this.paused = Boolean(options.paused);
     this.theme = options.theme ?? 'dark';
@@ -785,6 +870,13 @@ export class StudioViewport {
     this.renderStyle = options.renderStyle ?? DEFAULT_RIG_RENDER_STYLE;
     this.floorGridStyle = options.floorGridStyle ?? DEFAULT_FLOOR_GRID_STYLE;
     this.cameraProjection = options.cameraProjection ?? DEFAULT_CAMERA_PROJECTION;
+    const initialView = parseCameraView(options.cameraView);
+    if (initialView) {
+      this.homeAzimuth = initialView.azimuth;
+      this.homeElevation = initialView.elevation;
+      this.azimuth = initialView.azimuth;
+      this.elevation = initialView.elevation;
+    }
     this.explodedTarget = options.exploded ? 1 : 0;
     this.explodeFactor = this.explodedTarget;
 
@@ -965,33 +1057,60 @@ export class StudioViewport {
       'L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM · CLICK TF SQUARE · G/R GIZMO · T TF MODE',
     );
 
-    this.viewCube = new ViewCube({
-      theme: this.theme,
-      azimuth: this.azimuth,
-      elevation: this.elevation,
-      callbacks: {
-        onSelectView: (viewId) => {
-          this.snapToView(viewId);
+    if (this.showViewCube) {
+      this.viewCube = new ViewCube({
+        theme: this.theme,
+        azimuth: this.azimuth,
+        elevation: this.elevation,
+        showHome: this.showHome,
+        callbacks: {
+          onSelectView: (viewId) => {
+            this.snapToView(viewId);
+          },
+          onHome: () => {
+            this.snapToHome();
+          },
+          onDragStart: () => {
+            this.cancelCameraAnimation();
+          },
+          onDragOrbit: (dx, dy) => {
+            this.applyOrbitDelta(dx, dy);
+          },
         },
-        onHome: () => {
+      });
+    } else {
+      this.viewCube = null;
+      if (this.showHome) {
+        const homeBtn = createEl('button', 'studio-view-cube-home is-standalone');
+        homeBtn.type = 'button';
+        homeBtn.setAttribute('data-view-cube-home', 'true');
+        homeBtn.setAttribute('aria-label', 'Reset camera to Home view');
+        homeBtn.title = 'Reset camera to Home view';
+        homeBtn.innerHTML =
+          '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
+          '<path d="M2.2 7.6L8 2.6l5.8 5M4 6.5V13h3v-3.4h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square" stroke-linejoin="miter"/>' +
+          '</svg>';
+        homeBtn.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+        });
+        homeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
           this.snapToHome();
-        },
-        onDragStart: () => {
-          this.cancelCameraAnimation();
-        },
-        onDragOrbit: (dx, dy) => {
-          this.applyOrbitDelta(dx, dy);
-        },
-      },
-    });
+        });
+        this.standaloneHomeBtnEl = homeBtn;
+      } else {
+        this.standaloneHomeBtnEl = null;
+      }
+    }
 
     if (this.readOnly) {
       this.container.classList.add('is-readonly');
-      this.container.append(
-        this.canvasEl,
-        this.framePillEl,
-        this.viewCube.element,
-      );
+      this.container.append(this.canvasEl, this.framePillEl);
+      if (this.viewCube) {
+        this.container.appendChild(this.viewCube.element);
+      } else if (this.standaloneHomeBtnEl) {
+        this.container.appendChild(this.standaloneHomeBtnEl);
+      }
     } else {
       this.container.append(
         this.canvasEl,
@@ -1003,9 +1122,13 @@ export class StudioViewport {
         this.framePillEl,
         this.hudAxisLegendEl,
         this.viewportBarEl,
-        this.viewCube.element,
-        this.hudStatusEl,
       );
+      if (this.viewCube) {
+        this.container.appendChild(this.viewCube.element);
+      } else if (this.standaloneHomeBtnEl) {
+        this.container.appendChild(this.standaloneHomeBtnEl);
+      }
+      this.container.appendChild(this.hudStatusEl);
     }
   }
 
@@ -1509,7 +1632,9 @@ export class StudioViewport {
       if (!this.isGizmoDragging && !this.catalogDrag && !this.tetherPreview) {
         if (
           e.target instanceof Node &&
-          (this.framePillEl.contains(e.target) || this.viewCube?.containsNode(e.target))
+          (this.framePillEl.contains(e.target) ||
+            this.viewCube?.containsNode(e.target) ||
+            this.standaloneHomeBtnEl?.contains(e.target))
         ) {
           return;
         }
@@ -5186,8 +5311,8 @@ export class StudioViewport {
     const framing = computeProjectedBoxFraming({
       box,
       aspect: effectiveAspect,
-      azimuth: DEFAULT_AZIMUTH,
-      elevation: DEFAULT_ELEVATION,
+      azimuth: this.homeAzimuth,
+      elevation: this.homeElevation,
       fovDeg: PERSP_FOV_DEG,
       targetFill: HOME_TARGET_FILL_RATIO,
     });
@@ -5720,12 +5845,45 @@ export class StudioViewport {
     return true;
   }
 
+  public setCameraView(
+    view: CameraViewInput,
+    options?: { immediate?: boolean; updateHome?: boolean },
+  ): boolean {
+    const resolved = parseCameraView(view);
+    if (!resolved) return false;
+    if (options?.updateHome) {
+      this.homeAzimuth = resolved.azimuth;
+      this.homeElevation = resolved.elevation;
+      this.computeSceneFraming();
+    }
+    this.startCameraAnimation(
+      {
+        azimuth: resolved.azimuth,
+        elevation: resolved.elevation,
+        target: this.baseOrbitTarget.clone(),
+        radius: options?.updateHome ? this.baseOrbitRadius : this.orbitRadius,
+        zoom: options?.updateHome ? 1.0 : this.cameraZoom,
+        orthoHalfH: options?.updateHome ? this.baseOrthoHalfH : this.activeOrthoHalfH,
+        perspDistance: options?.updateHome ? this.basePerspDistance : this.activePerspDistance,
+      },
+      options?.immediate ?? false,
+    );
+    return true;
+  }
+
+  public getHomeCameraAngles(): CameraViewAngles {
+    return {
+      azimuth: this.homeAzimuth,
+      elevation: this.homeElevation,
+    };
+  }
+
   public snapToHome(options?: { immediate?: boolean }): void {
     this.computeSceneFraming();
     this.startCameraAnimation(
       {
-        azimuth: DEFAULT_AZIMUTH,
-        elevation: DEFAULT_ELEVATION,
+        azimuth: this.homeAzimuth,
+        elevation: this.homeElevation,
         target: this.baseOrbitTarget.clone(),
         radius: this.baseOrbitRadius,
         zoom: 1.0,
@@ -6077,6 +6235,8 @@ export class StudioViewport {
     this.unbindEvents();
     this.viewCube?.dispose();
     this.viewCube = null;
+    this.standaloneHomeBtnEl?.remove();
+    this.standaloneHomeBtnEl = null;
     this.disposeCatalogDragPreviewMesh();
     this.clearFloorItemsVisuals();
     this.clearSceneContents();

@@ -479,8 +479,8 @@ describe('Issue #429: borderless transparent .ribcage-rig-viewer embed defaults'
     );
 
     // .ribcage-flow-graph keeps its card border & background in widgets.css
-    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*border:\s*1px solid var\(--rc-border1\)/);
-    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*background:\s*var\(--rc-bg0\)/);
+    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*border:\s*1px solid var\(--rc-border1[,)]/);
+    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*background:\s*var\(--rc-bg0[,)]/);
     // Shared selector in widgets.css does NOT apply border or opaque bg to .ribcage-rig-viewer
     expect(widgetsCss).not.toMatch(/\.ribcage-rig-viewer,\s*\.ribcage-flow-graph\s*\{[^}]*border:\s*1px/);
 

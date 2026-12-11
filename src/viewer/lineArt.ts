@@ -1241,16 +1241,16 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.edgeLines, true);
       setGroupVisibility(collections.wireMeshes, false);
     } else {
-      // 'wireframe': subtle depth-tinted translucent body fill (~12-14%) + airy structural wireframe
-      // + crisp high-contrast feature creases in both Dark and Light themes.
+      // 'wireframe': global crisp hover-style wireframe — subtle depth-tinted translucent body fill
+      // + clear structural wireframe mesh + razor-sharp feature creases in Dark and Light.
       setSharedFillMaterial(sharedMats.wireFillMat);
       const wireFillCol = isLight
         ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text3Hex, 0.35)
-        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, 0.25);
+        : mixPaletteColor(nextPalette.text2Hex, nextPalette.bg3Hex, 0.22);
       if (isHighlighted) {
-        wireFillCol.lerp(new THREE.Color(nextPalette.primaryHex), 0.28);
+        wireFillCol.lerp(new THREE.Color(nextPalette.primaryHex), 0.36);
       } else if (isDimmed) {
-        wireFillCol.lerp(new THREE.Color(nextPalette.bg2Hex), 0.45);
+        wireFillCol.lerp(new THREE.Color(nextPalette.bg2Hex), 0.48);
       }
       sharedMats.wireFillMat.color.copy(wireFillCol);
       if (!sharedMats.wireFillMat.transparent) {
@@ -1262,47 +1262,49 @@ export async function buildLineArtRigVisual(
         : isHighlighted
           ? 0.18
           : isDimmed
-            ? 0.07
+            ? 0.06
             : isLight
-              ? 0.12
-              : 0.14;
+              ? 0.11
+              : 0.12;
       sharedMats.wireFillMat.depthWrite = false;
 
       const wireLineCol = isHighlighted
-        ? mixPaletteColor(nextPalette.text1Hex, nextPalette.primaryHex, 0.35)
-        : isLight
-          ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text3Hex, 0.25)
-          : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, 0.28);
+        ? mixPaletteColor(nextPalette.text1Hex, nextPalette.primaryHex, 0.42)
+        : isDimmed
+          ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text3Hex, 0.35)
+          : isLight
+            ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text3Hex, 0.15)
+            : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, 0.35);
       sharedMats.wireLineMat.color.copy(wireLineCol);
       sharedMats.wireLineMat.transparent = true;
       sharedMats.wireLineMat.depthWrite = false;
       sharedMats.wireLineMat.opacity = isGhosted
         ? 0.06
         : isHighlighted
-          ? 0.32
+          ? 0.36
           : isDimmed
             ? 0.1
             : isLight
-              ? 0.16
-              : 0.18;
+              ? 0.22
+              : 0.24;
 
       const wireEdgeCol = isHighlighted
-        ? new THREE.Color(nextPalette.text1Hex)
-        : isLight
-          ? mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.22)
-          : mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.12);
+        ? mixPaletteColor(nextPalette.text1Hex, nextPalette.primaryHex, 0.3)
+        : isDimmed
+          ? mixPaletteColor(nextPalette.text2Hex, nextPalette.text3Hex, 0.25)
+          : new THREE.Color(nextPalette.text1Hex);
       sharedMats.edgeMat.color.copy(wireEdgeCol);
       sharedMats.edgeMat.transparent = true;
       sharedMats.edgeMat.depthWrite = false;
       sharedMats.edgeMat.opacity = isGhosted
         ? 0.12
         : isHighlighted
-          ? 0.86
+          ? 0.95
           : isDimmed
             ? 0.32
             : isLight
-              ? 0.66
-              : 0.7;
+              ? 0.86
+              : 0.88;
 
       setGroupVisibility(collections.edgeLines, true);
       setGroupVisibility(collections.wireMeshes, true);

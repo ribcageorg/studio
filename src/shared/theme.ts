@@ -358,6 +358,71 @@ export function applyThemeTokens(el: HTMLElement | null | undefined, theme: Them
   return palette;
 }
 
+/**
+ * Clears inline `--rc-*` properties previously stamped onto a widget root so
+ * host-provided `tokens.css` rules remain authoritative.
+ */
+export function clearThemeTokens(el: HTMLElement | null | undefined): void {
+  if (!el?.style) return;
+  const vars = getThemeCssVariables('dark');
+  for (const prop of Object.keys(vars)) {
+    el.style.removeProperty(prop);
+  }
+}
+
+function readHostThemeMode(): ThemeMode | null {
+  const mdTheme = readMdColorScheme();
+  if (mdTheme) return mdTheme;
+  if (typeof document !== 'undefined') {
+    const docTheme =
+      document.documentElement?.getAttribute('data-theme')?.trim().toLowerCase() ??
+      document.body?.getAttribute('data-theme')?.trim().toLowerCase();
+    if (docTheme === 'dark' || docTheme === 'light') {
+      return docTheme;
+    }
+  }
+  return null;
+}
+
+function hasHostCssTokens(el: HTMLElement | null | undefined): boolean {
+  if (!el || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false;
+  }
+  const candidates: Array<HTMLElement | null | undefined> = [
+    el.parentElement,
+    document.body,
+    document.documentElement,
+  ];
+  for (const target of candidates) {
+    if (!target || target === el) continue;
+    try {
+      if (window.getComputedStyle(target).getPropertyValue('--rc-bg0').trim().length > 0) {
+        return true;
+      }
+    } catch {
+      // Ignore environments where getComputedStyle cannot inspect a node
+    }
+  }
+  return false;
+}
+
+/**
+ * Applies `--rc-*` custom properties to an embedded widget root while keeping
+ * host-provided `tokens.css` authoritative whenever the host defines `--rc-*`
+ * tokens matching the widget's active theme.
+ */
+export function applyWidgetThemeTokens(
+  el: HTMLElement | null | undefined,
+  theme: ThemeMode,
+): ThemePalette {
+  const hostTheme = readHostThemeMode();
+  if (hasHostCssTokens(el) && (hostTheme === null || hostTheme === theme)) {
+    clearThemeTokens(el);
+    return getThemePalette(theme);
+  }
+  return applyThemeTokens(el, theme);
+}
+
 export function mapMdColorSchemeToTheme(scheme: string | null | undefined): ThemeMode | null {
   if (!scheme) return null;
   const normalized = scheme.trim().toLowerCase();

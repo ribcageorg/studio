@@ -65,6 +65,7 @@ export interface ViewCubeOptions {
   theme?: ThemeMode;
   azimuth?: number;
   elevation?: number;
+  showHome?: boolean;
   callbacks?: ViewCubeCallbacks;
 }
 
@@ -459,7 +460,7 @@ export class ViewCube {
   private readonly facesGroupEl: SVGGElement;
   private readonly labelsGroupEl: SVGGElement;
   private readonly hoverOutlineEl: SVGPolygonElement;
-  private readonly homeButtonEl: HTMLButtonElement;
+  private readonly homeButtonEl: HTMLButtonElement | null;
 
   private readonly regionNodes = new Map<ViewCubeTargetId, RegionDomNode>();
   private readonly triadNodes: TriadDomNode[] = [];
@@ -496,18 +497,22 @@ export class ViewCube {
     this.element.setAttribute('role', 'region');
     this.element.setAttribute('aria-label', '3D ViewCube Camera Navigation');
 
-    // Compact Home reset button tucked at top-left of the ViewCube
-    this.homeButtonEl = createEl('button', 'studio-view-cube-home');
-    this.homeButtonEl.type = 'button';
-    this.homeButtonEl.setAttribute('data-view-cube-home', 'true');
-    this.homeButtonEl.setAttribute('aria-label', 'Reset camera to Home view');
-    this.homeButtonEl.title = 'Home view (Front-Right-Top)';
-    this.homeButtonEl.innerHTML =
-      '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
-      '<path d="M2.2 7.6L8 2.6l5.8 5M4 6.5V13h3v-3.4h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square" stroke-linejoin="miter"/>' +
-      '</svg>';
-    this.homeButtonEl.addEventListener('pointerdown', this.handleHomePointerDown);
-    this.homeButtonEl.addEventListener('click', this.handleHomeClick);
+    // Compact Home reset button tucked at top-left of the ViewCube (omitted from DOM when disabled)
+    if (options.showHome !== false) {
+      this.homeButtonEl = createEl('button', 'studio-view-cube-home');
+      this.homeButtonEl.type = 'button';
+      this.homeButtonEl.setAttribute('data-view-cube-home', 'true');
+      this.homeButtonEl.setAttribute('aria-label', 'Reset camera to Home view');
+      this.homeButtonEl.title = 'Home view (Front-Right-Top)';
+      this.homeButtonEl.innerHTML =
+        '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
+        '<path d="M2.2 7.6L8 2.6l5.8 5M4 6.5V13h3v-3.4h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square" stroke-linejoin="miter"/>' +
+        '</svg>';
+      this.homeButtonEl.addEventListener('pointerdown', this.handleHomePointerDown);
+      this.homeButtonEl.addEventListener('click', this.handleHomeClick);
+    } else {
+      this.homeButtonEl = null;
+    }
 
     // Main vector SVG stage
     this.svgEl = document.createElementNS(SVG_NS, 'svg');
@@ -612,7 +617,11 @@ export class ViewCube {
       this.hoverOutlineEl,
       this.labelsGroupEl,
     );
-    this.element.append(this.homeButtonEl, this.svgEl);
+    if (this.homeButtonEl) {
+      this.element.append(this.homeButtonEl, this.svgEl);
+    } else {
+      this.element.append(this.svgEl);
+    }
 
     this.render();
   }
@@ -663,8 +672,10 @@ export class ViewCube {
       clearTimeout(this.suppressClickTimer);
       this.suppressClickTimer = null;
     }
-    this.homeButtonEl.removeEventListener('pointerdown', this.handleHomePointerDown);
-    this.homeButtonEl.removeEventListener('click', this.handleHomeClick);
+    if (this.homeButtonEl) {
+      this.homeButtonEl.removeEventListener('pointerdown', this.handleHomePointerDown);
+      this.homeButtonEl.removeEventListener('click', this.handleHomeClick);
+    }
     this.facesGroupEl.removeEventListener('pointerleave', this.handleFacesPointerLeave);
     this.element.remove();
   }

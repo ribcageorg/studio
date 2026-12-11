@@ -29,4 +29,9 @@ for artifact in dist/embed/ribcage-widgets.js dist/embed/ribcage-widgets.css; do
   fi
 done
 
+if grep -Eq '(:root\b|\[data-md-color-scheme)' dist/embed/ribcage-widgets.css; then
+  echo "ERROR: dist/embed/ribcage-widgets.css must not emit global :root or [data-md-color-scheme] token rules" >&2
+  exit 1
+fi
+
 echo "tools/check ok"

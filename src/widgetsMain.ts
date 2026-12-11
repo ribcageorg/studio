@@ -1,7 +1,15 @@
 import { RibcageFlowGraph } from './flow/FlowGraph';
 import { applyThemeTokens } from './shared/theme';
 import type { ThemeMode, WorldKey } from './spec/types';
-import { RibcageRigViewer } from './embed/RigViewerEmbed';
+import {
+  RibcageRigViewer,
+  parseBoolAttribute,
+  parseCameraAttribute,
+  parseCameraView,
+  parseFloorGridStyle,
+  parseTfAttribute,
+} from './embed/RigViewerEmbed';
+import { parseRigRenderStyle } from './viewer/lineArt';
 import './styles/tokens.css';
 import './demo.css';
 
@@ -18,6 +26,24 @@ const rawExploded = params.get('exploded')?.toLowerCase();
 const initialExploded = rawExploded === '1' || rawExploded === 'true';
 
 const specUrl = params.get('spec') || './fixtures/go2_mid360.rig.json';
+const initialMinimal = parseBoolAttribute(params.get('minimal'));
+const initialShowToolbar = parseBoolAttribute(params.get('toolbar'));
+const initialShowViewCube =
+  parseBoolAttribute(params.get('viewcube')) ?? parseBoolAttribute(params.get('viewCube'));
+const initialShowHome = parseBoolAttribute(params.get('home'));
+const initialShowHint = parseBoolAttribute(params.get('hint'));
+const initialShowTitle = parseBoolAttribute(params.get('showTitle'));
+const initialRenderStyle =
+  parseRigRenderStyle(params.get('render')) ??
+  parseRigRenderStyle(params.get('renderStyle')) ??
+  parseRigRenderStyle(params.get('style'));
+const initialTfMode = parseTfAttribute(params.get('tf'));
+const initialFloorGridStyle = parseFloorGridStyle(params.get('grid'));
+const parsedCamera = parseCameraAttribute(params.get('camera'));
+const initialCameraView =
+  parseCameraView(params.get('cameraView')) ??
+  parseCameraView(params.get('cameraAngles')) ??
+  parsedCamera.view;
 
 const viewerHost = document.getElementById('demo-rig-viewer');
 const flowHost = document.getElementById('demo-flow-graph');
@@ -54,6 +80,17 @@ if (viewerHost) {
     world: initialWorld,
     height: 490,
     exploded: initialExploded,
+    minimal: initialMinimal,
+    showToolbar: initialShowToolbar,
+    showViewCube: initialShowViewCube,
+    showHome: initialShowHome,
+    showHint: initialShowHint,
+    showTitle: initialShowTitle,
+    renderStyle: initialRenderStyle,
+    tfMode: initialTfMode,
+    floorGridStyle: initialFloorGridStyle,
+    cameraProjection: parsedCamera.projection,
+    cameraView: initialCameraView,
     onThemeChange: (nextTheme) => syncPageTheme(nextTheme),
   });
 }

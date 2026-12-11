@@ -4,13 +4,19 @@ import {
   DEFAULT_DRIVER_ENVS,
   RibcageRigViewer,
   parseBoolAttribute,
+  parseCameraAttribute,
   parseCameraProjectionMode,
+  parseCameraView,
   parseDriverEnvsAttribute,
   parseFloorGridStyle,
   parseTfAttribute,
   parseWheelZoomMode,
   type CameraProjectionMode,
+  type CameraViewAngles,
+  type CameraViewInput,
+  type CameraViewPreset,
   type FloorGridStyle,
+  type RibcageRigViewerChromeOptions,
   type RibcageRigViewerOptions,
   type TfVisibilityMode,
   type WheelZoomMode,
@@ -26,7 +32,6 @@ import {
   threeQuatToRosRpyDeg,
 } from '../spec/coords';
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
-import '../styles/tokens.css';
 import '../styles/widgets.css';
 
 export type MountedWidgetInstance = RibcageRigViewer | RibcageFlowGraph;
@@ -37,10 +42,25 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   const existing = mountedInstances.get(el);
   if (existing instanceof RibcageRigViewer) return existing;
   const wheelZoom = parseWheelZoomMode(el.getAttribute('data-wheel-zoom'));
-  const renderStyle = parseRigRenderStyle(el.getAttribute('data-render-style'));
+  const renderStyle =
+    parseRigRenderStyle(el.getAttribute('data-render-style')) ??
+    parseRigRenderStyle(el.getAttribute('data-render'));
   const tfMode = parseTfAttribute(el.getAttribute('data-tf'));
   const floorGridStyle = parseFloorGridStyle(el.getAttribute('data-grid'));
-  const cameraProjection = parseCameraProjectionMode(el.getAttribute('data-camera'));
+  const parsedCamera = parseCameraAttribute(el.getAttribute('data-camera'));
+  const cameraProjection = parsedCamera.projection;
+  const cameraView =
+    parseCameraView(el.getAttribute('data-camera-view')) ??
+    parseCameraView(el.getAttribute('data-camera-angles')) ??
+    parsedCamera.view;
+  const minimal = parseBoolAttribute(el.getAttribute('data-minimal'));
+  const showToolbar = parseBoolAttribute(el.getAttribute('data-toolbar'));
+  const showViewCube =
+    parseBoolAttribute(el.getAttribute('data-viewcube')) ??
+    parseBoolAttribute(el.getAttribute('data-view-cube'));
+  const showHome = parseBoolAttribute(el.getAttribute('data-home'));
+  const showHint = parseBoolAttribute(el.getAttribute('data-hint'));
+  const showTitle = parseBoolAttribute(el.getAttribute('data-show-title'));
   const title = el.getAttribute('data-title')?.trim();
   const studioUrl = el.getAttribute('data-studio-url')?.trim();
   const hoverExplode = parseBoolAttribute(el.getAttribute('data-hover-explode'));
@@ -53,6 +73,13 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   if (tfMode) opts.tfMode = tfMode;
   if (floorGridStyle) opts.floorGridStyle = floorGridStyle;
   if (cameraProjection) opts.cameraProjection = cameraProjection;
+  if (cameraView) opts.cameraView = cameraView;
+  if (minimal !== undefined) opts.minimal = minimal;
+  if (showToolbar !== undefined) opts.showToolbar = showToolbar;
+  if (showViewCube !== undefined) opts.showViewCube = showViewCube;
+  if (showHome !== undefined) opts.showHome = showHome;
+  if (showHint !== undefined) opts.showHint = showHint;
+  if (showTitle !== undefined) opts.showTitle = showTitle;
   if (title) opts.title = title;
   if (studioUrl) opts.studioUrl = studioUrl;
   if (hoverExplode !== undefined) opts.hoverExplode = hoverExplode;
@@ -169,14 +196,26 @@ export const RibcageWidgets = {
 
 export type {
   RibcageRigViewerOptions,
+  RibcageRigViewerChromeOptions,
   RibcageFlowGraphOptions,
   WheelZoomMode,
   RigRenderStyle,
   CameraProjectionMode,
+  CameraViewAngles,
+  CameraViewInput,
+  CameraViewPreset,
   FloorGridStyle,
   TfVisibilityMode,
 };
-export { RibcageRigViewer, RibcageFlowGraph, DEFAULT_DRIVER_ENVS, parseDriverEnvsAttribute };
+export {
+  RibcageRigViewer,
+  RibcageFlowGraph,
+  DEFAULT_DRIVER_ENVS,
+  parseCameraAttribute,
+  parseCameraProjectionMode,
+  parseCameraView,
+  parseDriverEnvsAttribute,
+};
 
 if (typeof window !== 'undefined') {
   (window as unknown as { RibcageWidgets?: typeof RibcageWidgets }).RibcageWidgets =
