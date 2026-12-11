@@ -62,7 +62,6 @@ function radialFade(x: number, z: number, radius: number): number {
 
 function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const bg = new THREE.Color(palette.bg0Hex);
   const minorBase = new THREE.Color(palette.border2Hex);
   const majorBase = new THREE.Color(palette.border3Hex);
   const axisXBase = new THREE.Color(palette.axesHex.x);
@@ -73,11 +72,17 @@ function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
   const positions: number[] = [];
   const colors: number[] = [];
-  const tmp = new THREE.Color();
 
-  const pushSeg = (x1: number, z1: number, x2: number, z2: number, col: THREE.Color) => {
+  const pushSeg = (
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    col: THREE.Color,
+    alpha: number,
+  ) => {
     positions.push(x1, 0, z1, x2, 0, z2);
-    colors.push(col.r, col.g, col.b, col.r, col.g, col.b);
+    colors.push(col.r, col.g, col.b, alpha, col.r, col.g, col.b, alpha);
   };
 
   for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
@@ -92,37 +97,33 @@ function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
       if (isOrigin) {
         const arm = 0.065;
+        const axisAlpha = isLight ? 0.6 : 0.55;
         // +X forward (ROS X) & +Y left (Three -Z) subtle tinted origin cross
-        tmp.copy(bg).lerp(axisXBase, isLight ? 0.6 : 0.55);
-        pushSeg(0, 0, arm, 0, tmp);
-        tmp.copy(bg).lerp(majorBase, majorStrength);
-        pushSeg(-arm, 0, 0, 0, tmp);
+        pushSeg(0, 0, arm, 0, axisXBase, axisAlpha);
+        pushSeg(-arm, 0, 0, 0, majorBase, majorStrength);
 
-        tmp.copy(bg).lerp(axisYBase, isLight ? 0.6 : 0.55);
-        pushSeg(0, 0, 0, -arm, tmp);
-        tmp.copy(bg).lerp(majorBase, majorStrength);
-        pushSeg(0, 0, 0, arm, tmp);
+        pushSeg(0, 0, 0, -arm, axisYBase, axisAlpha);
+        pushSeg(0, 0, 0, arm, majorBase, majorStrength);
         continue;
       }
 
       const arm = isMajor ? 0.036 : 0.015;
-      const strength = (isMajor ? majorStrength : minorStrength) * fade;
-      tmp.copy(bg).lerp(isMajor ? majorBase : minorBase, strength);
+      const alpha = (isMajor ? majorStrength : minorStrength) * fade;
+      const col = isMajor ? majorBase : minorBase;
 
-      pushSeg(x - arm, z, x + arm, z, tmp);
-      pushSeg(x, z - arm, x, z + arm, tmp);
+      pushSeg(x - arm, z, x + arm, z, col, alpha);
+      pushSeg(x, z - arm, x, z + arm, col, alpha);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
   return geo;
 }
 
 function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const bg = new THREE.Color(palette.bg0Hex);
   const minorBase = new THREE.Color(palette.border1Hex);
   const majorBase = new THREE.Color(palette.border2Hex);
   const axisXBase = new THREE.Color(palette.axesHex.x);
@@ -133,8 +134,6 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
   const positions: number[] = [];
   const colors: number[] = [];
-  const c1 = new THREE.Color();
-  const c2 = new THREE.Color();
 
   const pushGradSeg = (
     x1: number,
@@ -147,10 +146,8 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
     const f1 = radialFade(x1, z1, FLOOR_RADIUS);
     const f2 = radialFade(x2, z2, FLOOR_RADIUS);
     if (f1 < 0.01 && f2 < 0.01) return;
-    c1.copy(bg).lerp(base, strength * f1);
-    c2.copy(bg).lerp(base, strength * f2);
     positions.push(x1, 0, z1, x2, 0, z2);
-    colors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
+    colors.push(base.r, base.g, base.b, strength * f1, base.r, base.g, base.b, strength * f2);
   };
 
   // Lines parallel to X (constant z)
@@ -197,19 +194,17 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
   return geo;
 }
 
 function buildDotsGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const bg = new THREE.Color(palette.bg0Hex);
   const minorBase = new THREE.Color(palette.border2Hex);
   const majorBase = new THREE.Color(palette.text3Hex);
 
   const positions: number[] = [];
   const colors: number[] = [];
-  const tmp = new THREE.Color();
 
   for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
     const x = ix * MINOR_STEP;
@@ -218,16 +213,16 @@ function buildDotsGeometry(palette: ThemePalette): THREE.BufferGeometry {
       const fade = radialFade(x, z, FLOOR_RADIUS);
       if (fade < 0.015) continue;
       const isMajor = ix % MAJOR_EVERY === 0 && iz % MAJOR_EVERY === 0;
-      const strength = (isMajor ? (isLight ? 0.85 : 0.78) : isLight ? 0.5 : 0.42) * fade;
-      tmp.copy(bg).lerp(isMajor ? majorBase : minorBase, strength);
+      const alpha = (isMajor ? (isLight ? 0.85 : 0.78) : isLight ? 0.5 : 0.42) * fade;
+      const col = isMajor ? majorBase : minorBase;
       positions.push(x, 0, z);
-      colors.push(tmp.r, tmp.g, tmp.b);
+      colors.push(col.r, col.g, col.b, alpha);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
   return geo;
 }
 

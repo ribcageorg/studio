@@ -5,11 +5,14 @@
   box-sizing: border-box;
   font-family: var(--rc-font-sans);
   color: var(--rc-text1);
-  background: var(--rc-bg0);
-  border: 1px solid var(--rc-border1);
   border-radius: 0;
   position: relative;
   -webkit-font-smoothing: antialiased;
+}
+
+.ribcage-flow-graph {
+  background: var(--rc-bg0);
+  border: 1px solid var(--rc-border1);
 }
 
 .ribcage-rig-viewer *,

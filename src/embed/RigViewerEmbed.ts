@@ -402,6 +402,7 @@ export class RibcageRigViewer {
 
     this.viewport = new StudioViewport(this.stageEl, {
       readOnly: true,
+      transparentBackground: true,
       theme: this.theme,
       renderStyle: this.renderStyle,
       tfMode: this.tfMode,
@@ -427,9 +428,9 @@ export class RibcageRigViewer {
 
   private async applySpecToViewport(spec: RigSpec, baseUrl?: string): Promise<void> {
     if (!this.viewport || this.destroyed) return;
+    this.viewport.setExploded(this.exploded, { immediate: true });
     await this.viewport.setSpec(spec, { resetCamera: true, baseUrl });
     if (this.destroyed) return;
-    this.viewport.setExploded(this.exploded, { immediate: true });
     this.viewport.renderOnce();
   }
 

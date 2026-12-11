@@ -1,4 +1,4 @@
-/* RibcageRigViewer unified StudioViewport embed styles — 0px CAD blueprint layout */
+/* RibcageRigViewer unified StudioViewport embed styles — borderless, seamless page blend by default */
 
 .ribcage-rig-viewer {
   position: relative;
@@ -7,8 +7,14 @@
   height: var(--rc-viewer-height, 460px);
   overflow: hidden;
   user-select: none;
-  background: var(--rc-bg0);
+  background: transparent;
+  border: none;
   container-type: inline-size;
+}
+
+.ribcage-rig-viewer[data-framed='true'] {
+  background: var(--rc-bg0);
+  border: 1px solid var(--rc-border1);
 }
 
 .rc-embed-stage {
@@ -16,7 +22,8 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--rc-bg0);
+  background: transparent;
+  border: none;
 }
 
 /* Scoped StudioViewport read-only stage, canvas, ViewCube & hover pill rules */
@@ -25,13 +32,15 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--rc-bg0);
+  background: transparent;
+  border: none;
 }
 
 .ribcage-rig-viewer .studio-viewport-canvas {
   display: block;
   width: 100%;
   height: 100%;
+  background: transparent;
   cursor: grab;
   touch-action: none;
 }
@@ -108,9 +117,10 @@
   align-items: center;
   justify-content: center;
   appearance: none;
-  border: 1px solid var(--rc-border2);
+  border: 1px solid color-mix(in srgb, var(--rc-border2) 55%, transparent);
   border-radius: 0;
-  background: var(--rc-bg1);
+  background: color-mix(in srgb, var(--rc-bg1) 58%, transparent);
+  backdrop-filter: blur(4px);
   color: var(--rc-text2);
   cursor: pointer;
   pointer-events: auto;
@@ -120,7 +130,7 @@
 .ribcage-rig-viewer .studio-view-cube-home:hover {
   color: var(--rc-primary);
   border-color: var(--rc-primary);
-  background: var(--rc-primary-tint);
+  background: color-mix(in srgb, var(--rc-primary-tint) 75%, transparent);
 }
 
 .ribcage-rig-viewer .studio-view-cube-home:focus-visible {
@@ -132,8 +142,9 @@
   position: absolute;
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--rc-border2);
-  background: var(--rc-bg1);
+  border: 1px solid color-mix(in srgb, var(--rc-border2) 70%, transparent);
+  background: color-mix(in srgb, var(--rc-bg1) 76%, transparent);
+  backdrop-filter: blur(4px);
   color: var(--rc-text1);
   z-index: 7;
   pointer-events: none;
@@ -155,33 +166,33 @@
   user-select: none;
 }
 
-/* Top-left optional title overlay */
+/* Top-left optional title overlay — light floating label */
 .rc-embed-title {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 8px;
+  left: 8px;
   z-index: 6;
   pointer-events: none;
   font-family: var(--rc-font-mono);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.05em;
-  color: var(--rc-text1);
-  background: var(--rc-bg1);
-  border: 1px solid var(--rc-border1);
-  padding: 4px 8px;
+  color: var(--rc-text2);
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
   max-width: calc(100% - 140px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Bottom floating corner/footer overlay toolbar */
+/* Bottom floating corner overlay controls — unobtrusive over transparent canvas */
 .rc-embed-overlay-bar {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
   z-index: 6;
   display: flex;
   align-items: flex-end;
@@ -192,13 +203,13 @@
 
 .rc-viewer-hint {
   font-family: var(--rc-font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--rc-text2);
-  background: var(--rc-bg1);
-  border: 1px solid var(--rc-border1);
-  padding: 4px 7px;
+  color: var(--rc-text3);
+  background: transparent;
+  border: none;
+  padding: 3px 2px;
   line-height: 1.2;
   white-space: nowrap;
   pointer-events: none;
@@ -209,11 +220,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   margin-left: auto;
-  background: var(--rc-bg1);
-  border: 1px solid var(--rc-border1);
-  padding: 3px;
+  background: color-mix(in srgb, var(--rc-bg1) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rc-border2) 48%, transparent);
+  backdrop-filter: blur(6px);
+  padding: 2px;
+  opacity: 0.82;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.ribcage-rig-viewer:hover .rc-embed-controls,
+.rc-embed-controls:focus-within {
+  opacity: 1;
+  background: color-mix(in srgb, var(--rc-bg1) 74%, transparent);
+  border-color: color-mix(in srgb, var(--rc-border2) 72%, transparent);
 }
 
 .rc-embed-segmented {
@@ -234,8 +255,8 @@
 .rc-embed-sep {
   display: inline-block;
   width: 1px;
-  height: 15px;
-  background: var(--rc-border1);
+  height: 13px;
+  background: color-mix(in srgb, var(--rc-border2) 55%, transparent);
   margin: 0 2px;
   flex-shrink: 0;
 }
@@ -246,6 +267,22 @@
   padding: 3px 6px;
   line-height: 1.25;
   white-space: nowrap;
+  background: transparent;
+  border-color: transparent;
+  color: var(--rc-text2);
+}
+
+.rc-embed-controls .rc-btn:hover {
+  color: var(--rc-text1);
+  border-color: color-mix(in srgb, var(--rc-border2) 65%, transparent);
+  background: color-mix(in srgb, var(--rc-text1) 7%, transparent);
+}
+
+.rc-embed-controls .rc-btn[aria-pressed='true'],
+.rc-embed-controls .rc-btn.is-active {
+  color: var(--rc-primary);
+  border-color: color-mix(in srgb, var(--rc-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--rc-primary-tint) 68%, transparent);
 }
 
 .rc-embed-controls .rc-btn[hidden] {
@@ -257,13 +294,12 @@
   display: inline-flex;
   align-items: center;
   color: var(--rc-primary);
-  border-color: var(--rc-border2);
 }
 
 .rc-embed-studio-link:hover {
   color: var(--rc-primary);
-  border-color: var(--rc-primary);
-  background: var(--rc-primary-tint);
+  border-color: color-mix(in srgb, var(--rc-primary) 60%, transparent);
+  background: color-mix(in srgb, var(--rc-primary-tint) 68%, transparent);
 }
 
 /* Loading & error status overlay */
@@ -274,7 +310,8 @@
   align-items: center;
   justify-content: center;
   z-index: 8;
-  background: color-mix(in srgb, var(--rc-bg0) 86%, transparent);
+  background: color-mix(in srgb, var(--rc-bg0) 72%, transparent);
+  backdrop-filter: blur(4px);
   font-family: var(--rc-font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;

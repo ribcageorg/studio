@@ -57,6 +57,17 @@ import {
   type StudioFloorGrid,
 } from './floorGrid';
 import {
+  computeCameraBasis,
+  computeProjectedBoxFraming,
+  HOME_TARGET_FILL_RATIO,
+  measureProjectedBoxCoverage,
+  MIN_FRAMING_HALF_EXTENT,
+  type CameraBasis,
+  type ProjectedBoxFramingInput,
+  type ProjectedBoxFramingResult,
+  type ProjectedScreenCoverage,
+} from './cameraFraming';
+import {
   buildTfTreeGraph,
   computeAncestorChain,
   computeHoverMountConnections,
@@ -183,6 +194,18 @@ export interface StudioViewportCallbacks {
   isModalOpen?: () => boolean;
 }
 
+export {
+  computeCameraBasis,
+  computeProjectedBoxFraming,
+  HOME_TARGET_FILL_RATIO,
+  measureProjectedBoxCoverage,
+  MIN_FRAMING_HALF_EXTENT,
+  type CameraBasis,
+  type ProjectedBoxFramingInput,
+  type ProjectedBoxFramingResult,
+  type ProjectedScreenCoverage,
+};
+
 export interface StudioViewportOptions {
   theme?: ThemeMode;
   exploded?: boolean;
@@ -196,6 +219,8 @@ export interface StudioViewportOptions {
   cameraProjection?: CameraProjectionMode;
   /** Lightweight inspect-only mode for docs embeds (disables gizmos, drag-to-mount, floor editing, catalog drops, and Studio editor HUD). */
   readOnly?: boolean;
+  /** Render with a transparent WebGL background for seamless page blending (defaults to true in readOnly mode, false in full Studio). */
+  transparentBackground?: boolean;
   /** Wheel zoom mode: 'always' (default in Studio), 'modifier' (default in readOnly), or 'none'. */
   wheelZoom?: WheelZoomMode;
   /** Start with RAF loop paused (e.g. off-screen embeds). */
@@ -315,6 +340,10 @@ interface CameraSnapAnimation {
   targetRadius: number;
   startZoom: number;
   targetZoom: number;
+  startOrthoHalfH: number;
+  targetOrthoHalfH: number;
+  startPerspDistance: number;
+  targetPerspDistance: number;
 }
 
 const DEFAULT_AZIMUTH = Math.PI * 0.25;
@@ -635,6 +664,12 @@ export class StudioViewport {
   private elevation = DEFAULT_ELEVATION;
   private cameraAnim: CameraSnapAnimation | null = null;
   private fitRadius = 0.45;
+  private framingBox: THREE.Box3 | null = null;
+  private framingBoundsRadius = 0.45;
+  private baseOrthoHalfH = 0.64;
+  private activeOrthoHalfH = 0.64;
+  private basePerspDistance = 0.64 / PERSP_HALF_FOV_TAN;
+  private activePerspDistance = 0.64 / PERSP_HALF_FOV_TAN;
   private rootCenter = new THREE.Vector3(0, 0, 0);
   private rootRadius = 0.4;
   private hasFramedOnce = false;
@@ -689,6 +724,7 @@ export class StudioViewport {
   private readonly fetchImpl?: typeof fetch;
   private readonly baseUrl?: string;
   private readonly readOnly: boolean;
+  private readonly transparentBackground: boolean;
   private wheelZoom: WheelZoomMode;
 
   private get camera(): THREE.Camera {
@@ -701,6 +737,7 @@ export class StudioViewport {
     this.fetchImpl = options.fetchImpl;
     this.baseUrl = options.baseUrl;
     this.readOnly = Boolean(options.readOnly);
+    this.transparentBackground = options.transparentBackground ?? this.readOnly;
     this.wheelZoom = options.wheelZoom ?? (this.readOnly ? 'modifier' : 'always');
     this.paused = Boolean(options.paused);
     this.theme = options.theme ?? 'dark';
@@ -1018,7 +1055,7 @@ export class StudioViewport {
 
   private initThree(): void {
     const palette = getThemePalette(this.theme);
-    this.scene.background = new THREE.Color(palette.bgHex);
+    this.scene.background = this.transparentBackground ? null : new THREE.Color(palette.bg0Hex);
     this.lightingRig = createStudioLightingRig(palette);
     this.scene.add(this.lightingRig.group);
     this.floorGrid = createStudioFloorGrid(palette, this.floorGridStyle);
@@ -1050,12 +1087,17 @@ export class StudioViewport {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvasEl,
         antialias: true,
-        alpha: false,
+        alpha: this.transparentBackground,
+        premultipliedAlpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      this.renderer.setClearColor(palette.bgHex, 1);
+      if (this.transparentBackground) {
+        this.renderer.setClearColor(0, 0);
+      } else {
+        this.renderer.setClearColor(palette.bg0Hex, 1);
+      }
       this.studioEnv = createStudioEnvironmentMap(this.renderer);
       if (this.studioEnv) {
         this.scene.environment = this.studioEnv.envMap;
@@ -3367,6 +3409,7 @@ export class StudioViewport {
     }
     this.subRigs = [];
     this.allPickMeshes = [];
+    this.framingBox = null;
     this.hoveredRigKey = null;
     this.hoveredFrameId = null;
     this.hoveredMountEdgeKey = null;
@@ -4563,7 +4606,6 @@ export class StudioViewport {
     this.refreshTransformsOnly({ syncGizmo: true });
 
     if (!this.hasFramedOnce || options?.resetCamera) {
-      this.computeSceneFraming();
       this.resetView();
       this.hasFramedOnce = true;
       // Rebuild TF visuals after framing so square/dash sizing uses updated fitRadius
@@ -4889,24 +4931,45 @@ export class StudioViewport {
     this.updateOverlayPositions();
   }
 
-  private computeSceneFraming(): void {
+  public computeCurrentAssemblyBounds(): THREE.Box3 {
     this.assemblyGroup.updateMatrixWorld(true);
-    const totalBox = new THREE.Box3().setFromObject(this.assemblyGroup);
-    const fullOffsets = this.computeCumulativeExplodeOffsets(1.0);
-    for (const sub of this.subRigs) {
-      const fullOffset = fullOffsets.get(sub)!.totalOffset;
-      const subBox = new THREE.Box3().setFromObject(sub.wrapper);
-      subBox.translate(fullOffset);
-      totalBox.union(subBox);
+    this.floorGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    if (this.assemblyGroup.children.length > 0) {
+      box.expandByObject(this.assemblyGroup);
     }
-    const sphere = new THREE.Sphere();
-    totalBox.getBoundingSphere(sphere);
-    this.cancelCameraAnimation();
-    this.baseOrbitTarget.copy(sphere.center);
-    this.orbitTarget.copy(sphere.center);
-    this.fitRadius = Math.max(0.28, sphere.radius);
-    this.baseOrbitRadius = Math.max(2.5, this.fitRadius * 5.2);
-    this.orbitRadius = this.baseOrbitRadius;
+    if (this.floorGroup.children.length > 0) {
+      box.expandByObject(this.floorGroup);
+    }
+    return box;
+  }
+
+  private applyFramingFromBox(box: THREE.Box3, aspect: number): ProjectedBoxFramingResult {
+    const framing = computeProjectedBoxFraming({
+      box,
+      aspect,
+      azimuth: DEFAULT_AZIMUTH,
+      elevation: DEFAULT_ELEVATION,
+      fovDeg: PERSP_FOV_DEG,
+      targetFill: HOME_TARGET_FILL_RATIO,
+    });
+    this.framingBox = box.clone();
+    this.framingBoundsRadius = framing.boundingSphereRadius;
+    this.fitRadius = Math.max(0.05, framing.boundingSphereRadius);
+    this.baseOrbitTarget.copy(framing.center);
+    this.baseOrthoHalfH = framing.orthoHalfH;
+    this.basePerspDistance = framing.perspDistance;
+    this.baseOrbitRadius = framing.orthoDistance;
+    return framing;
+  }
+
+  private computeSceneFraming(): void {
+    const box = this.computeCurrentAssemblyBounds();
+    if (box.isEmpty()) {
+      return;
+    }
+    const { aspect } = this.getViewportSize();
+    this.applyFramingFromBox(box, aspect);
   }
 
   private applyExplodePositions(): void {
@@ -5153,14 +5216,18 @@ export class StudioViewport {
   public setTheme(theme: ThemeMode): void {
     this.theme = theme;
     const palette = getThemePalette(theme);
-    this.scene.background = new THREE.Color(palette.bg0Hex);
+    this.scene.background = this.transparentBackground ? null : new THREE.Color(palette.bg0Hex);
     this.lightingRig?.updatePalette(palette);
     this.floorGrid?.setPalette(palette);
     if (!this.readOnly) {
       this.rebuildFloorDropReticle(palette);
     }
     applyStudioRendererToneMapping(this.renderer, this.scene, palette);
-    this.renderer?.setClearColor(palette.bg0Hex, 1);
+    if (this.transparentBackground) {
+      this.renderer?.setClearColor(0, 0);
+    } else {
+      this.renderer?.setClearColor(palette.bg0Hex, 1);
+    }
     this.rebuildRosTriads(palette.axesHex);
     for (const sub of this.subRigs) {
       sub.guideMat.color.setHex(palette.guideHex);
@@ -5254,6 +5321,34 @@ export class StudioViewport {
     return this.readOnly;
   }
 
+  public isTransparentBackground(): boolean {
+    return this.transparentBackground;
+  }
+
+  public getFramingState(): {
+    target: THREE.Vector3;
+    bounds: THREE.Box3 | null;
+    orthoHalfH: number;
+    perspDistance: number;
+    orbitRadius: number;
+  } {
+    return {
+      target: this.orbitTarget.clone(),
+      bounds: this.framingBox ? this.framingBox.clone() : null,
+      orthoHalfH: this.activeOrthoHalfH,
+      perspDistance: this.activePerspDistance,
+      orbitRadius: this.orbitRadius,
+    };
+  }
+
+  public getProjectedAssemblyCoverage(): ProjectedScreenCoverage | null {
+    const bounds = this.computeCurrentAssemblyBounds();
+    if (bounds.isEmpty()) return null;
+    this.applyCameraZoomAndProjection();
+    this.updateCameraTransform();
+    return measureProjectedBoxCoverage(bounds, this.camera);
+  }
+
   public getSpec(): RigSpec | null {
     return this.spec;
   }
@@ -5303,6 +5398,8 @@ export class StudioViewport {
         target: this.baseOrbitTarget.clone(),
         radius: this.orbitRadius,
         zoom: this.cameraZoom,
+        orthoHalfH: this.activeOrthoHalfH,
+        perspDistance: this.activePerspDistance,
       },
       options?.immediate ?? false,
     );
@@ -5310,6 +5407,7 @@ export class StudioViewport {
   }
 
   public snapToHome(options?: { immediate?: boolean }): void {
+    this.computeSceneFraming();
     this.startCameraAnimation(
       {
         azimuth: DEFAULT_AZIMUTH,
@@ -5317,6 +5415,8 @@ export class StudioViewport {
         target: this.baseOrbitTarget.clone(),
         radius: this.baseOrbitRadius,
         zoom: 1.0,
+        orthoHalfH: this.baseOrthoHalfH,
+        perspDistance: this.basePerspDistance,
       },
       options?.immediate ?? false,
     );
@@ -5346,6 +5446,8 @@ export class StudioViewport {
       target: THREE.Vector3;
       radius: number;
       zoom: number;
+      orthoHalfH: number;
+      perspDistance: number;
     },
     immediate: boolean,
   ): void {
@@ -5358,6 +5460,8 @@ export class StudioViewport {
       this.orbitTarget.copy(goal.target);
       this.orbitRadius = goal.radius;
       this.cameraZoom = goal.zoom;
+      this.activeOrthoHalfH = goal.orthoHalfH;
+      this.activePerspDistance = goal.perspDistance;
       this.resizeViewport();
       this.updateCameraTransform();
       this.updateOverlayPositions();
@@ -5380,6 +5484,10 @@ export class StudioViewport {
       targetRadius: goal.radius,
       startZoom: this.cameraZoom,
       targetZoom: goal.zoom,
+      startOrthoHalfH: this.activeOrthoHalfH,
+      targetOrthoHalfH: goal.orthoHalfH,
+      startPerspDistance: this.activePerspDistance,
+      targetPerspDistance: goal.perspDistance,
     };
   }
 
@@ -5399,9 +5507,20 @@ export class StudioViewport {
     this.orbitRadius = THREE.MathUtils.lerp(anim.startRadius, anim.targetRadius, eased);
 
     const nextZoom = THREE.MathUtils.lerp(anim.startZoom, anim.targetZoom, eased);
-    const zoomChanged = Math.abs(nextZoom - this.cameraZoom) > 1e-5;
+    const nextOrthoHalfH = THREE.MathUtils.lerp(anim.startOrthoHalfH, anim.targetOrthoHalfH, eased);
+    const nextPerspDist = THREE.MathUtils.lerp(
+      anim.startPerspDistance,
+      anim.targetPerspDistance,
+      eased,
+    );
+    const projectionChanged =
+      Math.abs(nextZoom - this.cameraZoom) > 1e-5 ||
+      Math.abs(nextOrthoHalfH - this.activeOrthoHalfH) > 1e-5 ||
+      Math.abs(nextPerspDist - this.activePerspDistance) > 1e-5;
     this.cameraZoom = nextZoom;
-    if (zoomChanged || rawT >= 1) {
+    this.activeOrthoHalfH = nextOrthoHalfH;
+    this.activePerspDistance = nextPerspDist;
+    if (projectionChanged || rawT >= 1) {
       this.applyCameraZoomAndProjection();
       this.updateOutlineWidths();
     }
@@ -5436,58 +5555,81 @@ export class StudioViewport {
     };
   }
 
+  private getViewportSize(): { width: number; height: number; aspect: number } {
+    const rect = this.container.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width || this.container.clientWidth || 800));
+    const height = Math.max(1, Math.round(rect.height || this.container.clientHeight || 540));
+    return { width, height, aspect: width / height };
+  }
+
   private getBaseHalfHeight(): number {
-    return Math.max(0.32, this.fitRadius * 1.42);
+    return Math.max(MIN_FRAMING_HALF_EXTENT, this.activeOrthoHalfH);
   }
 
   private getVisibleFrustumHeight(): number {
+    if (this.cameraProjection === 'persp') {
+      return 2 * this.getEffectiveCameraDistance() * PERSP_HALF_FOV_TAN;
+    }
     return (this.getBaseHalfHeight() * 2) / Math.max(0.1, this.cameraZoom);
   }
 
   private getEffectiveCameraDistance(): number {
     if (this.cameraProjection === 'persp') {
-      const visibleHalfH = this.getBaseHalfHeight() / Math.max(0.1, this.cameraZoom);
-      return Math.max(0.15, visibleHalfH / PERSP_HALF_FOV_TAN);
+      return Math.max(
+        MIN_FRAMING_HALF_EXTENT,
+        this.activePerspDistance / Math.max(0.1, this.cameraZoom),
+      );
     }
     return this.orbitRadius;
   }
 
   private applyCameraZoomAndProjection(): void {
-    const rect = this.container.getBoundingClientRect();
-    const width = Math.max(1, Math.round(rect.width || 800));
-    const height = Math.max(1, Math.round(rect.height || 540));
-    const aspect = width / height;
+    const { aspect } = this.getViewportSize();
     const halfH = this.getBaseHalfHeight();
     const halfW = halfH * aspect;
 
+    const orthoNear = Math.max(1e-4, Math.min(0.01, this.orbitRadius * 0.005));
+    const orthoFar = Math.max(40, this.orbitRadius * 4 + this.framingBoundsRadius * 4);
     this.orthoCamera.left = -halfW;
     this.orthoCamera.right = halfW;
     this.orthoCamera.top = halfH;
     this.orthoCamera.bottom = -halfH;
-    this.orthoCamera.near = 0.01;
-    this.orthoCamera.far = Math.max(40, this.orbitRadius * 4);
+    this.orthoCamera.near = orthoNear;
+    this.orthoCamera.far = orthoFar;
     this.orthoCamera.zoom = this.cameraZoom;
     this.orthoCamera.updateProjectionMatrix();
 
     const perspDist = this.getEffectiveCameraDistance();
     this.perspCamera.fov = PERSP_FOV_DEG;
     this.perspCamera.aspect = aspect;
-    this.perspCamera.near = Math.max(0.005, Math.min(0.05, perspDist * 0.01));
-    this.perspCamera.far = Math.max(60, perspDist * 14);
+    this.perspCamera.near = Math.max(1e-3, Math.min(0.1, perspDist * 0.01));
+    this.perspCamera.far = Math.max(60, perspDist * 14 + this.framingBoundsRadius * 6);
     this.perspCamera.zoom = 1.0;
     this.perspCamera.updateProjectionMatrix();
   }
 
   private resizeViewport(): void {
-    const rect = this.container.getBoundingClientRect();
-    const width = Math.max(1, Math.round(rect.width || 800));
-    const height = Math.max(1, Math.round(rect.height || 540));
+    const { width, height, aspect } = this.getViewportSize();
 
     if (this.renderer) {
       this.renderer.setSize(width, height, false);
     }
 
+    if (this.framingBox && !this.framingBox.isEmpty()) {
+      const framing = this.applyFramingFromBox(this.framingBox, aspect);
+      if (this.cameraAnim) {
+        this.cameraAnim.targetOrthoHalfH = framing.orthoHalfH;
+        this.cameraAnim.targetPerspDistance = framing.perspDistance;
+        this.cameraAnim.targetRadius = framing.orthoDistance;
+      } else {
+        this.activeOrthoHalfH = framing.orthoHalfH;
+        this.activePerspDistance = framing.perspDistance;
+        this.orbitRadius = framing.orthoDistance;
+      }
+    }
+
     this.applyCameraZoomAndProjection();
+    this.updateCameraTransform();
     this.updateOutlineWidths(height);
   }
 
