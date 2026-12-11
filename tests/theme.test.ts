@@ -3,10 +3,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   AXIS_KEYS,
+  DATA_PALETTE_SIZE,
   DESIGN_TOKENS,
   LAYER1_TOKEN_KEYS,
   SEMANTIC_KEYS,
   applyThemeTokens,
+  clearThemeTokens,
   getThemeCssVariables,
   getThemePalette,
   mapMdColorSchemeToTheme,
@@ -137,6 +139,11 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
       for (const axis of AXIS_KEYS) {
         expect(theme.axes[axis]).toMatch(hexRe);
       }
+      expect(Array.isArray(theme.data)).toBe(true);
+      expect(theme.data).toHaveLength(DATA_PALETTE_SIZE);
+      for (const color of theme.data) {
+        expect(color).toMatch(hexRe);
+      }
     }
 
     expect(Object.keys(DESIGN_TOKENS.semantic).sort()).toEqual([...SEMANTIC_KEYS].sort());
@@ -173,6 +180,34 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
     expect(dark.dangerHex).toBe(0xf87171);
     expect(dark.axes).toEqual({ x: '#f87171', y: '#4ade80', z: '#60a5fa' });
     expect(dark.axesHex).toEqual({ x: 0xf87171, y: 0x4ade80, z: 0x60a5fa });
+    expect(dark.data).toEqual([
+      '#2dd4bf',
+      '#ff6b35',
+      '#a78bfa',
+      '#4ade80',
+      '#fbbf24',
+      '#60a5fa',
+      '#f472b6',
+      '#f87171',
+      '#38bdf8',
+      '#a3e635',
+      '#fb923c',
+      '#818cf8',
+    ]);
+    expect(dark.dataHex).toEqual([
+      0x2dd4bf,
+      0xff6b35,
+      0xa78bfa,
+      0x4ade80,
+      0xfbbf24,
+      0x60a5fa,
+      0xf472b6,
+      0xf87171,
+      0x38bdf8,
+      0xa3e635,
+      0xfb923c,
+      0x818cf8,
+    ]);
 
     // Canonical Light checks
     expect(light.bg0).toBe('#ffffff');
@@ -194,6 +229,34 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
     expect(light.dangerHex).toBe(0xdc2626);
     expect(light.axes).toEqual({ x: '#dc2626', y: '#16a34a', z: '#2563eb' });
     expect(light.axesHex).toEqual({ x: 0xdc2626, y: 0x16a34a, z: 0x2563eb });
+    expect(light.data).toEqual([
+      '#0f766e',
+      '#d9480f',
+      '#6d28d9',
+      '#15803d',
+      '#b45309',
+      '#2563eb',
+      '#db2777',
+      '#dc2626',
+      '#0284c7',
+      '#4d7c0f',
+      '#ea580c',
+      '#4f46e5',
+    ]);
+    expect(light.dataHex).toEqual([
+      0x0f766e,
+      0xd9480f,
+      0x6d28d9,
+      0x15803d,
+      0xb45309,
+      0x2563eb,
+      0xdb2777,
+      0xdc2626,
+      0x0284c7,
+      0x4d7c0f,
+      0xea580c,
+      0x4f46e5,
+    ]);
   });
 
   it('injects all Layer-1, axis, and Layer-2 semantic CSS custom properties onto roots', () => {
@@ -209,6 +272,9 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
     expect(el.style.getPropertyValue('--rc-primary')).toBe('#ff6b35');
     expect(el.style.getPropertyValue('--rc-tf')).toBe('#a78bfa');
     expect(el.style.getPropertyValue('--rc-axis-z')).toBe('#60a5fa');
+    for (let i = 0; i < DATA_PALETTE_SIZE; i += 1) {
+      expect(el.style.getPropertyValue(`--rc-data-${i}`)).toBe(DESIGN_TOKENS.themes.dark.data[i]);
+    }
 
     applyThemeTokens(el, 'light');
     expect(el.style.getPropertyValue('--rc-bg0')).toBe('#ffffff');
@@ -216,6 +282,23 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
     expect(el.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
     expect(el.style.getPropertyValue('--rc-tf')).toBe('#6d28d9');
     expect(el.style.getPropertyValue('--rc-axis-x')).toBe('#dc2626');
+    for (let i = 0; i < DATA_PALETTE_SIZE; i += 1) {
+      expect(el.style.getPropertyValue(`--rc-data-${i}`)).toBe(DESIGN_TOKENS.themes.light.data[i]);
+    }
+
+    clearThemeTokens(el);
+    expect(el.style.getPropertyValue('--rc-data-0')).toBe('');
+    expect(el.style.getPropertyValue('--rc-data-11')).toBe('');
+
+    // Verify generated src/styles/tokens.css exposes all --rc-data-0..--rc-data-11 tokens
+    const tokensCss = fs.readFileSync(
+      path.resolve(__dirname, '../src/styles/tokens.css'),
+      'utf-8',
+    );
+    for (let i = 0; i < DATA_PALETTE_SIZE; i += 1) {
+      expect(tokensCss).toContain(`--rc-data-${i}: ${DESIGN_TOKENS.themes.dark.data[i]};`);
+      expect(tokensCss).toContain(`--rc-data-${i}: ${DESIGN_TOKENS.themes.light.data[i]};`);
+    }
 
     // Widgets also inject CSS custom properties onto their root elements
     const viewerEl = document.createElement('div');

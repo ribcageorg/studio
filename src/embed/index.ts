@@ -1,5 +1,13 @@
 import { isWidgetMounted } from '../shared/dom';
 import {
+  DATA_PALETTE_SIZE,
+  colorForKey,
+  colorForKeyHex,
+  colorForKeyRgba,
+  fnv1a32,
+  getDataPalette,
+} from '../shared/colors';
+import {
   DEFAULT_DRIVER_ENVS,
   RibcageRigViewer,
   parseBoolAttribute,
@@ -166,6 +174,12 @@ export const RibcageWidgets = {
   loadRigSpec,
   parseRigSpecJson,
   validateRigSpec,
+  DATA_PALETTE_SIZE,
+  fnv1a32,
+  getDataPalette,
+  colorForKey,
+  colorForKeyHex,
+  colorForKeyRgba,
   coords: {
     rosPosToThree,
     threePosToRos,
@@ -196,6 +210,12 @@ export {
   parseCameraProjectionMode,
   parseCameraView,
   parseDriverEnvsAttribute,
+  DATA_PALETTE_SIZE,
+  fnv1a32,
+  getDataPalette,
+  colorForKey,
+  colorForKeyHex,
+  colorForKeyRgba,
 };
 
 if (typeof window !== 'undefined') {

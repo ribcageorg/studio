@@ -32,6 +32,7 @@ export interface ThemeTokenSet {
   scheme: string;
   tokens: Record<Layer1TokenKey, string>;
   axes: Record<AxisKey, string>;
+  data: readonly string[];
 }
 
 export interface SemanticTokenEntry {
@@ -75,6 +76,7 @@ export const LAYER1_TOKEN_KEYS: readonly Layer1TokenKey[] = [
 ];
 
 export const AXIS_KEYS: readonly AxisKey[] = ['x', 'y', 'z'];
+export const DATA_PALETTE_SIZE = 12;
 export const SEMANTIC_KEYS: readonly SemanticKey[] = [
   'rig',
   'primary',
@@ -140,6 +142,10 @@ export interface ThemePalette {
   // ROS 3D axes
   axes: Record<AxisKey, string>;
   axesHex: Record<AxisKey, number>;
+
+  // Categorical data palette (12 colors, --rc-data-0..--rc-data-11)
+  data: readonly string[];
+  dataHex: readonly number[];
 
   // Layer 2 semantic aliases (resolved via tokens.json semantic map)
   rig: string;
@@ -218,6 +224,8 @@ function buildPalette(mode: ThemeMode): ThemePalette {
   const outHex = parseHexColor(out);
   const inHex = parseHexColor(inColor);
   const tfHex = parseHexColor(tf);
+  const data = Object.freeze([...themeEntry.data]);
+  const dataHex = Object.freeze(data.map((hex) => parseHexColor(hex)));
 
   return {
     theme: mode,
@@ -275,6 +283,8 @@ function buildPalette(mode: ThemeMode): ThemePalette {
       y: parseHexColor(a.y),
       z: parseHexColor(a.z),
     },
+    data,
+    dataHex,
 
     rig,
     rigHex,
@@ -331,6 +341,12 @@ export function getThemeCssVariables(theme: ThemeMode): Record<string, string> {
   }
   for (const axis of AXIS_KEYS) {
     vars[`--rc-axis-${axis}`] = themeEntry.axes[axis];
+  }
+  for (let i = 0; i < themeEntry.data.length; i += 1) {
+    const val = themeEntry.data[i];
+    if (val !== undefined) {
+      vars[`--rc-data-${i}`] = val;
+    }
   }
   for (const alias of SEMANTIC_KEYS) {
     const spec = DESIGN_TOKENS.semantic[alias];

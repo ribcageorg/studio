@@ -37,6 +37,7 @@ const LAYER1_KEYS = [
   'accent6', 'tint6',
 ];
 const AXIS_KEYS = ['x', 'y', 'z'];
+const DATA_PALETTE_SIZE = 12;
 const SEMANTIC_KEYS = ['rig', 'primary', 'out', 'in', 'tf', 'ok', 'danger'];
 
 if (data.schema_version !== EXPECTED_SCHEMA) {
@@ -57,6 +58,15 @@ for (const mode of ['dark', 'light']) {
       throw new Error(`Invalid themes.${mode}.axes.${axis}: ${val}`);
     }
   }
+  if (!Array.isArray(theme.data) || theme.data.length !== DATA_PALETTE_SIZE) {
+    throw new Error(`Invalid themes.${mode}.data: expected ${DATA_PALETTE_SIZE} hex colors`);
+  }
+  for (let i = 0; i < theme.data.length; i += 1) {
+    const val = theme.data[i];
+    if (typeof val !== 'string' || !HEX_RE.test(val)) {
+      throw new Error(`Invalid themes.${mode}.data[${i}]: ${val}`);
+    }
+  }
 }
 for (const alias of SEMANTIC_KEYS) {
   const entry = data.semantic?.[alias];
@@ -75,6 +85,9 @@ function formatThemeDecls(theme) {
   }
   for (const axis of AXIS_KEYS) {
     lines.push(`  --rc-axis-${axis}: ${theme.axes[axis]};`);
+  }
+  for (let i = 0; i < theme.data.length; i += 1) {
+    lines.push(`  --rc-data-${i}: ${theme.data[i]};`);
   }
   return lines.join('\n');
 }

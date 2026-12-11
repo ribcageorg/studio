@@ -32,6 +32,18 @@
   --rc-axis-x: #f87171;
   --rc-axis-y: #4ade80;
   --rc-axis-z: #60a5fa;
+  --rc-data-0: #2dd4bf;
+  --rc-data-1: #ff6b35;
+  --rc-data-2: #a78bfa;
+  --rc-data-3: #4ade80;
+  --rc-data-4: #fbbf24;
+  --rc-data-5: #60a5fa;
+  --rc-data-6: #f472b6;
+  --rc-data-7: #f87171;
+  --rc-data-8: #38bdf8;
+  --rc-data-9: #a3e635;
+  --rc-data-10: #fb923c;
+  --rc-data-11: #818cf8;
 }
 
 [data-theme='light'],
@@ -63,6 +75,18 @@
   --rc-axis-x: #dc2626;
   --rc-axis-y: #16a34a;
   --rc-axis-z: #2563eb;
+  --rc-data-0: #0f766e;
+  --rc-data-1: #d9480f;
+  --rc-data-2: #6d28d9;
+  --rc-data-3: #15803d;
+  --rc-data-4: #b45309;
+  --rc-data-5: #2563eb;
+  --rc-data-6: #db2777;
+  --rc-data-7: #dc2626;
+  --rc-data-8: #0284c7;
+  --rc-data-9: #4d7c0f;
+  --rc-data-10: #ea580c;
+  --rc-data-11: #4f46e5;
 }
 
 :root,
