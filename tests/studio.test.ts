@@ -1233,40 +1233,38 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(offsetX).toBe(0);
     expect(offsetY).toBe(0);
 
-    // 5. Viewport style switcher (`Muted | Crisp | Clay | Silk | Ink`) switches & persists to localStorage
-    expect(app.getRenderStyle()).toBe('muted');
+    // 5. Viewport style switcher (`Shaded | CAD | Muted | Wireframe`) switches & persists to localStorage
+    expect(app.getRenderStyle()).toBe('shaded');
     const styleToggle = rootEl.querySelector('[data-render-style-toggle="true"]')!;
     expect(styleToggle).not.toBeNull();
     const styleBtns = Array.from(styleToggle.querySelectorAll<HTMLButtonElement>('button'));
     expect(styleBtns.map((b) => b.getAttribute('data-render-style'))).toEqual([
+      'shaded',
+      'cad',
       'muted',
-      'crisp',
-      'clay',
-      'silk',
-      'ink',
+      'wireframe',
     ]);
     expect(styleBtns.map((b) => b.textContent?.trim())).toEqual([
+      'Shaded',
+      'CAD',
       'Muted',
-      'Crisp',
-      'Clay',
-      'Silk',
-      'Ink',
+      'Wireframe',
     ]);
-    const crispBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="crisp"]')!;
-    crispBtn.click();
-    expect(app.getRenderStyle()).toBe('crisp');
-    expect(crispBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('crisp');
+    const cadBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="cad"]')!;
+    cadBtn.click();
+    expect(app.getRenderStyle()).toBe('cad');
+    expect(cadBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('cad');
 
     app.destroy();
     rootEl.remove();
 
-    // New app instance without initialRenderStyle restores persisted 'crisp' (and legacy 'rim' maps to 'crisp')
+    // New app instance without initialRenderStyle restores persisted 'cad' (and legacy 'crisp'/'rim' map to 'muted')
     const rootEl2 = document.createElement('div');
     document.body.appendChild(rootEl2);
     const app2 = new RibcageStudioApp(rootEl2, { initialTheme: 'dark' });
     await flushStudioAsync();
-    expect(app2.getRenderStyle()).toBe('crisp');
+    expect(app2.getRenderStyle()).toBe('cad');
     app2.destroy();
     rootEl2.remove();
 
@@ -1275,7 +1273,7 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     document.body.appendChild(rootEl3);
     const app3 = new RibcageStudioApp(rootEl3, { initialTheme: 'dark' });
     await flushStudioAsync();
-    expect(app3.getRenderStyle()).toBe('crisp');
+    expect(app3.getRenderStyle()).toBe('muted');
     app3.destroy();
     rootEl3.remove();
     window.localStorage.removeItem('ribcage.studio.renderStyle');

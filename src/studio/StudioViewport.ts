@@ -21,7 +21,9 @@ import {
   type ViewCubeTargetId,
 } from '../viewer/ViewCube';
 import {
+  applyStudioRendererToneMapping,
   buildLineArtRigVisual,
+  createStudioEnvironmentMap,
   createStudioLightingRig,
   DEFAULT_RIG_RENDER_STYLE,
   prewarmGlbAsset,
@@ -29,6 +31,7 @@ import {
   type LineArtRigVisual,
   type RigHighlightState,
   type RigRenderStyle,
+  type StudioEnvironmentHandle,
   type StudioLightingRig,
 } from '../viewer/lineArt';
 import {
@@ -488,6 +491,7 @@ export class StudioViewport {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private lightingRig: StudioLightingRig | null = null;
+  private studioEnv: StudioEnvironmentHandle | null = null;
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
   private assemblyGroup = new THREE.Group();
   private guidesGroup = new THREE.Group();
@@ -624,11 +628,10 @@ export class StudioViewport {
     this.styleToggleEl.setAttribute('aria-label', '3D Rendering Style');
     this.styleToggleEl.setAttribute('data-render-style-toggle', 'true');
     const styleLabels: Record<RigRenderStyle, string> = {
+      shaded: 'Shaded',
+      cad: 'CAD',
       muted: 'Muted',
-      crisp: 'Crisp',
-      clay: 'Clay',
-      silk: 'Silk',
-      ink: 'Ink',
+      wireframe: 'Wireframe',
     };
     for (const style of RIG_RENDER_STYLES) {
       const btn = createEl('button', 'studio-style-toggle-btn', styleLabels[style]);
@@ -803,6 +806,11 @@ export class StudioViewport {
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.setClearColor(palette.bgHex, 1);
+      this.studioEnv = createStudioEnvironmentMap(this.renderer);
+      if (this.studioEnv) {
+        this.scene.environment = this.studioEnv.envMap;
+      }
+      applyStudioRendererToneMapping(this.renderer, this.scene, palette);
     } catch {
       this.renderer = null;
     }
@@ -4092,6 +4100,7 @@ export class StudioViewport {
     const palette = getThemePalette(theme);
     this.scene.background = new THREE.Color(palette.bg0Hex);
     this.lightingRig?.updatePalette(palette);
+    applyStudioRendererToneMapping(this.renderer, this.scene, palette);
     this.renderer?.setClearColor(palette.bg0Hex, 1);
     this.rebuildRosTriads(palette.axesHex);
     for (const sub of this.subRigs) {
@@ -4385,6 +4394,9 @@ export class StudioViewport {
     this.clearSceneContents();
     this.lightingRig?.dispose();
     this.lightingRig = null;
+    this.scene.environment = null;
+    this.studioEnv?.dispose();
+    this.studioEnv = null;
     disposeObjectTree(this.rosAxesGroup);
     disposeObjectTree(this.hoverRosAxesGroup);
     if (this.transformControls) {

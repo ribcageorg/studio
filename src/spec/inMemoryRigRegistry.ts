@@ -24,8 +24,8 @@ export function getInMemoryRigModel(uri: string): THREE.Object3D | undefined {
 
 /**
  * Returns an independent scene-graph clone of the registered in-memory model.
- * Geometries are cloned onto the returned tree so caller disposal cannot mutate
- * or dispose the master cached model.
+ * Geometries and materials are cloned onto the returned tree so caller mutations
+ * or disposal cannot corrupt the master cached model.
  */
 export function cloneInMemoryRigModel(uri: string): THREE.Object3D | undefined {
   const master = inMemoryRigModels.get(uri);
@@ -36,6 +36,11 @@ export function cloneInMemoryRigModel(uri: string): THREE.Object3D | undefined {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) {
         mesh.geometry = mesh.geometry.clone();
+      }
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => (m ? m.clone() : m));
+      } else if (mesh.material) {
+        mesh.material = mesh.material.clone();
       }
     }
   });

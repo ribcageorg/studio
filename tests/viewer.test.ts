@@ -14,6 +14,7 @@ import { parseRigSpecJson } from '../src/spec/loader';
 import type { RigSpec } from '../src/spec/types';
 import {
   buildLineArtRigVisual,
+  DEFAULT_RIG_RENDER_STYLE,
   parseRigRenderStyle,
   RIG_RENDER_STYLES,
 } from '../src/viewer/lineArt';
@@ -890,7 +891,7 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     viewer.destroy();
   });
 
-  it('supports uniformColor neutral ink for Studio while keeping RigViewer teal sub-rig accenting, and toggles ghosted X-ray transparency cleanly', async () => {
+  it('supports 4 normal render styles (shaded, cad, muted, wireframe), alias parsing, lifted Dark Muted, and clean interaction/ghosting states', async () => {
     const simpleSpec: RigSpec = {
       schema_version: 'rig.spec.v1',
       name: 'mid360',
@@ -902,6 +903,7 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
           {
             name: 'housing',
             link: 'mid360_base',
+            rgba: [0.85, 0.25, 0.15, 1.0],
             shape: { kind: 'cylinder', radius: 0.04, height: 0.06 },
           },
         ],
@@ -912,131 +914,113 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
 
     const extractParts = (group: THREE.Group) => {
       let fillMesh: THREE.Mesh | null = null;
-      let hullMesh: THREE.Mesh | null = null;
+      let wireMesh: THREE.Mesh | null = null;
       let softEdge: THREE.LineSegments | null = null;
-      let silkEdge: THREE.LineSegments | null = null;
-      let inkEdge: THREE.LineSegments | null = null;
       group.traverse((obj) => {
         const role = obj.userData?.partRole as string | undefined;
         if (role === 'fill' && (obj as THREE.Mesh).isMesh) fillMesh = obj as THREE.Mesh;
-        if (role === 'hull' && (obj as THREE.Mesh).isMesh) hullMesh = obj as THREE.Mesh;
+        if (role === 'wireframe' && (obj as THREE.Mesh).isMesh) wireMesh = obj as THREE.Mesh;
         if (role === 'edges_soft' && (obj as THREE.LineSegments).isLineSegments) {
           softEdge = obj as THREE.LineSegments;
-        }
-        if (role === 'edges_silk' && (obj as THREE.LineSegments).isLineSegments) {
-          silkEdge = obj as THREE.LineSegments;
-        }
-        if (role === 'edges_ink' && (obj as THREE.LineSegments).isLineSegments) {
-          inkEdge = obj as THREE.LineSegments;
         }
       });
       return {
         fillMesh: fillMesh!,
-        hullMesh: hullMesh!,
+        wireMesh: wireMesh!,
         softEdge: softEdge!,
-        silkEdge: silkEdge!,
-        inkEdge: inkEdge!,
-        hullMat: hullMesh!.material as THREE.ShaderMaterial,
+        wireMat: wireMesh!.material as THREE.MeshBasicMaterial,
         softEdgeMat: softEdge!.material as THREE.LineBasicMaterial,
-        silkEdgeMat: silkEdge!.material as THREE.LineBasicMaterial,
-        inkEdgeMat: inkEdge!.material as THREE.LineBasicMaterial,
       };
     };
 
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Default renderStyle is 'muted' (calm matte surface + soft 34° creases, zero BackSide hull)
-    const embedSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark);
-    expect(embedSub.getRenderStyle()).toBe('muted');
-    const embedParts = extractParts(embedSub.group);
-    expect(embedParts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-    expect(embedParts.hullMesh.visible).toBe(false);
-    expect(embedParts.softEdge.visible).toBe(true);
-    expect(embedParts.silkEdge.visible).toBe(false);
-    expect(embedParts.inkEdge.visible).toBe(false);
+    // 1. Canonical render styles & backwards-compatible alias parsing
+    expect(RIG_RENDER_STYLES).toEqual(['shaded', 'cad', 'muted', 'wireframe']);
+    expect(DEFAULT_RIG_RENDER_STYLE).toBe('shaded');
 
-    // Switching to legacy 'ink' restores canonical neutral `text1` (`rigHex`) outlines in dark & light
-    embedSub.applyStyle(dark, 'normal', 'ink');
-    expect(embedParts.hullMesh.visible).toBe(true);
-    expect(embedParts.inkEdge.visible).toBe(true);
-    expect(embedParts.inkEdgeMat.color.getHex()).toBe(dark.rigHex);
-    expect((embedParts.hullMat.uniforms.uColor!.value as THREE.Color).getHex()).toBe(dark.rigHex);
-    embedSub.applyStyle(light, 'normal', 'ink');
-    expect(embedParts.inkEdgeMat.color.getHex()).toBe(light.rigHex);
-    embedSub.applyStyle(dark, 'dimmed', 'ink');
-    expect(embedParts.inkEdgeMat.color.getHex()).toBe(dark.dimInkHex);
-    embedSub.dispose();
+    for (const alias of ['shaded', 'SHADED', 'normal', 'solid', 'pbr', 'original']) {
+      expect(parseRigRenderStyle(alias)).toBe('shaded');
+    }
+    for (const alias of ['cad', 'CAD', 'edges', 'shaded-edges']) {
+      expect(parseRigRenderStyle(alias)).toBe('cad');
+    }
+    for (const alias of ['muted', 'MUTED', 'crisp', 'clay', 'silk', 'ink', 'rim', 'RIM']) {
+      expect(parseRigRenderStyle(alias)).toBe('muted');
+    }
+    for (const alias of ['wireframe', 'WIREFRAME', 'wire']) {
+      expect(parseRigRenderStyle(alias)).toBe('wireframe');
+    }
+    expect(parseRigRenderStyle('nonexistent')).toBeUndefined();
+    expect(parseRigRenderStyle('')).toBeUndefined();
+    expect(parseRigRenderStyle(null)).toBeUndefined();
 
-    // 2. All 5 styles ('muted' | 'crisp' | 'clay' | 'silk' | 'ink') toggle visibility,
-    //    lifted Muted + brighter Crisp parameters, legacy 'rim' -> 'crisp' mapping, and
-    //    extra-transparent hover X-ray ghosting (fill <= 0.08, edge <= 0.15, hull hidden / uOpacity 0, depthWrite false)
-    expect(RIG_RENDER_STYLES).toEqual(['muted', 'crisp', 'clay', 'silk', 'ink']);
-    expect(parseRigRenderStyle('rim')).toBe('crisp');
-    expect(parseRigRenderStyle('RIM')).toBe('crisp');
-    expect(parseRigRenderStyle('crisp')).toBe('crisp');
+    // 2. Default renderStyle is 'shaded': real PBR color preserved, zero forced edge lines or wireframe
+    const visual = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark);
+    expect(visual.getRenderStyle()).toBe('shaded');
+    const parts = extractParts(visual.group);
+    expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(parts.softEdge.visible).toBe(false);
+    expect(parts.wireMesh.visible).toBe(false);
 
-    const studioSub = await buildLineArtRigVisual(simpleSpec, 'mount:lidar', true, dark, {
-      uniformColor: true,
-    });
-    const parts = extractParts(studioSub.group);
+    // Primitive body.rgba [0.85, 0.25, 0.15, 1.0] preserved on fill material
+    const shadedMat = parts.fillMesh.material as THREE.MeshStandardMaterial;
+    const expectedColor = new THREE.Color().setRGB(0.85, 0.25, 0.15, THREE.SRGBColorSpace);
+    expect(shadedMat.color.r).toBeCloseTo(expectedColor.r, 2);
+    expect(shadedMat.color.g).toBeCloseTo(expectedColor.g, 2);
+    expect(shadedMat.color.b).toBeCloseTo(expectedColor.b, 2);
 
-    // Verify Muted is lifted above bg3 in Dark mode, and Crisp is brighter & higher-contrast than Muted
-    studioSub.applyStyle(dark, 'normal', 'muted');
-    const mutedDarkFillHex = (parts.fillMesh.material as THREE.MeshStandardMaterial).color.getHex();
-    const mutedDarkLuminance = (parts.fillMesh.material as THREE.MeshStandardMaterial).color
-      .clone()
-      .getHSL({ h: 0, s: 0, l: 0 }).l;
-    const bg3DarkLuminance = new THREE.Color(dark.bg3Hex).getHSL({ h: 0, s: 0, l: 0 }).l;
-    expect(mutedDarkLuminance).toBeGreaterThan(bg3DarkLuminance);
-    expect(parts.softEdgeMat.color.getHex()).toBe(dark.text2Hex);
-    expect(parts.softEdgeMat.opacity).toBeCloseTo(0.38, 2);
+    // 3. Dark Mode 'muted' is lifted well above dark bg3 for high contrast (comparable to Light Mode)
+    visual.applyStyle(dark, 'normal', 'muted');
+    const mutedDarkMat = parts.fillMesh.material as THREE.MeshStandardMaterial;
+    const mutedDarkL = mutedDarkMat.color.clone().getHSL({ h: 0, s: 0, l: 0 }).l;
+    const bg3DarkL = new THREE.Color(dark.bg3Hex).getHSL({ h: 0, s: 0, l: 0 }).l;
+    expect(mutedDarkL).toBeGreaterThan(bg3DarkL + 0.2);
+    expect(parts.softEdge.visible).toBe(true);
+    expect(parts.wireMesh.visible).toBe(false);
 
-    studioSub.applyStyle(dark, 'normal', 'crisp');
-    const crispDarkMat = parts.fillMesh.material as THREE.MeshStandardMaterial;
-    const crispDarkLuminance = crispDarkMat.color.clone().getHSL({ h: 0, s: 0, l: 0 }).l;
-    expect(crispDarkMat.color.getHex()).not.toBe(mutedDarkFillHex);
-    expect(crispDarkLuminance).toBeGreaterThan(mutedDarkLuminance);
-    expect(crispDarkMat.roughness).toBeCloseTo(0.72, 2);
-    expect(parts.softEdgeMat.opacity).toBeCloseTo(0.6, 2);
-
-    for (const style of ['muted', 'crisp', 'clay', 'silk', 'ink'] as const) {
+    // 4. All 4 styles transition cleanly across normal, highlighted, dimmed, ghosted and restore accurately
+    for (const style of RIG_RENDER_STYLES) {
       for (const palette of [dark, light]) {
-        studioSub.applyStyle(palette, 'normal', style);
-        expect(studioSub.getRenderStyle()).toBe(style);
+        visual.applyStyle(palette, 'normal', style);
+        expect(visual.getRenderStyle()).toBe(style);
 
-        if (style === 'muted' || style === 'crisp') {
+        if (style === 'shaded') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.hullMesh.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(false);
+          expect(parts.wireMesh.visible).toBe(false);
+          expect((parts.fillMesh.material as THREE.MeshStandardMaterial).transparent).toBe(false);
+          expect((parts.fillMesh.material as THREE.MeshStandardMaterial).depthWrite).toBe(true);
+        } else if (style === 'cad') {
+          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
           expect(parts.softEdge.visible).toBe(true);
-          expect(parts.silkEdge.visible).toBe(false);
-          expect(parts.inkEdge.visible).toBe(false);
-        } else if (style === 'clay') {
+          expect(parts.wireMesh.visible).toBe(false);
+          expect(parts.softEdgeMat.opacity).toBeGreaterThan(0.2);
+          expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.5);
+        } else if (style === 'muted') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.hullMesh.visible).toBe(false);
-          expect(parts.softEdge.visible).toBe(false);
-          expect(parts.silkEdge.visible).toBe(false);
-          expect(parts.inkEdge.visible).toBe(false);
-        } else if (style === 'silk') {
-          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.hullMesh.visible).toBe(false);
-          expect(parts.softEdge.visible).toBe(false);
-          expect(parts.silkEdge.visible).toBe(true);
-          expect(parts.inkEdge.visible).toBe(false);
+          expect(parts.softEdge.visible).toBe(true);
+          expect(parts.wireMesh.visible).toBe(false);
         } else {
-          expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshBasicMaterial);
-          expect(parts.hullMesh.visible).toBe(true);
-          expect(parts.hullMat.uniforms.uOpacity!.value).toBe(1);
-          expect(parts.inkEdge.visible).toBe(true);
-          expect(parts.softEdge.visible).toBe(false);
-          expect(parts.silkEdge.visible).toBe(false);
+          // wireframe: translucent depth-tinted fill (~12-16%) + wireframe overlay + crisp feature creases
+          const wireFill = parts.fillMesh.material as THREE.MeshStandardMaterial;
+          expect(wireFill.transparent).toBe(true);
+          expect(wireFill.depthWrite).toBe(false);
+          expect(wireFill.opacity).toBeGreaterThanOrEqual(0.1);
+          expect(wireFill.opacity).toBeLessThanOrEqual(0.2);
+          expect(parts.wireMesh.visible).toBe(true);
+          expect(parts.wireMat.wireframe).toBe(true);
+          expect(parts.softEdge.visible).toBe(true);
+          expect(parts.softEdgeMat.opacity).toBeGreaterThan(0.55);
         }
 
-        // Extra-transparent hover X-ray ghosting across EVERY rendering style
-        studioSub.applyStyle(palette, 'ghosted', style);
-        expect(parts.hullMesh.visible).toBe(false);
-        expect(parts.hullMat.uniforms.uOpacity!.value).toBe(0);
+        // Highlighted & dimmed transitions succeed without throwing
+        visual.applyStyle(palette, 'highlighted', style);
+        visual.applyStyle(palette, 'dimmed', style);
 
+        // Extra-transparent hover X-ray ghosting across EVERY rendering style
+        visual.applyStyle(palette, 'ghosted', style);
         const activeFillMat = parts.fillMesh.material as THREE.Material & {
           opacity: number;
         };
@@ -1049,27 +1033,135 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
           expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
           expect(parts.softEdgeMat.depthWrite).toBe(false);
         }
-        if (parts.silkEdge.visible) {
-          expect(parts.silkEdgeMat.opacity).toBeLessThanOrEqual(0.15);
-          expect(parts.silkEdgeMat.depthWrite).toBe(false);
-        }
-        if (parts.inkEdge.visible) {
-          expect(parts.inkEdgeMat.opacity).toBeLessThanOrEqual(0.15);
-          expect(parts.inkEdgeMat.depthWrite).toBe(false);
+        if (parts.wireMesh.visible) {
+          expect(parts.wireMat.opacity).toBeLessThanOrEqual(0.12);
+          expect(parts.wireMat.depthWrite).toBe(false);
         }
 
-        // Restoring to normal restores opaque depth-writing body
-        studioSub.applyStyle(palette, 'normal', style);
-        const restoredFillMat = parts.fillMesh.material as THREE.Material;
-        expect(restoredFillMat.transparent).toBe(false);
-        expect(restoredFillMat.depthWrite).toBe(true);
+        // Restoring to normal restores expected opacity & depthWrite
+        visual.applyStyle(palette, 'normal', style);
+        const restoredFillMat = parts.fillMesh.material as THREE.Material & { opacity: number };
+        if (style === 'wireframe') {
+          expect(restoredFillMat.transparent).toBe(true);
+          expect(restoredFillMat.depthWrite).toBe(false);
+          expect(restoredFillMat.opacity).toBeGreaterThanOrEqual(0.1);
+        } else {
+          expect(restoredFillMat.transparent).toBe(false);
+          expect(restoredFillMat.depthWrite).toBe(true);
+          expect(restoredFillMat.opacity).toBeCloseTo(1.0, 4);
+        }
       }
     }
 
-    studioSub.dispose();
+    // Returning to shaded restores the original primitive color exactly
+    visual.applyStyle(dark, 'normal', 'shaded');
+    const restoredPbr = parts.fillMesh.material as THREE.MeshStandardMaterial;
+    expect(restoredPbr.color.r).toBeCloseTo(expectedColor.r, 2);
+    expect(restoredPbr.color.g).toBeCloseTo(expectedColor.g, 2);
+    expect(restoredPbr.color.b).toBeCloseTo(expectedColor.b, 2);
+
+    visual.dispose();
   });
 
-  it('defaults RibcageRigViewer to muted renderStyle and supports runtime setRenderStyle switching', async () => {
+  it('preserves GLB PBR materials without mutating cached GLBs, applies dark-material legibility floor, and honors primitive fallback color', async () => {
+    const glbScene = new THREE.Group();
+    const darkJointMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().setRGB(0.009, 0.009, 0.009),
+      roughness: 0.75,
+      metalness: 0.0,
+    });
+    const pureBlackMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().setRGB(0, 0, 0),
+      roughness: 0.85,
+      metalness: 0.0,
+    });
+    const brightBlueMat = new THREE.MeshPhongMaterial({
+      color: new THREE.Color().setRGB(0.1, 0.45, 0.9, THREE.SRGBColorSpace),
+      shininess: 60,
+    });
+
+    const darkJointMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), darkJointMat);
+    darkJointMesh.name = 'joint_dark';
+    const blackFootMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), pureBlackMat);
+    blackFootMesh.name = 'foot_black';
+    const blueShellMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), brightBlueMat);
+    blueShellMesh.name = 'shell_blue';
+    glbScene.add(darkJointMesh, blackFootMesh, blueShellMesh);
+
+    const glbCache = new Map<string, Promise<THREE.Object3D>>([
+      ['https://example.test/robot.glb', Promise.resolve(glbScene)],
+    ]);
+    const spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'color_bot',
+      root_link: 'joint_dark',
+      base: { kind: 'preset', ref: 'color_bot' },
+      assets: { glb: 'https://example.test/robot.glb', coordinate_system: 'gltf_y_up' },
+      frames: [],
+      mounts: [],
+    };
+
+    const dark = getThemePalette('dark');
+    const light = getThemePalette('light');
+    const visual = await buildLineArtRigVisual(spec, 'root:color_bot', false, dark, { glbCache });
+
+    const byName = new Map<string, THREE.Mesh>();
+    for (const m of visual.pickMeshes) {
+      byName.set(m.name, m);
+    }
+
+    const jointFillMat = byName.get('joint_dark')!.material as THREE.MeshStandardMaterial;
+    const footFillMat = byName.get('foot_black')!.material as THREE.MeshStandardMaterial;
+    const blueFillMat = byName.get('shell_blue')!.material as THREE.MeshStandardMaterial;
+
+    // Owned cloned materials (never identical reference to cached GLB material)
+    expect(jointFillMat).not.toBe(darkJointMat);
+    expect(footFillMat).not.toBe(pureBlackMat);
+    expect(blueFillMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+
+    // Dark-material legibility floor lifts pure black & near-black in Dark mode while keeping order
+    const lum = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    expect(lum(footFillMat.color)).toBeGreaterThanOrEqual(0.05);
+    expect(lum(jointFillMat.color)).toBeGreaterThan(lum(footFillMat.color));
+    expect(jointFillMat.roughness).toBeLessThanOrEqual(0.65);
+    expect(footFillMat.roughness).toBeLessThanOrEqual(0.65);
+
+    // Non-Standard Phong material converted cleanly with blue color preserved
+    expect(blueFillMat.color.b).toBeGreaterThan(blueFillMat.color.r * 3);
+
+    // Switching through ghosted/dimmed/highlighted/light must NOT mutate cached GLB materials
+    visual.applyStyle(dark, 'ghosted', 'shaded');
+    visual.applyStyle(light, 'highlighted', 'cad');
+    visual.applyStyle(dark, 'normal', 'shaded');
+    expect(darkJointMat.color.r).toBeCloseTo(0.009, 5);
+    expect(darkJointMat.transparent).toBe(false);
+    expect(darkJointMat.opacity).toBe(1);
+    expect(pureBlackMat.color.r).toBe(0);
+
+    visual.dispose();
+
+    // Primitive without rgba falls back to clean neutral silver-grey
+    const uncoloredPrim: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'prim_fallback',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base'],
+        bodies: [{ name: 'box', link: 'base', shape: { kind: 'box', size: [0.2, 0.2, 0.2] } }],
+      },
+      frames: [],
+      mounts: [],
+    };
+    const primVis = await buildLineArtRigVisual(uncoloredPrim, 'root:prim', false, dark);
+    const primMat = primVis.pickMeshes[0]!.material as THREE.MeshStandardMaterial;
+    expect(primMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(lum(primMat.color)).toBeGreaterThan(0.3);
+    expect(lum(primMat.color)).toBeLessThan(0.75);
+    primVis.dispose();
+  });
+
+  it('defaults RibcageRigViewer to shaded renderStyle and supports runtime setRenderStyle switching', async () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const viewer = new RibcageRigViewer(el, {
@@ -1088,10 +1180,10 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     });
     await new Promise((r) => setTimeout(r, 15));
 
-    expect(viewer.getRenderStyle()).toBe('muted');
-    expect(el.getAttribute('data-render-style')).toBe('muted');
+    expect(viewer.getRenderStyle()).toBe('shaded');
+    expect(el.getAttribute('data-render-style')).toBe('shaded');
 
-    for (const style of ['crisp', 'clay', 'silk', 'ink', 'muted'] as const) {
+    for (const style of ['cad', 'muted', 'wireframe', 'shaded'] as const) {
       viewer.setRenderStyle(style);
       expect(viewer.getRenderStyle()).toBe(style);
       expect(el.getAttribute('data-render-style')).toBe(style);

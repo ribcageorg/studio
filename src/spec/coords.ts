@@ -161,7 +161,7 @@ export function extractGlbLinkTransforms(
   const linkTransforms = new Map<string, THREE.Matrix4>();
 
   glbRoot.traverse((child) => {
-    const nodeName = child.name.trim();
+    const nodeName = typeof child.name === 'string' ? child.name.trim() : '';
     if (!nodeName || nodeName === ROS_TO_GLTF_WRAPPER_NAME || child === glbRoot) {
       return;
     }
@@ -193,13 +193,13 @@ export function extractGlbLinkParents(
 
   glbRoot.traverse((child) => {
     if (child === glbRoot) return;
-    const nodeName = child.name.trim();
+    const nodeName = typeof child.name === 'string' ? child.name.trim() : '';
     if (!isValidLinkName(nodeName) || linkParents.has(nodeName)) {
       return;
     }
     let cur = child.parent;
     while (cur && cur !== glbRoot) {
-      const parentName = cur.name.trim();
+      const parentName = typeof cur.name === 'string' ? cur.name.trim() : '';
       if (parentName && parentName !== nodeName && isValidLinkName(parentName)) {
         linkParents.set(nodeName, parentName);
         break;

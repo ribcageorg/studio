@@ -16,7 +16,15 @@ import {
   registerInMemoryRigModel,
   registerInMemoryUrdfXml,
 } from './inMemoryRigRegistry';
-import type { CatalogUrdfSource, JointType, RigBase, RigBounds, RigSpec, Vec3 } from './types';
+import type {
+  CatalogUrdfSource,
+  JointType,
+  Rgba,
+  RigBase,
+  RigBounds,
+  RigSpec,
+  Vec3,
+} from './types';
 import { parseUrdfXml, type XmlElement } from './urdfJoin';
 
 export {
@@ -252,6 +260,8 @@ export interface UrdfShapeEntry {
   name?: string;
   origin: UrdfOrigin;
   geometry: UrdfGeometrySpec;
+  materialName?: string;
+  rgba?: Rgba;
 }
 
 export interface UrdfInertialEntry {
@@ -288,6 +298,7 @@ export interface ParsedBrowserUrdf {
   joints: UrdfJointEntry[];
   parentByChild: Map<string, UrdfJointEntry>;
   linkTransformsRos: Map<string, THREE.Matrix4>;
+  materials: Map<string, Rgba>;
 }
 
 function parseVec3Attr(raw: string | undefined, fallback: Vec3): Vec3 {
@@ -362,14 +373,63 @@ function parseGeometryElement(geomEl: XmlElement | undefined): UrdfGeometrySpec 
   return null;
 }
 
-function parseShapeEntries(linkEl: XmlElement, tag: 'visual' | 'collision'): UrdfShapeEntry[] {
+function parseRgbaAttr(raw: string | undefined): Rgba | undefined {
+  if (!raw) return undefined;
+  const parts = raw
+    .trim()
+    .split(/\s+/)
+    .map((tok) => Number(tok));
+  if (parts.length < 3) return undefined;
+  const r = parts[0]!;
+  const g = parts[1]!;
+  const b = parts[2]!;
+  const a = parts.length >= 4 ? parts[3]! : 1;
+  if (![r, g, b, a].every((n) => Number.isFinite(n))) return undefined;
+  return [
+    THREE.MathUtils.clamp(r, 0, 1),
+    THREE.MathUtils.clamp(g, 0, 1),
+    THREE.MathUtils.clamp(b, 0, 1),
+    THREE.MathUtils.clamp(a, 0, 1),
+  ];
+}
+
+function parseMaterialElement(
+  matEl: XmlElement | undefined,
+  materials: Map<string, Rgba>,
+): { materialName?: string; rgba?: Rgba } {
+  if (!matEl) return {};
+  const materialName = matEl.attrs.name?.trim() || undefined;
+  const colorEl = findDirectChild(matEl, 'color');
+  const inlineRgba = parseRgbaAttr(colorEl?.attrs.rgba);
+  if (materialName && inlineRgba && !materials.has(materialName)) {
+    materials.set(materialName, inlineRgba);
+  }
+  const rgba = inlineRgba ?? (materialName ? materials.get(materialName) : undefined);
+  return {
+    ...(materialName ? { materialName } : {}),
+    ...(rgba ? { rgba } : {}),
+  };
+}
+
+function parseShapeEntries(
+  linkEl: XmlElement,
+  tag: 'visual' | 'collision',
+  materials: Map<string, Rgba>,
+): UrdfShapeEntry[] {
   const entries: UrdfShapeEntry[] = [];
   for (const child of findDirectChildren(linkEl, tag)) {
     const geometry = parseGeometryElement(findDirectChild(child, 'geometry'));
     if (!geometry) continue;
     const origin = parseOriginElement(findDirectChild(child, 'origin'));
     const name = child.attrs.name?.trim() || undefined;
-    entries.push({ ...(name ? { name } : {}), origin, geometry });
+    const matInfo =
+      tag === 'visual' ? parseMaterialElement(findDirectChild(child, 'material'), materials) : {};
+    entries.push({
+      ...(name ? { name } : {}),
+      origin,
+      geometry,
+      ...matInfo,
+    });
   }
   return entries;
 }
@@ -414,14 +474,24 @@ export function parseBrowserUrdfXml(xmlInput: string): ParsedBrowserUrdf {
   }
 
   const robotName = root.attrs.name?.trim() || 'robot';
+  const materials = new Map<string, Rgba>();
+  for (const matEl of findDirectChildren(root, 'material')) {
+    const matName = matEl.attrs.name?.trim();
+    if (!matName) continue;
+    const rgba = parseRgbaAttr(findDirectChild(matEl, 'color')?.attrs.rgba);
+    if (rgba) {
+      materials.set(matName, rgba);
+    }
+  }
+
   const links = new Map<string, UrdfLinkEntry>();
   const declaredOrder: string[] = [];
 
   for (const linkEl of findDirectChildren(root, 'link')) {
     const name = linkEl.attrs.name?.trim();
     if (!name) continue;
-    const visuals = parseShapeEntries(linkEl, 'visual');
-    const collisions = parseShapeEntries(linkEl, 'collision');
+    const visuals = parseShapeEntries(linkEl, 'visual', materials);
+    const collisions = parseShapeEntries(linkEl, 'collision', materials);
     const inertialEl = findDirectChild(linkEl, 'inertial');
     let inertial: UrdfInertialEntry | undefined;
     if (inertialEl) {
@@ -549,6 +619,18 @@ export function parseBrowserUrdfXml(xmlInput: string): ParsedBrowserUrdf {
     bfsFrom(name);
   }
 
+  // Resolve any forward-referenced named materials declared inline on later links
+  for (const link of links.values()) {
+    for (const vis of link.visuals) {
+      if (!vis.rgba && vis.materialName) {
+        const resolved = materials.get(vis.materialName);
+        if (resolved) {
+          vis.rgba = resolved;
+        }
+      }
+    }
+  }
+
   return {
     robotName,
     rootLink,
@@ -557,6 +639,7 @@ export function parseBrowserUrdfXml(xmlInput: string): ParsedBrowserUrdf {
     joints,
     parentByChild,
     linkTransformsRos,
+    materials,
   };
 }
 
@@ -610,6 +693,72 @@ function createOfflineSafeLoadingManager(): THREE.LoadingManager {
   return manager;
 }
 
+function createUrdfMeshMaterial(rgba?: Rgba): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    roughness: 0.56,
+    metalness: 0.08,
+  });
+  if (rgba) {
+    mat.color.setRGB(
+      THREE.MathUtils.clamp(rgba[0], 0, 1),
+      THREE.MathUtils.clamp(rgba[1], 0, 1),
+      THREE.MathUtils.clamp(rgba[2], 0, 1),
+      THREE.SRGBColorSpace,
+    );
+    const alpha = THREE.MathUtils.clamp(rgba[3], 0, 1);
+    mat.opacity = alpha;
+    mat.transparent = alpha < 0.999;
+    mat.depthWrite = !mat.transparent;
+  } else {
+    mat.color.setRGB(0.68, 0.7, 0.74, THREE.SRGBColorSpace);
+  }
+  return mat;
+}
+
+function isColladaDefinedMaterial(mat: THREE.Material | null | undefined): boolean {
+  if (!mat) return false;
+  if (mat.name === THREE.Loader.DEFAULT_MATERIAL_NAME) return false;
+  if (mat.name && mat.name.trim().length > 0) return true;
+  const anyMat = mat as THREE.Material & {
+    color?: THREE.Color;
+    map?: THREE.Texture | null;
+    emissive?: THREE.Color;
+  };
+  if (anyMat.map) return true;
+  if (anyMat.color) {
+    const c = anyMat.color;
+    const isDefaultWhite =
+      Math.abs(c.r - 1) < 1e-4 && Math.abs(c.g - 1) < 1e-4 && Math.abs(c.b - 1) < 1e-4;
+    if (!isDefaultWhite) return true;
+  }
+  if (
+    anyMat.emissive &&
+    (anyMat.emissive.r > 1e-4 || anyMat.emissive.g > 1e-4 || anyMat.emissive.b > 1e-4)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function applyUrdfMaterialFallback(root: THREE.Object3D, rgba?: Rgba): void {
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.userData?.hasEmbeddedMaterial === true) return;
+    if (!rgba && mesh.userData?.hasNeutralFallback === true) return;
+
+    const prevMat = mesh.material;
+    const nextMat = createUrdfMeshMaterial(rgba);
+    mesh.material = nextMat;
+    mesh.userData.hasNeutralFallback = !rgba;
+    if (Array.isArray(prevMat)) {
+      for (const m of prevMat) m?.dispose();
+    } else {
+      prevMat?.dispose();
+    }
+  });
+}
+
 /**
  * Parses a fetched mesh payload (`.stl`, `.dae`, `.obj`) into a `THREE.Object3D`
  * normalized into **ROS Z-up** link-local space (meters).
@@ -632,8 +781,10 @@ export function parseMeshPayloadToRosZUp(
     if (!geometry.getAttribute('normal')) {
       geometry.computeVertexNormals();
     }
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    const mesh = new THREE.Mesh(geometry, createUrdfMeshMaterial());
     mesh.name = posixBasename(urlOrFilename);
+    mesh.userData.hasEmbeddedMaterial = false;
+    mesh.userData.hasNeutralFallback = true;
     return mesh;
   }
 
@@ -663,6 +814,36 @@ export function parseMeshPayloadToRosZUp(
     if (!hasAnyRenderableMesh(scene)) {
       throw new Error(`Collada mesh "${urlOrFilename}" contained no renderable mesh geometry`);
     }
+
+    scene.traverse((obj) => {
+      if (typeof obj.name !== 'string') {
+        obj.name = '';
+      }
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (Array.isArray(mesh.material)) {
+        let anyDefined = false;
+        mesh.material = mesh.material.map((m) => {
+          if (m && m.name === THREE.Loader.DEFAULT_MATERIAL_NAME) {
+            return createUrdfMeshMaterial();
+          }
+          if (isColladaDefinedMaterial(m)) {
+            anyDefined = true;
+          }
+          return m;
+        });
+        mesh.userData.hasEmbeddedMaterial = anyDefined;
+      } else {
+        const mat = mesh.material;
+        if (mat && mat.name === THREE.Loader.DEFAULT_MATERIAL_NAME) {
+          mesh.material = createUrdfMeshMaterial();
+          mesh.userData.hasEmbeddedMaterial = false;
+          mesh.userData.hasNeutralFallback = true;
+        } else {
+          mesh.userData.hasEmbeddedMaterial = isColladaDefinedMaterial(mat);
+        }
+      }
+    });
     return scene;
   }
 
@@ -673,13 +854,22 @@ export function parseMeshPayloadToRosZUp(
     if (!hasAnyRenderableMesh(objGroup)) {
       throw new Error(`OBJ mesh "${urlOrFilename}" contained no renderable mesh geometry`);
     }
+    objGroup.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      mesh.userData.hasEmbeddedMaterial = false;
+      mesh.userData.hasNeutralFallback = false;
+    });
     return objGroup;
   }
 
   throw new Error(`Unsupported URDF mesh format "${ext || '(none)'}" for "${urlOrFilename}"`);
 }
 
-function buildPrimitiveObjectRosZUp(geometry: Exclude<UrdfGeometrySpec, { kind: 'mesh' }>): THREE.Mesh {
+function buildPrimitiveObjectRosZUp(
+  geometry: Exclude<UrdfGeometrySpec, { kind: 'mesh' }>,
+  rgba?: Rgba,
+): THREE.Mesh {
   let bufferGeo: THREE.BufferGeometry;
   if (geometry.kind === 'box') {
     bufferGeo = new THREE.BoxGeometry(
@@ -699,7 +889,10 @@ function buildPrimitiveObjectRosZUp(geometry: Exclude<UrdfGeometrySpec, { kind: 
   } else {
     bufferGeo = new THREE.SphereGeometry(Math.max(1e-4, geometry.radius), 24, 16);
   }
-  return new THREE.Mesh(bufferGeo, new THREE.MeshStandardMaterial());
+  const mesh = new THREE.Mesh(bufferGeo, createUrdfMeshMaterial(rgba));
+  mesh.userData.hasEmbeddedMaterial = Boolean(rgba);
+  mesh.userData.hasNeutralFallback = !rgba;
+  return mesh;
 }
 
 function cloneObjectWithFreshGeometries(source: THREE.Object3D): THREE.Object3D {
@@ -709,6 +902,11 @@ function cloneObjectWithFreshGeometries(source: THREE.Object3D): THREE.Object3D 
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) {
         mesh.geometry = mesh.geometry.clone();
+      }
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => (m ? m.clone() : m));
+      } else if (mesh.material) {
+        mesh.material = mesh.material.clone();
       }
     }
   });
@@ -1033,6 +1231,7 @@ export async function loadRemoteUrdfRig(
         const fetched = fetchedMeshes.get(entryShape.geometry.filename);
         if (!fetched) continue;
         geomObj = cloneObjectWithFreshGeometries(fetched.objectRos);
+        applyUrdfMaterialFallback(geomObj, entryShape.rgba);
         const [sx, sy, sz] = entryShape.geometry.scale;
         if (sx !== 1 || sy !== 1 || sz !== 1) {
           const scaleWrapper = new THREE.Group();
@@ -1041,7 +1240,7 @@ export async function loadRemoteUrdfRig(
           geomObj = scaleWrapper;
         }
       } else {
-        geomObj = buildPrimitiveObjectRosZUp(entryShape.geometry);
+        geomObj = buildPrimitiveObjectRosZUp(entryShape.geometry, entryShape.rgba);
       }
 
       const shapeGroup = new THREE.Group();

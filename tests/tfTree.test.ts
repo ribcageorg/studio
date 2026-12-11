@@ -825,17 +825,16 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
 
     const getRigParts = (group: THREE.Group) => {
       let fillMesh!: THREE.Mesh;
-      let hullMesh!: THREE.Mesh;
+      let wireMesh!: THREE.Mesh;
       let softEdge!: THREE.LineSegments;
       group.traverse((obj) => {
         if (obj.userData?.partRole === 'fill') fillMesh = obj as THREE.Mesh;
-        if (obj.userData?.partRole === 'hull') hullMesh = obj as THREE.Mesh;
+        if (obj.userData?.partRole === 'wireframe') wireMesh = obj as THREE.Mesh;
         if (obj.userData?.partRole === 'edges_soft') softEdge = obj as THREE.LineSegments;
       });
       return {
         fillMat: fillMesh.material as THREE.MeshStandardMaterial,
-        hullMesh,
-        hullMat: hullMesh.material as THREE.ShaderMaterial,
+        wireMesh,
         softEdge,
         softEdgeMat: softEdge.material as THREE.LineBasicMaterial,
       };
@@ -844,11 +843,11 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     const dark = getThemePalette('dark');
     const light = getThemePalette('light');
 
-    // 1. Default style is 'muted' (opaque calm surface + soft creases, zero BackSide hull)
-    expect(viewport.getRenderStyle()).toBe('muted');
+    // 1. Default style is 'shaded' (opaque PBR shaded surface, zero forced creases/wireframe)
+    expect(viewport.getRenderStyle()).toBe('shaded');
     const rootParts = getRigParts(internal.rootVisual.group);
-    expect(rootParts.hullMesh.visible).toBe(false);
-    expect(rootParts.softEdge.visible).toBe(true);
+    expect(rootParts.wireMesh.visible).toBe(false);
+    expect(rootParts.softEdge.visible).toBe(false);
     expect(internal.subRigs.length).toBe(3); // arm, arm/wrist_lidar, rear_cam
 
     // 2. Idle state (selection === null, TF: AUTO): uncluttered (0 TF nodes, 0 mount edges), all rigs opaque
@@ -858,7 +857,7 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(rootParts.fillMat.transparent).toBe(false);
     expect(rootParts.fillMat.depthWrite).toBe(true);
 
-    // 3. Hovering root rig mesh -> extra-transparent X-ray (fill <= 0.08, edge <= 0.15, hull hidden),
+    // 3. Hovering root rig mesh -> extra-transparent X-ray (fill <= 0.08, edge <= 0.15),
     //    reveals root TF tree + SOLID accent2 teal cross-rig mount connections (distinct from dashed violet intra-rig)
     const rootWorldCenter = new THREE.Vector3(0, 0, 0);
     const rootStage = internal.projectToStage(rootWorldCenter, mockRect)!;
@@ -868,8 +867,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     expect(rootParts.fillMat.transparent).toBe(true);
     expect(rootParts.fillMat.opacity).toBeLessThanOrEqual(0.08);
     expect(rootParts.fillMat.depthWrite).toBe(false);
-    expect(rootParts.hullMesh.visible).toBe(false);
-    expect(rootParts.hullMat.uniforms.uOpacity!.value).toBe(0);
+    expect(rootParts.wireMesh.visible).toBe(false);
+    expect(rootParts.softEdge.visible).toBe(true);
     expect(rootParts.softEdgeMat.opacity).toBeLessThanOrEqual(0.15);
     expect(rootParts.softEdgeMat.depthWrite).toBe(false);
 
@@ -1032,10 +1031,8 @@ describe('StudioViewport TF mode toggle, inline + pill, and cross-rig mount edge
     });
     viewport.setSelection(null);
 
-    // 8. Theme toggle to light updates muted crease & violet `tfHex` TF square colors cleanly
+    // 8. Theme toggle to light updates violet `tfHex` TF square colors & crease contrast cleanly
     viewport.setTheme('light');
-    expect(rootParts.softEdgeMat.color.getHex()).toBe(light.text2Hex);
-    expect(rearCamParts.softEdgeMat.color.getHex()).toBe(light.text2Hex);
     const rearCamBaseId = makeTfFrameId(['rear_cam'], 'cam_base');
     const rearCamTfFill = (
       internal.tfTreeGroup

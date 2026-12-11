@@ -5,6 +5,7 @@ import {
   buildCandidateMeshUrls,
   clearInMemoryRigModel,
   clearInMemoryUrdfXml,
+  cloneInMemoryRigModel,
   getInMemoryRigModel,
   getInMemoryUrdfXml,
   loadRemoteUrdfRig,
@@ -941,5 +942,221 @@ describe('urdfJoin cache reuse & catalog urdf_source loading', () => {
     expect(parsed.orderedLinks).toEqual(['a', 'b']);
     expect(parsed.linkTransformsRos.has('a')).toBe(true);
     expect(parsed.linkTransformsRos.has('b')).toBe(true);
+  });
+
+  it('parses top-level and inline URDF <material><color rgba>, preserves Collada materials, applies URDF color fallbacks, and isolates cloned materials', async () => {
+    const source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'acme/color_bot',
+      commit: '11223344',
+      package_dir: '',
+      urdf_path: 'color_bot.urdf',
+      raw_base_url: 'https://raw.githubusercontent.com/acme/color_bot/11223344',
+      urdf_url: 'https://raw.githubusercontent.com/acme/color_bot/11223344/color_bot.urdf',
+    };
+
+    const urdf = `<?xml version="1.0"?>
+<robot name="color_bot">
+  <material name="chassis_red"><color rgba="0.9 0.15 0.1 1.0"/></material>
+  <material name="arm_blue"><color rgba="0.1 0.35 0.92 1.0"/></material>
+  <link name="base_link">
+    <visual>
+      <geometry><mesh filename="meshes/base.stl"/></geometry>
+      <material name="chassis_red"/>
+    </visual>
+  </link>
+  <link name="arm_link">
+    <visual>
+      <geometry><mesh filename="meshes/arm.obj"/></geometry>
+      <material name="arm_blue"/>
+    </visual>
+  </link>
+  <link name="prim_link">
+    <visual>
+      <geometry><box size="0.2 0.2 0.2"/></geometry>
+      <material name="inline_green"><color rgba="0.12 0.85 0.22 1.0"/></material>
+    </visual>
+  </link>
+  <link name="dae_colored_link">
+    <visual>
+      <geometry><mesh filename="meshes/colored.dae"/></geometry>
+      <material name="chassis_red"/>
+    </visual>
+  </link>
+  <link name="dae_plain_link">
+    <visual>
+      <geometry><mesh filename="meshes/plain.dae"/></geometry>
+      <material name="arm_blue"/>
+    </visual>
+  </link>
+  <joint name="j1" type="fixed"><parent link="base_link"/><child link="arm_link"/></joint>
+  <joint name="j2" type="fixed"><parent link="base_link"/><child link="prim_link"/></joint>
+  <joint name="j3" type="fixed"><parent link="base_link"/><child link="dae_colored_link"/></joint>
+  <joint name="j4" type="fixed"><parent link="base_link"/><child link="dae_plain_link"/></joint>
+</robot>`;
+
+    const stlAscii = `solid tri
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 0
+      vertex 0.2 0 0
+      vertex 0 0.2 0
+    endloop
+  endfacet
+endsolid tri`;
+
+    const objText = `v 0 0 0\nv 0.2 0 0\nv 0 0.2 0\nf 1 2 3\n`;
+
+    const coloredDae = `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><up_axis>Z_UP</up_axis></asset>
+  <library_effects>
+    <effect id="yellow_fx">
+      <profile_COMMON>
+        <technique sid="common">
+          <lambert>
+            <diffuse><color>0.95 0.85 0.05 1</color></diffuse>
+          </lambert>
+        </technique>
+      </profile_COMMON>
+    </effect>
+  </library_effects>
+  <library_materials>
+    <material id="yellow_mat" name="YellowMat">
+      <instance_effect url="#yellow_fx"/>
+    </material>
+  </library_materials>
+  <library_geometries>
+    <geometry id="g1">
+      <mesh>
+        <source id="p1">
+          <float_array id="p1-arr" count="9">0 0 0 0.2 0 0 0 0.2 0</float_array>
+          <technique_common><accessor source="#p1-arr" count="3" stride="3">
+            <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+          </accessor></technique_common>
+        </source>
+        <vertices id="v1"><input semantic="POSITION" source="#p1"/></vertices>
+        <triangles count="1" material="matSym">
+          <input semantic="VERTEX" source="#v1" offset="0"/>
+          <p>0 1 2</p>
+        </triangles>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_visual_scenes>
+    <visual_scene id="Scene">
+      <node id="n1">
+        <instance_geometry url="#g1">
+          <bind_material><technique_common>
+            <instance_material symbol="matSym" target="#yellow_mat"/>
+          </technique_common></bind_material>
+        </instance_geometry>
+      </node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene><instance_visual_scene url="#Scene"/></scene>
+</COLLADA>`;
+
+    const plainDae = `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><up_axis>Z_UP</up_axis></asset>
+  <library_geometries>
+    <geometry id="g2">
+      <mesh>
+        <source id="p2">
+          <float_array id="p2-arr" count="9">0 0 0 0.2 0 0 0 0.2 0</float_array>
+          <technique_common><accessor source="#p2-arr" count="3" stride="3">
+            <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+          </accessor></technique_common>
+        </source>
+        <vertices id="v2"><input semantic="POSITION" source="#p2"/></vertices>
+        <triangles count="1">
+          <input semantic="VERTEX" source="#v2" offset="0"/>
+          <p>0 1 2</p>
+        </triangles>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_visual_scenes>
+    <visual_scene id="Scene">
+      <node id="n2"><instance_geometry url="#g2"/></node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene><instance_visual_scene url="#Scene"/></scene>
+</COLLADA>`;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === source.urdf_url) return makeMockResponse(urdf, url, 200);
+      if (url.endsWith('/meshes/base.stl')) return makeMockResponse(stlAscii, url, 200);
+      if (url.endsWith('/meshes/arm.obj')) return makeMockResponse(objText, url, 200);
+      if (url.endsWith('/meshes/colored.dae')) return makeMockResponse(coloredDae, url, 200);
+      if (url.endsWith('/meshes/plain.dae')) return makeMockResponse(plainDae, url, 200);
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const { spec, warnings } = await loadRemoteUrdfRig({
+      source,
+      entry: { id: 'color_bot_materials' },
+      fetchImpl: fetchMock,
+    });
+    expect(warnings).toEqual([]);
+
+    const palette = getThemePalette('dark');
+    const visual = await buildLineArtRigVisual(spec, 'root:color_bot', false, palette);
+    const byLink = new Map<string, THREE.MeshStandardMaterial>();
+    for (const m of visual.pickMeshes) {
+      const linkName = m.userData.linkName as string;
+      byLink.set(linkName, m.material as THREE.MeshStandardMaterial);
+    }
+    expect([...byLink.keys()].sort()).toEqual([
+      'arm_link',
+      'base_link',
+      'dae_colored_link',
+      'dae_plain_link',
+      'prim_link',
+    ]);
+
+    // STL got top-level chassis_red
+    const stlColor = byLink.get('base_link')!.color;
+    expect(stlColor.r).toBeGreaterThan(stlColor.g * 3);
+    expect(stlColor.r).toBeGreaterThan(stlColor.b * 3);
+
+    // OBJ got top-level arm_blue
+    const objColor = byLink.get('arm_link')!.color;
+    expect(objColor.b).toBeGreaterThan(objColor.r * 3);
+
+    // Primitive got inline_green
+    const primColor = byLink.get('prim_link')!.color;
+    expect(primColor.g).toBeGreaterThan(primColor.r * 3);
+    expect(primColor.g).toBeGreaterThan(primColor.b * 3);
+
+    // Colored DAE kept its embedded yellow material instead of being overwritten by chassis_red
+    const daeColored = byLink.get('dae_colored_link')!.color;
+    expect(daeColored.r).toBeGreaterThan(0.5);
+    expect(daeColored.g).toBeGreaterThan(0.5);
+    expect(daeColored.b).toBeLessThan(0.1);
+
+    // Plain DAE (no embedded material) received URDF arm_blue fallback
+    const daePlain = byLink.get('dae_plain_link')!.color;
+    expect(daePlain.b).toBeGreaterThan(daePlain.r * 3);
+
+    // cloneInMemoryRigModel isolates cloned materials from master model
+    const clone1 = cloneInMemoryRigModel(spec.assets!.glb!)!;
+    const clone2 = cloneInMemoryRigModel(spec.assets!.glb!)!;
+    const meshes1: THREE.Mesh[] = [];
+    const meshes2: THREE.Mesh[] = [];
+    clone1.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes1.push(o as THREE.Mesh); });
+    clone2.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes2.push(o as THREE.Mesh); });
+    expect(meshes1.length).toBeGreaterThan(0);
+    expect(meshes1[0]!.material).not.toBe(meshes2[0]!.material);
+    const origColor = (meshes2[0]!.material as THREE.MeshStandardMaterial).color.clone();
+    (meshes1[0]!.material as THREE.MeshStandardMaterial).color.setRGB(0, 0, 0);
+    const afterColor = (meshes2[0]!.material as THREE.MeshStandardMaterial).color;
+    expect(afterColor.r).toBeCloseTo(origColor.r, 6);
+    expect(afterColor.g).toBeCloseTo(origColor.g, 6);
+    expect(afterColor.b).toBeCloseTo(origColor.b, 6);
+
+    visual.dispose();
   });
 });

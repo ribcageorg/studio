@@ -20,13 +20,16 @@ import {
 } from '../shared/theme';
 import { computeExplodeOffset, stepExplodeFactor } from './explode';
 import {
+  applyStudioRendererToneMapping,
   buildLineArtRigVisual,
+  createStudioEnvironmentMap,
   createStudioLightingRig,
   DEFAULT_RIG_RENDER_STYLE,
   parseRigRenderStyle,
   type LineArtRigVisual,
   type RigHighlightState,
   type RigRenderStyle,
+  type StudioEnvironmentHandle,
   type StudioLightingRig,
 } from './lineArt';
 import '../styles/tokens.css';
@@ -124,6 +127,7 @@ export class RibcageRigViewer {
   private assemblyGroup = new THREE.Group();
   private guidesGroup = new THREE.Group();
   private lightingRig: StudioLightingRig | null = null;
+  private studioEnv: StudioEnvironmentHandle | null = null;
   private rootVisual: LineArtRigVisual | null = null;
   private subRigs: MountedSubRigEntry[] = [];
   private allPickMeshes: THREE.Mesh[] = [];
@@ -324,6 +328,11 @@ export class RibcageRigViewer {
         });
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.renderer.setClearColor(palette.bgHex, 1);
+        this.studioEnv = createStudioEnvironmentMap(this.renderer);
+        if (this.studioEnv) {
+          this.scene.environment = this.studioEnv.envMap;
+        }
+        applyStudioRendererToneMapping(this.renderer, this.scene, palette);
       } catch {
         this.renderer = null;
       }
@@ -1039,6 +1048,7 @@ export class RibcageRigViewer {
     const palette = getThemePalette(theme);
     this.scene.background = new THREE.Color(palette.bgHex);
     this.lightingRig?.updatePalette(palette);
+    applyStudioRendererToneMapping(this.renderer, this.scene, palette);
     if (this.renderer) {
       this.renderer.setClearColor(palette.bgHex, 1);
     }
@@ -1141,6 +1151,9 @@ export class RibcageRigViewer {
     this.clearSceneContents();
     this.lightingRig?.dispose();
     this.lightingRig = null;
+    this.scene.environment = null;
+    this.studioEnv?.dispose();
+    this.studioEnv = null;
     this.renderer?.dispose();
     this.renderer = null;
     unmarkWidgetMounted(this.container);
