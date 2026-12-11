@@ -978,7 +978,7 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     const bg3DarkL = new THREE.Color(dark.bg3Hex).getHSL({ h: 0, s: 0, l: 0 }).l;
     expect(mutedDarkL).toBeGreaterThan(bg3DarkL + 0.2);
     expect(parts.softEdge.visible).toBe(true);
-    expect(parts.wireMesh.visible).toBe(false);
+    expect(parts.wireMesh.visible).toBe(true);
 
     // 4. All 4 styles transition cleanly across normal, highlighted, dimmed, ghosted and restore accurately
     for (const style of RIG_RENDER_STYLES) {
@@ -995,13 +995,15 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
         } else if (style === 'cad') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
           expect(parts.softEdge.visible).toBe(true);
-          expect(parts.wireMesh.visible).toBe(false);
+          expect(parts.wireMesh.visible).toBe(true);
+          expect(parts.wireMat.wireframe).toBe(true);
           expect(parts.softEdgeMat.opacity).toBeGreaterThan(0.2);
           expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.5);
         } else if (style === 'muted') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
           expect(parts.softEdge.visible).toBe(true);
-          expect(parts.wireMesh.visible).toBe(false);
+          expect(parts.wireMesh.visible).toBe(true);
+          expect(parts.wireMat.wireframe).toBe(true);
         } else {
           // wireframe: translucent depth-tinted fill (~12-16%) + wireframe overlay + crisp feature creases
           const wireFill = parts.fillMesh.material as THREE.MeshStandardMaterial;

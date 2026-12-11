@@ -948,7 +948,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort();
-    expect(topDirs).toEqual(['go2_compute', 'mid360']);
+    expect(topDirs).toEqual(['go2_compute', 'mid360', 'respeaker']);
 
     const forbiddenUpstreamDirs = [
       'go2_dds',
@@ -1048,6 +1048,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'so_arm100',
       'cf2',
       'go2_compute',
+      'respeaker',
     ]);
     const upstreamRobotIds = new Set([
       'go2_webrtc',
@@ -1060,10 +1061,10 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'so_arm100',
       'cf2',
     ]);
-    const customHardwareIds = new Set(['go2_compute', 'mid360']);
+    const customHardwareIds = new Set(['go2_compute', 'mid360', 'respeaker']);
 
     const bundledEntries = catalog.entries.filter((e) => !e.lazy);
-    expect(bundledEntries.length).toBe(15);
+    expect(bundledEntries.length).toBe(16);
 
     for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });
@@ -1196,8 +1197,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     // Zero synthesized rigs: all 3 rigs came from real synced source .urdf XML
     expect(joined.summary.synthesizedRigs).toEqual([]);
     expect(joined.summary.actuatedJointCount).toBe(12);
-    expect(joined.summary.linkCount).toBe(47); // 42 Go2 + 2 Go2 Compute + 2 Mid-360 + 1 deck_imu
-    expect(joined.summary.jointCount).toBe(46); // 41 Go2 + 1 compute internal + 1 compute mount + 1 mid360 internal + 1 mid360 mount + 1 deck_imu
+    expect(joined.summary.linkCount).toBe(48); // 42 Go2 + 3 Go2 Compute (incl. respeaker_mount) + 2 Mid-360 + 1 deck_imu
+    expect(joined.summary.jointCount).toBe(47); // 41 Go2 + 2 compute internal + 1 compute mount + 1 mid360 internal + 1 mid360 mount + 1 deck_imu
     expect(joined.summary.inertialCount).toBe(35); // 33 Go2 + 1 Go2 Compute + 1 Mid-360
     expect(joined.summary.collisionCount).toBe(29); // 27 Go2 + 1 Go2 Compute + 1 Mid-360
     expect(joined.summary.meshCount).toBe(9); // 7 Go2 .dae (CDN) + 1 Go2 Compute .glb (local) + 1 Mid-360 .glb (local)

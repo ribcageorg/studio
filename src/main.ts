@@ -1,6 +1,10 @@
 import type { ThemeMode } from './spec/types';
 import { RibcageStudioApp } from './studio/StudioApp';
-import type { GizmoMode } from './studio/StudioViewport';
+import {
+  parseCameraProjectionMode,
+  parseFloorGridStyle,
+  type GizmoMode,
+} from './studio/StudioViewport';
 import type { TfVisibilityMode } from './studio/tfTree';
 import { parseRigRenderStyle } from './viewer/lineArt';
 import './styles/tokens.css';
@@ -42,6 +46,12 @@ const initialTetherPreview = rawTetherPreview === '1' || rawTetherPreview === 't
 const initialRenderStyle = parseRigRenderStyle(
   params.get('style') ?? params.get('renderStyle'),
 );
+const initialFloorGridStyle = parseFloorGridStyle(
+  params.get('grid') ?? params.get('floorGrid'),
+);
+const initialCameraProjection = parseCameraProjectionMode(
+  params.get('camera') ?? params.get('projection'),
+);
 
 const rootEl = document.getElementById('studio-root');
 if (rootEl) {
@@ -59,6 +69,8 @@ if (rootEl) {
     initialTfMode,
     initialTetherPreview,
     initialRenderStyle,
+    initialFloorGridStyle,
+    initialCameraProjection,
     initialHoverRig: params.get('hoverRig'),
     initialCatalogSearch: params.get('search'),
     initialCatalogCategory: params.get('category'),

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="respeaker">
+  <link name="respeaker_base">
+    <inertial>
+      <origin xyz="0 0 0.0092" rpy="0 0 0" />
+      <mass value="0.095" />
+      <inertia ixx="0.000072" ixy="0" ixz="0" iyy="0.000072" iyz="0" izz="0.000138" />
+    </inertial>
+    <visual name="respeaker_shell">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/respeaker.glb" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.0092" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.054" length="0.0184" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="respeaker_mic_array" />
+  <joint name="respeaker_mic_array_joint" type="fixed">
+    <origin xyz="0 0 0.0184" rpy="0 0 0" />
+    <parent link="respeaker_base" />
+    <child link="respeaker_mic_array" />
+  </joint>
+</robot>

@@ -1,13 +1,17 @@
 import type { RigSpec } from '../spec/types';
-import type { StudioSelection } from './state';
+import type { FloorItem, StudioSelection } from './state';
 
 export interface StudioHistorySnapshot {
   spec: RigSpec | null;
   selection: StudioSelection | null;
+  floorItems?: FloorItem[];
 }
 
 export function cloneStudioSelection(selection: StudioSelection | null): StudioSelection | null {
   if (!selection) return null;
+  if (selection.kind === 'floor') {
+    return { kind: 'floor', id: selection.id, name: selection.name };
+  }
   if (selection.kind === 'mount') {
     return {
       kind: 'mount',
@@ -26,6 +30,7 @@ export function cloneHistorySnapshot(snapshot: StudioHistorySnapshot): StudioHis
   return {
     spec: snapshot.spec ? structuredClone(snapshot.spec) : null,
     selection: cloneStudioSelection(snapshot.selection),
+    floorItems: snapshot.floorItems ? structuredClone(snapshot.floorItems) : [],
   };
 }
 

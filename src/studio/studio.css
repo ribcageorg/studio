@@ -704,7 +704,7 @@ body.is-catalog-dragging *,
 .studio-tree-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .studio-tree-row {
@@ -712,7 +712,8 @@ body.is-catalog-dragging *,
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5px 6px;
+  min-height: 24px;
+  padding: 2px 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--rc-text1);
@@ -738,12 +739,105 @@ body.is-catalog-dragging *,
   border-color: var(--rc-tf);
 }
 
+.studio-tree-row.is-selected.is-floor {
+  background: var(--rc-primary-tint);
+  border-color: var(--rc-primary);
+}
+
 .studio-tree-row-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   overflow: hidden;
+  align-self: stretch;
+}
+
+.studio-tree-guides {
+  display: inline-flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.studio-tree-guide-col,
+.studio-tree-guide-branch {
+  position: relative;
+  width: 13px;
+  flex: 0 0 13px;
+}
+
+.studio-tree-guide-col.has-line::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--rc-border2);
+}
+
+.studio-tree-guide-branch::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--rc-border2);
+}
+
+.studio-tree-guide-branch.is-last::before {
+  bottom: 50%;
+}
+
+.studio-tree-guide-branch::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  right: 0;
+  height: 1px;
+  background: var(--rc-border2);
+}
+
+.studio-tree-caret,
+.studio-tree-caret-spacer {
+  width: 13px;
+  height: 14px;
+  flex: 0 0 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.studio-tree-caret {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--rc-text3);
+  font-size: 9px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.studio-tree-caret:hover {
+  color: var(--rc-text1);
+  background: var(--rc-bg3);
+}
+
+.studio-tree-collapsed-count {
+  font-size: 8.5px;
+  color: var(--rc-text3);
+  padding: 0 3px;
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg1);
+  flex-shrink: 0;
+}
+
+.studio-tree-floor-head {
+  margin-top: 12px;
 }
 
 .studio-tree-glyph {
@@ -761,6 +855,11 @@ body.is-catalog-dragging *,
 .studio-tree-row.is-mount .studio-tree-glyph {
   border-color: var(--rc-tf);
   background: var(--rc-tf);
+}
+
+.studio-tree-row.is-floor .studio-tree-glyph {
+  border-color: var(--rc-primary);
+  background: var(--rc-primary);
 }
 
 .studio-tree-name {
@@ -787,6 +886,11 @@ body.is-catalog-dragging *,
 .studio-tree-row.is-mount .studio-tree-tag {
   color: var(--rc-tf);
   border-color: var(--rc-tf);
+}
+
+.studio-tree-row.is-floor .studio-tree-tag {
+  color: var(--rc-primary);
+  border-color: var(--rc-primary);
 }
 
 .studio-tree-row-right {
@@ -988,6 +1092,8 @@ body.is-catalog-dragging *,
 }
 
 .studio-viewport-style-toggle,
+.studio-viewport-grid-toggle,
+.studio-viewport-cam-toggle,
 .studio-viewport-tf-toggle {
   display: inline-flex;
   align-items: center;
@@ -996,6 +1102,8 @@ body.is-catalog-dragging *,
 }
 
 .studio-style-toggle-btn,
+.studio-grid-toggle-btn,
+.studio-cam-toggle-btn,
 .studio-tf-toggle-btn {
   appearance: none;
   border: none;
@@ -1015,18 +1123,26 @@ body.is-catalog-dragging *,
 }
 
 .studio-style-toggle-btn:last-child,
+.studio-grid-toggle-btn:last-child,
+.studio-cam-toggle-btn:last-child,
 .studio-tf-toggle-btn:last-child {
   border-right: none;
 }
 
 .studio-style-toggle-btn:hover,
+.studio-grid-toggle-btn:hover,
+.studio-cam-toggle-btn:hover,
 .studio-tf-toggle-btn:hover {
   color: var(--rc-text1);
   background: var(--rc-bg2);
 }
 
 .studio-style-toggle-btn.is-active,
-.studio-style-toggle-btn[aria-pressed='true'] {
+.studio-style-toggle-btn[aria-pressed='true'],
+.studio-grid-toggle-btn.is-active,
+.studio-grid-toggle-btn[aria-pressed='true'],
+.studio-cam-toggle-btn.is-active,
+.studio-cam-toggle-btn[aria-pressed='true'] {
   color: var(--rc-primary);
   background: var(--rc-primary-tint);
   font-weight: 600;
@@ -1476,6 +1592,12 @@ body.is-catalog-dragging *,
   color: var(--rc-tf);
   border-color: var(--rc-tf);
   background: var(--rc-tf-tint);
+}
+
+.studio-kind-pill.is-floor {
+  color: var(--rc-primary);
+  border-color: var(--rc-primary);
+  background: var(--rc-primary-tint);
 }
 
 .studio-field-row {

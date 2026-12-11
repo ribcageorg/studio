@@ -500,7 +500,7 @@ describe('rig.spec.v1 loader & validator', () => {
     const seenIds = new Set<string>();
     const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
     const lazyEntries = catalogDoc.entries.filter((e) => Boolean(e.lazy));
-    expect(bundledEntries.length).toBe(15);
+    expect(bundledEntries.length).toBe(16);
     expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
 
     const presetRefPattern = /^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$/;

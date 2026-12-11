@@ -57,6 +57,9 @@ export function parseRigRenderStyle(raw: string | null | undefined): RigRenderSt
     case 'shaded-edges':
       return 'cad';
     case 'muted':
+    case 'lessmuted':
+    case 'less-muted':
+    case 'less_muted':
     case 'crisp':
     case 'clay':
     case 'silk':
@@ -117,10 +120,10 @@ export function applyStudioRendererToneMapping(
   palette: ThemePalette,
 ): void {
   const isLight = palette.theme === 'light';
-  scene.environmentIntensity = isLight ? 0.52 : 0.68;
+  scene.environmentIntensity = isLight ? 0.36 : 0.44;
   if (!renderer) return;
   renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = isLight ? 0.92 : 0.94;
+  renderer.toneMappingExposure = isLight ? 0.84 : 0.86;
 }
 
 export interface StudioLightingRig {
@@ -184,16 +187,16 @@ export function createStudioLightingRig(palette: ThemePalette): StudioLightingRi
 
     hemiLight.color.copy(skyColor);
     hemiLight.groundColor.copy(groundColor);
-    hemiLight.intensity = isLight ? 0.74 : 0.76;
+    hemiLight.intensity = isLight ? 0.48 : 0.50;
 
     keyLight.color.setHex(neutralLight);
-    keyLight.intensity = isLight ? 1.05 : 1.12;
+    keyLight.intensity = isLight ? 0.82 : 0.88;
 
     fillLight.color.copy(fillColor);
-    fillLight.intensity = isLight ? 0.38 : 0.44;
+    fillLight.intensity = isLight ? 0.28 : 0.32;
 
     rimLight.color.copy(rimColor);
-    rimLight.intensity = isLight ? 0.45 : 0.78;
+    rimLight.intensity = isLight ? 0.32 : 0.52;
   };
 
   updatePalette(palette);
@@ -551,10 +554,10 @@ function convertToOwnedStandardMaterial(
     }
   }
 
-  // Offset filled triangles slightly so CAD seam lines never z-fight
+  // Offset filled triangles slightly so CAD/Muted full wireframe & seam lines never z-fight
   mat.polygonOffset = true;
-  mat.polygonOffsetFactor = 1;
-  mat.polygonOffsetUnits = 1;
+  mat.polygonOffsetFactor = 1.5;
+  mat.polygonOffsetUnits = 1.5;
 
   return {
     material: mat,
@@ -592,12 +595,12 @@ function buildOwnedPbrBinding(
 function createSharedMaterials(palette: ThemePalette): RigSharedMaterials {
   const mutedMat = new THREE.MeshStandardMaterial({
     color: mixPaletteColor(palette.bg2Hex, palette.bg3Hex, 0.45),
-    roughness: 0.78,
+    roughness: 0.82,
     metalness: 0.04,
     flatShading: false,
     polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    polygonOffsetFactor: 1.5,
+    polygonOffsetUnits: 1.5,
   });
 
   const wireFillMat = new THREE.MeshStandardMaterial({
@@ -1016,11 +1019,13 @@ export async function buildLineArtRigVisual(
   const applyPbrMaterials = (
     nextPalette: ThemePalette,
     state: RigHighlightState,
+    opts?: { cadCalm?: boolean },
   ) => {
     const isLight = nextPalette.theme === 'light';
     const isGhosted = state === 'ghosted';
     const isHighlighted = state === 'highlighted';
     const isDimmed = state === 'dimmed';
+    const cadCalm = Boolean(opts?.cadCalm);
 
     tmpHighlightTarget.setHex(isLight ? nextPalette.bg0Hex : nextPalette.text1Hex);
     tmpDimTarget.copy(
@@ -1050,18 +1055,36 @@ export async function buildLineArtRigVisual(
           tmpColor,
         );
 
-        let roughness = wasDark ? Math.min(rec.baseRoughness, 0.54) : rec.baseRoughness;
+        // In CAD mode, gently tame very bright/white albedos and specular sheen so
+        // highlights stay sculpted (~100% balanced brightness, never blown-out 150% glare)
+        // and dark wireframe overlays remain crisp across light robot shells.
+        if (cadCalm && !wasDark) {
+          const lum = linearLuminance(tmpColor);
+          if (lum > 0.22) {
+            const t = THREE.MathUtils.clamp((lum - 0.22) / 0.78, 0, 1);
+            const calmScale = THREE.MathUtils.lerp(0.95, 0.76, t);
+            tmpColor.multiplyScalar(calmScale);
+          }
+        }
+
+        let roughness = wasDark ? Math.min(rec.baseRoughness, 0.56) : rec.baseRoughness;
+        if (cadCalm) {
+          roughness = Math.max(roughness, 0.52);
+        }
         let envIntensity = wasDark
           ? isLight
-            ? 0.9
-            : 1.35
+            ? 0.72
+            : 1.05
           : isLight
-            ? 0.58
-            : 0.78;
+            ? 0.46
+            : 0.58;
+        if (cadCalm) {
+          envIntensity *= 0.72;
+        }
 
         if (isHighlighted) {
-          tmpColor.lerp(tmpHighlightTarget, 0.14);
-          roughness = Math.max(0.22, roughness - 0.08);
+          tmpColor.lerp(tmpHighlightTarget, cadCalm ? 0.1 : 0.14);
+          roughness = Math.max(0.24, roughness - 0.08);
         } else if (isDimmed) {
           tmpColor.lerp(tmpDimTarget, 0.42);
           roughness = Math.min(0.92, roughness + 0.12);
@@ -1070,12 +1093,12 @@ export async function buildLineArtRigVisual(
 
         mat.color.copy(tmpColor);
         mat.roughness = roughness;
-        mat.metalness = rec.baseMetalness;
+        mat.metalness = cadCalm ? Math.min(rec.baseMetalness, 0.35) : rec.baseMetalness;
         mat.envMapIntensity = envIntensity;
 
         if (isHighlighted) {
-          mat.emissive.copy(rec.baseEmissive).lerp(tmpEmissive, 0.35);
-          mat.emissiveIntensity = Math.max(rec.baseEmissiveIntensity, isLight ? 0.12 : 0.18);
+          mat.emissive.copy(rec.baseEmissive).lerp(tmpEmissive, 0.3);
+          mat.emissiveIntensity = Math.max(rec.baseEmissiveIntensity, isLight ? 0.09 : 0.14);
         } else {
           mat.emissive.copy(rec.baseEmissive);
           mat.emissiveIntensity = isDimmed
@@ -1135,15 +1158,35 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.edgeLines, isGhosted);
       setGroupVisibility(collections.wireMeshes, false);
     } else if (style === 'cad') {
-      applyPbrMaterials(nextPalette, state);
+      applyPbrMaterials(nextPalette, state, { cadCalm: true });
 
-      // Subtle SolidWorks/Onshape-style dark-graphite seam/feature edges over real PBR shaded materials
-      // (switches to soft light hint only during hover X-ray ghosting in Dark mode).
+      // Full continuous dark wireframe lines (occluded cleanly by solid PBR fill) +
+      // subtle mechanical crease emphasis so curved links never have partial/broken lines.
+      const cadWireCol = isGhosted
+        ? new THREE.Color(nextPalette.text2Hex)
+        : isLight
+          ? new THREE.Color(nextPalette.text1Hex)
+          : new THREE.Color(nextPalette.bg0Hex);
+      sharedMats.wireLineMat.color.copy(cadWireCol);
+      sharedMats.wireLineMat.transparent = true;
+      sharedMats.wireLineMat.depthWrite = false;
+      sharedMats.wireLineMat.opacity = isGhosted
+        ? 0.08
+        : isHighlighted
+          ? isLight
+            ? 0.32
+            : 0.36
+          : isDimmed
+            ? 0.12
+            : isLight
+              ? 0.22
+              : 0.26;
+
       const cadEdgeCol = isGhosted
         ? new THREE.Color(nextPalette.text2Hex)
         : isLight
-          ? mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.35)
-          : mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg3Hex, 0.42);
+          ? mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.25)
+          : mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg3Hex, 0.25);
       sharedMats.edgeMat.color.copy(cadEdgeCol);
       sharedMats.edgeMat.transparent = true;
       sharedMats.edgeMat.depthWrite = false;
@@ -1156,31 +1199,30 @@ export async function buildLineArtRigVisual(
           : isDimmed
             ? 0.18
             : isLight
-              ? 0.36
+              ? 0.38
               : 0.44;
 
       setGroupVisibility(collections.edgeLines, true);
-      setGroupVisibility(collections.wireMeshes, false);
+      setGroupVisibility(collections.wireMeshes, true);
     } else if (style === 'muted') {
-      // Calm matte monochrome surface + crisp soft ~33 deg creases.
-      // In Dark Mode, lift clay to a clean cool light-silver matte body with crisp dark creases
-      // so Dark Mode matches Light Mode's high-contrast CAD clarity instead of dark-on-dark mud.
+      // Calm matte monochrome surface + full continuous dark/black wireframe lines
+      // (occluded by the solid fill) + crisp feature creases so curved parts have complete lines.
       setSharedFillMaterial(sharedMats.mutedMat);
       const mutedCol = isLight
-        ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.48)
-        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, 0.2);
+        ? mixPaletteColor(nextPalette.bg2Hex, nextPalette.bg3Hex, 0.42)
+        : mixPaletteColor(nextPalette.text2Hex, nextPalette.text1Hex, 0.12);
       if (isHighlighted) {
-        mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.text1Hex), 0.22);
+        mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg0Hex : nextPalette.text1Hex), 0.18);
       } else if (isDimmed) {
         mutedCol.lerp(new THREE.Color(isLight ? nextPalette.bg1Hex : nextPalette.bg2Hex), 0.46);
       }
       sharedMats.mutedMat.color.copy(mutedCol);
-      sharedMats.mutedMat.roughness = isLight ? 0.8 : 0.76;
+      sharedMats.mutedMat.roughness = isLight ? 0.84 : 0.82;
       sharedMats.mutedMat.metalness = 0.04;
-      sharedMats.mutedMat.envMapIntensity = isLight ? 0.48 : 0.62;
+      sharedMats.mutedMat.envMapIntensity = isLight ? 0.36 : 0.46;
       if (isHighlighted) {
         sharedMats.mutedMat.emissive.setHex(isLight ? nextPalette.bg0Hex : nextPalette.text1Hex);
-        sharedMats.mutedMat.emissiveIntensity = isLight ? 0.08 : 0.12;
+        sharedMats.mutedMat.emissiveIntensity = isLight ? 0.06 : 0.1;
       } else {
         sharedMats.mutedMat.emissive.setRGB(0, 0, 0);
         sharedMats.mutedMat.emissiveIntensity = 0;
@@ -1192,28 +1234,44 @@ export async function buildLineArtRigVisual(
       sharedMats.mutedMat.opacity = isGhosted ? 0.06 : 1.0;
       sharedMats.mutedMat.depthWrite = !isGhosted;
 
-      // In Dark mode, dark charcoal creases over the lifted light-silver matte clay mirror
-      // Light mode's crisp technical drawing readability (switch to soft light hint when ghosted).
+      const mutedWireCol = isGhosted
+        ? new THREE.Color(nextPalette.text2Hex)
+        : isLight
+          ? new THREE.Color(nextPalette.text1Hex)
+          : new THREE.Color(nextPalette.bg0Hex);
+      sharedMats.wireLineMat.color.copy(mutedWireCol);
+      sharedMats.wireLineMat.transparent = true;
+      sharedMats.wireLineMat.depthWrite = false;
+      sharedMats.wireLineMat.opacity = isGhosted
+        ? 0.08
+        : isHighlighted
+          ? 0.42
+          : isDimmed
+            ? 0.16
+            : isLight
+              ? 0.30
+              : 0.34;
+
       const mutedEdgeCol = isGhosted
         ? new THREE.Color(nextPalette.text2Hex)
         : isLight
-          ? new THREE.Color(nextPalette.text2Hex)
-          : mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg2Hex, 0.3);
+          ? new THREE.Color(nextPalette.text1Hex)
+          : new THREE.Color(nextPalette.bg0Hex);
       sharedMats.edgeMat.color.copy(mutedEdgeCol);
       sharedMats.edgeMat.transparent = true;
       sharedMats.edgeMat.depthWrite = false;
       sharedMats.edgeMat.opacity = isGhosted
         ? 0.12
         : isHighlighted
-          ? 0.56
+          ? 0.62
           : isDimmed
             ? 0.24
             : isLight
-              ? 0.38
-              : 0.46;
+              ? 0.48
+              : 0.54;
 
       setGroupVisibility(collections.edgeLines, true);
-      setGroupVisibility(collections.wireMeshes, false);
+      setGroupVisibility(collections.wireMeshes, true);
     } else {
       // 'wireframe': subtle depth-tinted translucent body fill (~12-14%) + airy structural wireframe
       // + crisp high-contrast feature creases in both Dark and Light themes.

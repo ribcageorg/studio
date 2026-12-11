@@ -49,6 +49,7 @@ import {
   addCustomFrameAtPath,
   attachSubRig,
   attachSubRigAtPath,
+  createFloorItem,
   getAllConnectionPoints,
   getBaseLinks,
   getMountAtPath,
@@ -58,13 +59,16 @@ import {
   getValidParentsForFrame,
   normalizeCrossRigSelection,
   removeCustomFrameAtPath,
+  removeFloorItem,
   removeMountAtPath,
   reparentMount,
   resolveActiveMountForSelection,
   rigPathKey,
   selectionsEqual,
   updateCustomFrameAtPath,
+  updateFloorItem,
   updateMountAtPath,
+  type FloorItem,
   type StudioSelection,
 } from './state';
 import {
@@ -73,8 +77,15 @@ import {
   type RigRenderStyle,
 } from '../viewer/lineArt';
 import {
+  DEFAULT_CAMERA_PROJECTION,
+  DEFAULT_FLOOR_GRID_STYLE,
+  parseCameraProjectionMode,
+  parseFloorGridStyle,
   STUDIO_CATALOG_MIME,
   StudioViewport,
+  type CameraProjectionMode,
+  type EditableStudioSelection,
+  type FloorGridStyle,
   type GizmoMode,
 } from './StudioViewport';
 import {
@@ -101,6 +112,8 @@ export interface StudioAppOptions {
   initialTfMode?: TfVisibilityMode;
   initialTetherPreview?: boolean;
   initialRenderStyle?: RigRenderStyle;
+  initialFloorGridStyle?: FloorGridStyle;
+  initialCameraProjection?: CameraProjectionMode;
   initialHoverRig?: string | null;
   initialCatalogSearch?: string | null;
   initialCatalogCategory?: string | null;
@@ -144,6 +157,8 @@ interface ActivePointerCatalogDrag {
 }
 
 const RENDER_STYLE_STORAGE_KEY = 'ribcage.studio.renderStyle';
+const FLOOR_GRID_STYLE_STORAGE_KEY = 'ribcage.studio.floorGridStyle';
+const CAMERA_PROJECTION_STORAGE_KEY = 'ribcage.studio.cameraProjection';
 
 function loadSavedRenderStyle(): RigRenderStyle | undefined {
   try {
@@ -160,6 +175,42 @@ function saveRenderStyle(style: RigRenderStyle): void {
     window.localStorage.setItem(RENDER_STYLE_STORAGE_KEY, style);
   } catch {
     // Ignore storage quota / private-mode restrictions
+  }
+}
+
+function loadSavedFloorGridStyle(): FloorGridStyle | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    return parseFloorGridStyle(window.localStorage.getItem(FLOOR_GRID_STYLE_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+function saveFloorGridStyle(style: FloorGridStyle): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(FLOOR_GRID_STYLE_STORAGE_KEY, style);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function loadSavedCameraProjection(): CameraProjectionMode | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    return parseCameraProjectionMode(window.localStorage.getItem(CAMERA_PROJECTION_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+function saveCameraProjection(mode: CameraProjectionMode): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(CAMERA_PROJECTION_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage restrictions
   }
 }
 
@@ -180,14 +231,18 @@ export class RibcageStudioApp {
   private snapEnabled = false;
   private exploded: boolean;
   private renderStyle: RigRenderStyle;
+  private floorGridStyle: FloorGridStyle;
+  private cameraProjection: CameraProjectionMode;
   private modalMode: ModalMode = null;
   private urdfExportFormat: MeshExportFormat = 'stl';
   private urdfModalSeq = 0;
 
   private catalog: LoadedCatalog | null = null;
   private spec: RigSpec | null = null;
+  private floorItems: FloorItem[] = [];
   private selection: StudioSelection | null = null;
   private treeFilter = '';
+  private collapsedTreeNodes = new Set<string>();
   private catalogSearchQuery = '';
   private catalogCategory = 'all';
   private activeDragCatalogId: string | null = null;
@@ -257,6 +312,10 @@ export class RibcageStudioApp {
     this.exploded = Boolean(options.initialExploded);
     this.renderStyle =
       options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_RIG_RENDER_STYLE;
+    this.floorGridStyle =
+      options.initialFloorGridStyle ?? loadSavedFloorGridStyle() ?? DEFAULT_FLOOR_GRID_STYLE;
+    this.cameraProjection =
+      options.initialCameraProjection ?? loadSavedCameraProjection() ?? DEFAULT_CAMERA_PROJECTION;
     this.catalogSearchQuery = options.initialCatalogSearch?.trim() ?? '';
     this.catalogCategory = options.initialCatalogCategory?.trim().toLowerCase() || 'all';
     this.catalogLoader = new CatalogSpecLoader({ fetchImpl: options.fetchImpl });
@@ -417,11 +476,21 @@ export class RibcageStudioApp {
       tfMode: this.options.initialTfMode ?? 'auto',
       renderStyle: this.renderStyle,
       fetchImpl: this.options.fetchImpl,
+      floorGridStyle: this.floorGridStyle,
+      cameraProjection: this.cameraProjection,
       callbacks: {
         onSelect: (sel) => this.select(sel),
         onRenderStyleChange: (style) => {
           this.renderStyle = style;
           saveRenderStyle(style);
+        },
+        onFloorGridStyleChange: (style) => {
+          this.floorGridStyle = style;
+          saveFloorGridStyle(style);
+        },
+        onCameraProjectionChange: (mode) => {
+          this.cameraProjection = mode;
+          saveCameraProjection(mode);
         },
         onLiveTransformChange: (sel, xyz, rpyDeg) =>
           this.handleLiveViewportTransform(sel, xyz, rpyDeg),
@@ -429,6 +498,23 @@ export class RibcageStudioApp {
           this.handleCommitViewportTransform(sel, xyz, rpyDeg),
         onDropCatalogItem: (catalogId, parentFrame, dropOpts) => {
           void this.attachCatalogEntryById(catalogId, parentFrame, dropOpts);
+        },
+        onDropCatalogItemOnFloor: (catalogId, transform) => {
+          void this.placeCatalogEntryOnFloor(catalogId, transform);
+        },
+        onMoveFloorItem: (floorItemId, transform) => {
+          this.handleMoveFloorItem(floorItemId, transform);
+        },
+        onAttachFloorItemToFrame: (floorItemId, targetRigPath, targetParentFrame, transform) => {
+          void this.handleAttachFloorItemToFrame(
+            floorItemId,
+            targetRigPath,
+            targetParentFrame,
+            transform,
+          );
+        },
+        onDeleteFloorItem: (floorItemId) => {
+          void this.handleDeleteFloorItem(floorItemId);
         },
         onAddChildFrame: (rigPath, parentFrame) => {
           this.handleAddCustomFrame(parentFrame, rigPath, { focusInlineName: true });
@@ -544,9 +630,9 @@ export class RibcageStudioApp {
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      // Delete / Backspace deletes selected mounted sub-rig, custom TF frame, or root rig (#8042)
+      // Delete / Backspace deletes selected floor item, mounted sub-rig, custom TF frame, or root rig (#8042)
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (this.spec && this.selection) {
+        if (this.selection && (this.spec || this.selection.kind === 'floor')) {
           e.preventDefault();
           void this.handleDeleteSelection();
         }
@@ -561,6 +647,10 @@ export class RibcageStudioApp {
         this.setSnapEnabled(!this.snapEnabled);
       } else if (lower === 'e') {
         this.setExploded(!this.exploded);
+      } else if (lower === 'p') {
+        const nextCam: CameraProjectionMode =
+          this.viewport.getCameraProjection() === 'ortho' ? 'persp' : 'ortho';
+        this.viewport.setCameraProjection(nextCam);
       } else if (lower === 't') {
         const cur = this.viewport.getTfMode();
         const next: TfVisibilityMode = cur === 'auto' ? 'all' : cur === 'all' ? 'off' : 'auto';
@@ -1091,7 +1181,8 @@ export class RibcageStudioApp {
 
       const isFlushKnownMount =
         (entry.id === 'go2_compute' && targetParent === 'base') ||
-        (entry.id === 'mid360' && targetParent === 'lidar_mount');
+        (entry.id === 'mid360' && targetParent === 'lidar_mount') ||
+        (entry.id === 'respeaker' && targetParent === 'respeaker_mount');
       const defaultXyz: Vec3 =
         dropOptions?.xyz ??
         (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
@@ -1314,7 +1405,7 @@ export class RibcageStudioApp {
       (this.selection?.kind === 'mount' &&
         getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')) ||
       (this.selection &&
-        this.selection.kind !== 'mount' &&
+        (this.selection.kind === 'link' || this.selection.kind === 'frame') &&
         (this.selection.rigPath ?? []).join('/') === resolvedPath.join('/'))
     ) {
       this.selection = null;
@@ -1344,12 +1435,155 @@ export class RibcageStudioApp {
     this.renderLeftPane();
     this.renderRightPane();
     this.syncToolbarButtons();
-    this.showToast(`Removed ${removedName} — canvas empty`);
+    this.showToast(
+      this.floorItems.length > 0 ? `Removed ${removedName}` : `Removed ${removedName} — canvas empty`,
+    );
+  }
+
+  private async placeCatalogEntryOnFloor(
+    catalogId: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ): Promise<void> {
+    if (!this.catalog) return;
+    const entry = this.catalog.entries.find((e) => e.id === catalogId);
+    if (!entry) return;
+
+    if (!this.spec) {
+      await this.loadCatalogEntryAsBase(entry);
+      return;
+    }
+
+    try {
+      const floorSpec = await this.fetchCatalogEntrySpecWithStatus(entry);
+      if (this.destroyed) return;
+      const newItem = createFloorItem(this.floorItems, floorSpec, {
+        catalogId: entry.id,
+        xyz: transform.xyz,
+        rpy_deg: transform.rpy_deg,
+      });
+      this.recordHistoryCheckpoint();
+      this.floorItems = [...this.floorItems, newItem];
+      this.selection = { kind: 'floor', id: newItem.id, name: newItem.name };
+      this.inspectorError = null;
+      await this.viewport.setFloorItems(this.floorItems, { selection: this.selection });
+      // Ensure exact floor seating once actual mesh bounds are computed
+      const actualMinY = this.viewport.getFloorItemLocalMinY(newItem.id);
+      const floorY = this.viewport.getFloorElevationY();
+      const seatedZ = Math.round((floorY - actualMinY) * 1e5) / 1e5;
+      if (Math.abs(newItem.xyz[2] - seatedZ) > 1e-4) {
+        this.floorItems = updateFloorItem(this.floorItems, newItem.id, {
+          xyz: [newItem.xyz[0], newItem.xyz[1], seatedZ],
+        });
+        this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+      }
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.syncToolbarButtons();
+      this.showToast(`Placed ${newItem.name} on floor (unattached)`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Floor placement failed (${entry.title}): ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
+    }
+  }
+
+  private handleMoveFloorItem(
+    floorItemId: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ): void {
+    const existing = this.floorItems.find((it) => it.id === floorItemId);
+    if (!existing) return;
+    this.recordHistoryCheckpoint();
+    this.floorItems = updateFloorItem(this.floorItems, floorItemId, transform);
+    this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+  }
+
+  private async handleAttachFloorItemToFrame(
+    floorItemId: string,
+    targetRigPath: string[],
+    targetParentFrame: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ): Promise<void> {
+    if (!this.spec) return;
+    const item = this.floorItems.find((it) => it.id === floorItemId);
+    if (!item) return;
+
+    this.recordHistoryCheckpoint();
+    const { spec: nextSpec, mount, mountPath } = attachSubRigAtPath(
+      this.spec,
+      targetRigPath,
+      item.spec,
+      {
+        name: item.name,
+        parent: targetParentFrame,
+        xyz: transform.xyz,
+        rpy_deg: transform.rpy_deg,
+      },
+    );
+    this.spec = nextSpec;
+    this.floorItems = removeFloorItem(this.floorItems, floorItemId);
+    this.buildPersistence.saveNow(this.spec);
+    this.selection = { kind: 'mount', name: mount.name, mountPath };
+    this.inspectorError = null;
+    this.updateRigBadge();
+    await this.viewport.setFloorItems(this.floorItems, { selection: this.selection });
+    await this.viewport.setSpec(this.spec, {
+      selection: this.selection,
+      resetCamera: false,
+    });
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+    const targetQualified =
+      targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
+    this.showToast(`Attached ${mount.name} → ${targetQualified}`);
+  }
+
+  private async handleDeleteFloorItem(floorItemId: string): Promise<void> {
+    const existing = this.floorItems.find((it) => it.id === floorItemId);
+    if (!existing) return;
+    this.recordHistoryCheckpoint();
+    this.floorItems = removeFloorItem(this.floorItems, floorItemId);
+    if (this.selection?.kind === 'floor' && this.selection.id === floorItemId) {
+      this.selection = null;
+    }
+    this.inspectorError = null;
+    await this.viewport.setFloorItems(this.floorItems, { selection: this.selection });
+    this.renderLeftPane();
+    this.renderRightPane();
+    this.syncToolbarButtons();
+    this.showToast(`Removed ${existing.name} from floor`);
+  }
+
+  private handleSeatFloorItemOnFloor(floorItemId: string): void {
+    const existing = this.floorItems.find((it) => it.id === floorItemId);
+    if (!existing) return;
+    const minY = this.viewport.getFloorItemLocalMinY(floorItemId);
+    const floorY = this.viewport.getFloorElevationY();
+    const seatedZ = Math.round((floorY - minY) * 1e5) / 1e5;
+    this.recordHistoryCheckpoint();
+    this.floorItems = updateFloorItem(this.floorItems, floorItemId, {
+      xyz: [existing.xyz[0], existing.xyz[1], seatedZ],
+      rpy_deg: [0, 0, existing.rpy_deg[2]],
+    });
+    this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+    this.renderRightPane();
+    this.syncToolbarButtons();
   }
 
   private async handleDeleteSelection(): Promise<void> {
-    if (!this.spec || !this.selection) return;
+    if (!this.selection) return;
     const sel = this.selection;
+    if (sel.kind === 'floor') {
+      await this.handleDeleteFloorItem(sel.id);
+      return;
+    }
+    if (!this.spec) return;
     if (sel.kind === 'mount') {
       await this.handleDeleteMount(sel.name, getSelectionMountPath(sel));
       return;
@@ -1371,6 +1605,7 @@ export class RibcageStudioApp {
     return cloneHistorySnapshot({
       spec: this.spec,
       selection: this.selection,
+      floorItems: this.floorItems,
     });
   }
 
@@ -1411,12 +1646,25 @@ export class RibcageStudioApp {
 
   private async restoreHistorySnapshot(snapshot: StudioHistorySnapshot): Promise<void> {
     const prevSpec = this.spec;
+    const prevFloorIds = this.floorItems
+      .map((it) => `${it.id}:${it.spec.name}:${it.catalogId ?? ''}`)
+      .join(',');
     const wasEmpty = prevSpec === null;
     this.spec = snapshot.spec ? structuredClone(snapshot.spec) : null;
+    this.floorItems = snapshot.floorItems ? structuredClone(snapshot.floorItems) : [];
+    const nextFloorIds = this.floorItems
+      .map((it) => `${it.id}:${it.spec.name}:${it.catalogId ?? ''}`)
+      .join(',');
     this.buildPersistence.saveNow(this.spec);
     this.selection = snapshot.selection ? cloneHistorySnapshot(snapshot).selection : null;
     this.inspectorError = null;
     this.updateRigBadge();
+
+    if (prevFloorIds !== nextFloorIds) {
+      await this.viewport.setFloorItems(this.floorItems, { selection: this.selection });
+    } else {
+      this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+    }
 
     if (!this.spec) {
       this.viewport.clearSpec();
@@ -1468,27 +1716,58 @@ export class RibcageStudioApp {
     this.viewport?.setRenderStyle(style);
   }
 
+  public getFloorGridStyle(): FloorGridStyle {
+    return this.floorGridStyle;
+  }
+
+  public setFloorGridStyle(style: FloorGridStyle): void {
+    this.floorGridStyle = style;
+    saveFloorGridStyle(style);
+    this.viewport?.setFloorGridStyle(style);
+  }
+
+  public getCameraProjection(): CameraProjectionMode {
+    return this.cameraProjection;
+  }
+
+  public setCameraProjection(mode: CameraProjectionMode): void {
+    this.cameraProjection = mode;
+    saveCameraProjection(mode);
+    this.viewport?.setCameraProjection(mode);
+  }
+
+  public getFloorItems(): readonly FloorItem[] {
+    return this.floorItems;
+  }
+
   private handleLiveViewportTransform(
-    sel: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
+    sel: EditableStudioSelection,
     xyz: Vec3,
     rpyDeg: Vec3,
   ): void {
-    if (!this.spec) return;
     if (!this.gizmoPreDragSnapshot) {
       this.commitPendingNumericEdit();
       this.gizmoPreDragSnapshot = this.currentSnapshot();
     }
     try {
-      if (sel.kind === 'frame') {
-        this.spec = updateCustomFrameAtPath(this.spec, sel.rigPath ?? [], sel.name, {
+      if (sel.kind === 'floor') {
+        this.floorItems = updateFloorItem(this.floorItems, sel.id, {
           xyz,
           rpy_deg: rpyDeg,
-        }).spec;
+        });
       } else {
-        this.spec = updateMountAtPath(this.spec, getSelectionMountPath(sel), {
-          xyz,
-          rpy_deg: rpyDeg,
-        }).spec;
+        if (!this.spec) return;
+        if (sel.kind === 'frame') {
+          this.spec = updateCustomFrameAtPath(this.spec, sel.rigPath ?? [], sel.name, {
+            xyz,
+            rpy_deg: rpyDeg,
+          }).spec;
+        } else {
+          this.spec = updateMountAtPath(this.spec, getSelectionMountPath(sel), {
+            xyz,
+            rpy_deg: rpyDeg,
+          }).spec;
+        }
       }
     } catch {
       return;
@@ -1501,11 +1780,13 @@ export class RibcageStudioApp {
     if (this.numericInputs.roll) this.numericInputs.roll.value = formatCoord(rpyDeg[0], 2);
     if (this.numericInputs.pitch) this.numericInputs.pitch.value = formatCoord(rpyDeg[1], 2);
     if (this.numericInputs.yaw) this.numericInputs.yaw.value = formatCoord(rpyDeg[2], 2);
-    this.buildPersistence.scheduleSave(this.spec);
+    if (this.spec && sel.kind !== 'floor') {
+      this.buildPersistence.scheduleSave(this.spec);
+    }
   }
 
   private handleCommitViewportTransform(
-    sel: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
+    sel: EditableStudioSelection,
     xyz: Vec3,
     rpyDeg: Vec3,
   ): void {
@@ -1515,7 +1796,7 @@ export class RibcageStudioApp {
       this.gizmoPreDragSnapshot = null;
       this.syncToolbarButtons();
     }
-    if (this.spec) {
+    if (this.spec && sel.kind !== 'floor') {
       this.buildPersistence.saveNow(this.spec);
     }
   }
@@ -2179,7 +2460,7 @@ export class RibcageStudioApp {
   }
 
   private renderHierarchyTab(): void {
-    if (!this.spec) return;
+    if (!this.spec && this.floorItems.length === 0) return;
 
     const controls = createEl('div', 'studio-tree-controls');
     const searchInput = createEl('input', 'studio-search-input');
@@ -2205,18 +2486,68 @@ export class RibcageStudioApp {
     this.leftBodyEl.appendChild(controls);
 
     const treeList = createEl('div', 'studio-tree-list');
+    treeList.setAttribute('role', 'tree');
     this.leftBodyEl.appendChild(treeList);
     this.renderHierarchyTreeItems(treeList);
   }
 
   private renderHierarchyTreeItems(container: HTMLElement): void {
     container.innerHTML = '';
-    if (!this.spec) return;
+    if (!this.spec && this.floorItems.length === 0) return;
 
     const q = this.treeFilter.trim().toLowerCase();
 
-    const renderRigTree = (rigSpec: RigSpec, rigPath: string[], baseDepth: number) => {
+    interface HierarchyTreeNode {
+      nodeKey: string;
+      kind: 'link' | 'frame' | 'mount' | 'floor';
+      name: string;
+      floorId?: string;
+      rigPath?: string[];
+      mountPath?: string[];
+      displayLabel?: string;
+      tag: string;
+      searchText: string;
+      children: HierarchyTreeNode[];
+      onDelete?: () => void;
+    }
+
+    const buildRigSubtree = (rigSpec: RigSpec, rigPath: string[]): HierarchyTreeNode[] => {
       const baseLinks = getBaseLinks(rigSpec);
+      const baseLinkSet = new Set(baseLinks);
+      const rigPrefix = rigPath.length > 0 ? rigPath.join('/') : 'root';
+
+      // Merge kinematic parent->child topology from loaded GLB/URDF runtime + primitive joints
+      const linkParents = this.viewport.getLinkParents(rigPath);
+      if (rigSpec.base.kind === 'primitives' && rigSpec.base.joints) {
+        for (const joint of rigSpec.base.joints) {
+          if (joint.child && joint.parent && joint.child !== joint.parent && !linkParents.has(joint.child)) {
+            linkParents.set(joint.child, joint.parent);
+          }
+        }
+      }
+
+      const childLinksByParent = new Map<string, string[]>();
+      const topLevelLinks: string[] = [];
+      for (const link of baseLinks) {
+        if (link === rigSpec.root_link) {
+          topLevelLinks.unshift(link);
+          continue;
+        }
+        const rawParent = linkParents.get(link);
+        const resolvedParent =
+          rawParent && rawParent !== link && baseLinkSet.has(rawParent)
+            ? rawParent
+            : baseLinkSet.has(rigSpec.root_link)
+              ? rigSpec.root_link
+              : null;
+        if (resolvedParent) {
+          const list = childLinksByParent.get(resolvedParent) ?? [];
+          list.push(link);
+          childLinksByParent.set(resolvedParent, list);
+        } else {
+          topLevelLinks.push(link);
+        }
+      }
 
       const framesByParent = new Map<string, typeof rigSpec.frames>();
       for (const f of rigSpec.frames) {
@@ -2232,171 +2563,338 @@ export class RibcageStudioApp {
         mountsByParent.set(m.parent, list);
       }
 
-      const renderSubtree = (parentName: string, depth: number, visited: Set<string>) => {
-        const childFrames = framesByParent.get(parentName) ?? [];
-        for (const frame of childFrames) {
-          if (visited.has(`frame:${frame.name}`)) continue;
-          visited.add(`frame:${frame.name}`);
-          if (!q || frame.name.toLowerCase().includes(q) || frame.parent.toLowerCase().includes(q)) {
-            container.appendChild(
-              this.buildTreeRow({
-                kind: 'frame',
-                name: frame.name,
-                rigPath,
-                tag: 'TF',
-                depth,
-                onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
-              }),
-            );
-          }
-          renderSubtree(frame.name, depth + 1, visited);
+      const visitedLinks = new Set<string>();
+      const visitedFrames = new Set<string>();
+      const visitedMounts = new Set<string>();
+
+      const buildChildrenForAnchor = (anchorName: string): HierarchyTreeNode[] => {
+        const out: HierarchyTreeNode[] = [];
+
+        // 1. Mounted sub-rigs first (highest visibility)
+        for (const mount of mountsByParent.get(anchorName) ?? []) {
+          if (visitedMounts.has(mount.name)) continue;
+          visitedMounts.add(mount.name);
+          const nextMountPath = [...rigPath, mount.name];
+          out.push({
+            nodeKey: `mount:${nextMountPath.join('/')}`,
+            kind: 'mount',
+            name: mount.name,
+            mountPath: nextMountPath,
+            displayLabel: `${mount.name} (${mount.rig.name})`,
+            tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
+            searchText: `${mount.name} ${mount.rig.name} ${mount.parent}`.toLowerCase(),
+            children: buildRigSubtree(mount.rig, nextMountPath),
+            onDelete: () => {
+              void this.handleDeleteMount(mount.name, nextMountPath);
+            },
+          });
         }
 
-        const childMounts = mountsByParent.get(parentName) ?? [];
-        for (const mount of childMounts) {
-          if (visited.has(`mount:${mount.name}`)) continue;
-          visited.add(`mount:${mount.name}`);
-          const nextMountPath = [...rigPath, mount.name];
-          if (
-            !q ||
-            mount.name.toLowerCase().includes(q) ||
-            mount.rig.name.toLowerCase().includes(q) ||
-            mount.parent.toLowerCase().includes(q)
-          ) {
-            container.appendChild(
-              this.buildTreeRow({
-                kind: 'mount',
-                name: mount.name,
-                mountPath: nextMountPath,
-                displayLabel: `${mount.name} (${mount.rig.name})`,
-                tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
-                depth,
-                onDelete: () => {
-                  void this.handleDeleteMount(mount.name, nextMountPath);
-                },
-              }),
-            );
-          }
-          renderRigTree(mount.rig, nextMountPath, depth + 1);
+        // 2. Custom TF frames
+        for (const frame of framesByParent.get(anchorName) ?? []) {
+          if (visitedFrames.has(frame.name)) continue;
+          visitedFrames.add(frame.name);
+          out.push({
+            nodeKey: `frame:${rigPrefix}:${frame.name}`,
+            kind: 'frame',
+            name: frame.name,
+            rigPath,
+            tag: 'TF',
+            searchText: `${frame.name} ${frame.parent}`.toLowerCase(),
+            children: buildChildrenForAnchor(frame.name),
+            onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
+          });
         }
+
+        // 3. Kinematic child links (sorted so sensor/branch links appear before leaf links)
+        const childLinks = [...(childLinksByParent.get(anchorName) ?? [])].sort((a, b) => {
+          const score = (n: string) => {
+            if (mountsByParent.has(n) || framesByParent.has(n)) return 0;
+            if (/front_camera|head|lidar|respeaker|hand|tcp|gripper|imu|radar|mount/i.test(n)) return 1;
+            if (childLinksByParent.has(n)) return 2;
+            return 3;
+          };
+          const diff = score(a) - score(b);
+          return diff !== 0 ? diff : a.localeCompare(b);
+        });
+        for (const childLink of childLinks) {
+          if (visitedLinks.has(childLink)) continue;
+          visitedLinks.add(childLink);
+          out.push({
+            nodeKey: `link:${rigPrefix}:${childLink}`,
+            kind: 'link',
+            name: childLink,
+            rigPath,
+            tag: 'LINK',
+            searchText: childLink.toLowerCase(),
+            children: buildChildrenForAnchor(childLink),
+          });
+        }
+
+        return out;
       };
 
-      const visited = new Set<string>();
-      const linksWithChildren = new Set<string>([
-        ...framesByParent.keys(),
-        ...mountsByParent.keys(),
-      ]);
-
-      const sortedLinks = [...baseLinks].sort((a, b) => {
-        const score = (n: string) => {
-          if (n === rigSpec.root_link) return 0;
-          if (linksWithChildren.has(n)) return 1;
-          if (/front_camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(n)) return 2;
-          return 3;
-        };
-        return score(a) - score(b);
-      });
-
-      for (const link of sortedLinks) {
-        const hasNested = linksWithChildren.has(link);
-        const matchesLink = !q || link.toLowerCase().includes(q);
-        if (matchesLink || hasNested) {
-          if (matchesLink || q) {
-            container.appendChild(
-              this.buildTreeRow({
-                kind: 'link',
-                name: link,
-                rigPath,
-                tag: link === rigSpec.root_link ? 'ROOT' : 'LINK',
-                depth: baseDepth,
-              }),
-            );
-          }
-          renderSubtree(link, baseDepth + 1, visited);
-        }
+      const roots: HierarchyTreeNode[] = [];
+      for (const link of topLevelLinks) {
+        if (visitedLinks.has(link)) continue;
+        visitedLinks.add(link);
+        roots.push({
+          nodeKey: `link:${rigPrefix}:${link}`,
+          kind: 'link',
+          name: link,
+          rigPath,
+          tag: link === rigSpec.root_link ? 'ROOT' : 'LINK',
+          searchText: `${link} ${rigSpec.name}`.toLowerCase(),
+          children: buildChildrenForAnchor(link),
+        });
       }
 
+      // Catch any detached links/frames/mounts not reachable from root_link
+      for (const link of baseLinks) {
+        if (visitedLinks.has(link)) continue;
+        visitedLinks.add(link);
+        roots.push({
+          nodeKey: `link:${rigPrefix}:${link}`,
+          kind: 'link',
+          name: link,
+          rigPath,
+          tag: 'LINK',
+          searchText: link.toLowerCase(),
+          children: buildChildrenForAnchor(link),
+        });
+      }
       for (const frame of rigSpec.frames) {
-        if (!visited.has(`frame:${frame.name}`)) {
-          visited.add(`frame:${frame.name}`);
-          container.appendChild(
-            this.buildTreeRow({
-              kind: 'frame',
-              name: frame.name,
-              rigPath,
-              tag: 'TF',
-              depth: baseDepth,
-              onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
-            }),
-          );
-          renderSubtree(frame.name, baseDepth + 1, visited);
-        }
+        if (visitedFrames.has(frame.name)) continue;
+        visitedFrames.add(frame.name);
+        roots.push({
+          nodeKey: `frame:${rigPrefix}:${frame.name}`,
+          kind: 'frame',
+          name: frame.name,
+          rigPath,
+          tag: 'TF',
+          searchText: `${frame.name} ${frame.parent}`.toLowerCase(),
+          children: buildChildrenForAnchor(frame.name),
+          onDelete: () => this.handleDeleteCustomFrame(frame.name, rigPath),
+        });
       }
       for (const mount of rigSpec.mounts) {
-        if (!visited.has(`mount:${mount.name}`)) {
-          visited.add(`mount:${mount.name}`);
-          const nextMountPath = [...rigPath, mount.name];
-          container.appendChild(
-            this.buildTreeRow({
-              kind: 'mount',
-              name: mount.name,
-              mountPath: nextMountPath,
-              displayLabel: `${mount.name} (${mount.rig.name})`,
-              tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
-              depth: baseDepth,
-              onDelete: () => {
-                void this.handleDeleteMount(mount.name, nextMountPath);
-              },
-            }),
-          );
-          renderRigTree(mount.rig, nextMountPath, baseDepth + 1);
+        if (visitedMounts.has(mount.name)) continue;
+        visitedMounts.add(mount.name);
+        const nextMountPath = [...rigPath, mount.name];
+        roots.push({
+          nodeKey: `mount:${nextMountPath.join('/')}`,
+          kind: 'mount',
+          name: mount.name,
+          mountPath: nextMountPath,
+          displayLabel: `${mount.name} (${mount.rig.name})`,
+          tag: nextMountPath.length > 1 ? `M·D${nextMountPath.length}` : 'MOUNT',
+          searchText: `${mount.name} ${mount.rig.name} ${mount.parent}`.toLowerCase(),
+          children: buildRigSubtree(mount.rig, nextMountPath),
+          onDelete: () => {
+            void this.handleDeleteMount(mount.name, nextMountPath);
+          },
+        });
+      }
+
+      return roots;
+    };
+
+    const filterTree = (nodes: HierarchyTreeNode[]): HierarchyTreeNode[] => {
+      if (!q) return nodes;
+      const out: HierarchyTreeNode[] = [];
+      for (const node of nodes) {
+        const filteredChildren = filterTree(node.children);
+        if (node.searchText.includes(q) || filteredChildren.length > 0) {
+          out.push({ ...node, children: filteredChildren });
+        }
+      }
+      return out;
+    };
+
+    const countDescendants = (node: HierarchyTreeNode): number => {
+      let total = node.children.length;
+      for (const c of node.children) total += countDescendants(c);
+      return total;
+    };
+
+    const renderNodes = (
+      nodes: HierarchyTreeNode[],
+      depth: number,
+      ancestorHasNext: boolean[],
+    ) => {
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i]!;
+        const isLast = i === nodes.length - 1;
+        const hasChildren = node.children.length > 0;
+        const isCollapsed = !q && hasChildren && this.collapsedTreeNodes.has(node.nodeKey);
+
+        container.appendChild(
+          this.buildTreeRow({
+            kind: node.kind,
+            name: node.name,
+            floorId: node.floorId,
+            rigPath: node.rigPath,
+            mountPath: node.mountPath,
+            displayLabel: node.displayLabel,
+            tag: node.tag,
+            depth,
+            ancestorHasNext,
+            isLast,
+            hasChildren,
+            isCollapsed,
+            collapsedChildCount: isCollapsed ? countDescendants(node) : 0,
+            onToggleCollapse: hasChildren
+              ? () => {
+                  if (this.collapsedTreeNodes.has(node.nodeKey)) {
+                    this.collapsedTreeNodes.delete(node.nodeKey);
+                  } else {
+                    this.collapsedTreeNodes.add(node.nodeKey);
+                  }
+                  this.renderHierarchyTreeItems(container);
+                }
+              : undefined,
+            onDelete: node.onDelete,
+          }),
+        );
+
+        if (hasChildren && !isCollapsed) {
+          renderNodes(node.children, depth + 1, [...ancestorHasNext, !isLast]);
         }
       }
     };
 
-    renderRigTree(this.spec, [], 0);
+    if (this.spec) {
+      const rootNodes = filterTree(buildRigSubtree(this.spec, []));
+      renderNodes(rootNodes, 0, []);
+    }
+
+    if (this.floorItems.length > 0) {
+      const floorNodes: HierarchyTreeNode[] = this.floorItems
+        .filter((it) => !q || `${it.name} ${it.spec.name}`.toLowerCase().includes(q))
+        .map((it) => ({
+          nodeKey: `floor:${it.id}`,
+          kind: 'floor',
+          name: it.name,
+          floorId: it.id,
+          displayLabel: `${it.name} (${it.spec.name})`,
+          tag: 'FLOOR',
+          searchText: `${it.name} ${it.spec.name}`.toLowerCase(),
+          children: [],
+          onDelete: () => {
+            void this.handleDeleteFloorItem(it.id);
+          },
+        }));
+
+      if (floorNodes.length > 0) {
+        const sectionHead = createEl('div', 'studio-section-head studio-tree-floor-head');
+        sectionHead.append(
+          createEl('span', 'studio-section-title', 'Floor (Unattached)'),
+          createEl('span', 'studio-section-meta', String(floorNodes.length)),
+        );
+        container.appendChild(sectionHead);
+        renderNodes(floorNodes, 0, []);
+      }
+    }
   }
 
   private buildTreeRow(params: {
-    kind: 'link' | 'frame' | 'mount';
+    kind: 'link' | 'frame' | 'mount' | 'floor';
     name: string;
+    floorId?: string;
     rigPath?: string[];
     mountPath?: string[];
     displayLabel?: string;
     tag: string;
     depth: number;
+    ancestorHasNext?: boolean[];
+    isLast?: boolean;
+    hasChildren?: boolean;
+    isCollapsed?: boolean;
+    collapsedChildCount?: number;
+    onToggleCollapse?: () => void;
     onDelete?: () => void;
   }): HTMLElement {
     const rowSel: StudioSelection =
-      params.kind === 'mount'
-        ? {
-            kind: 'mount',
-            name: params.name,
-            ...(params.mountPath ? { mountPath: [...params.mountPath] } : {}),
-          }
-        : {
-            kind: params.kind,
-            name: params.name,
-            ...(params.rigPath && params.rigPath.length > 0 ? { rigPath: [...params.rigPath] } : {}),
-          };
+      params.kind === 'floor'
+        ? { kind: 'floor', id: params.floorId ?? params.name, name: params.name }
+        : params.kind === 'mount'
+          ? {
+              kind: 'mount',
+              name: params.name,
+              ...(params.mountPath ? { mountPath: [...params.mountPath] } : {}),
+            }
+          : {
+              kind: params.kind,
+              name: params.name,
+              ...(params.rigPath && params.rigPath.length > 0 ? { rigPath: [...params.rigPath] } : {}),
+            };
     const isSelected = selectionsEqual(this.selection, rowSel);
     const row = createEl(
       'div',
       `studio-tree-row is-${params.kind}${isSelected ? ' is-selected' : ''}`,
     );
-    row.style.paddingLeft = `${6 + params.depth * 14}px`;
+    row.setAttribute('role', 'treeitem');
     row.setAttribute('data-tree-kind', params.kind);
     row.setAttribute('data-tree-name', params.name);
+    row.setAttribute('data-tree-depth', String(params.depth));
+    if (params.hasChildren) {
+      row.setAttribute('aria-expanded', params.isCollapsed ? 'false' : 'true');
+    }
 
     row.addEventListener('click', () => {
       this.select(rowSel);
     });
 
     const main = createEl('div', 'studio-tree-row-main');
+
+    // Directory-tree visual guide segments (`│`, `├─`, `└─`)
+    if (params.depth > 0) {
+      const guides = createEl('span', 'studio-tree-guides');
+      guides.setAttribute('aria-hidden', 'true');
+      const anc = params.ancestorHasNext ?? [];
+      for (let d = 0; d < params.depth - 1; d++) {
+        const seg = createEl(
+          'span',
+          `studio-tree-guide-col${anc[d] ? ' has-line' : ''}`,
+        );
+        guides.appendChild(seg);
+      }
+      const branch = createEl(
+        'span',
+        `studio-tree-guide-branch${params.isLast ? ' is-last' : ''}`,
+      );
+      guides.appendChild(branch);
+      main.appendChild(guides);
+    }
+
+    // Expand/collapse caret for parent nodes (or aligned spacer for leaf nodes)
+    if (params.hasChildren && params.onToggleCollapse) {
+      const toggleBtn = createEl(
+        'button',
+        `studio-tree-caret${params.isCollapsed ? ' is-collapsed' : ''}`,
+        params.isCollapsed ? '▸' : '▾',
+      );
+      toggleBtn.type = 'button';
+      toggleBtn.title = params.isCollapsed ? 'Expand branch' : 'Collapse branch';
+      toggleBtn.setAttribute('data-tree-toggle', 'true');
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        params.onToggleCollapse?.();
+      });
+      main.appendChild(toggleBtn);
+    } else {
+      main.appendChild(createEl('span', 'studio-tree-caret-spacer'));
+    }
+
     main.append(
       createEl('span', 'studio-tree-glyph'),
       createEl('span', 'studio-tree-name', params.displayLabel ?? params.name),
     );
+    if (params.isCollapsed && params.collapsedChildCount && params.collapsedChildCount > 0) {
+      main.appendChild(
+        createEl('span', 'studio-tree-collapsed-count', `+${params.collapsedChildCount}`),
+      );
+    }
 
     const right = createEl('div', 'studio-tree-row-right');
     right.appendChild(createEl('span', 'studio-tree-tag', params.tag));
@@ -2421,6 +2919,12 @@ export class RibcageStudioApp {
     this.rightBodyEl.innerHTML = '';
     this.numericInputs = {};
     if (!this.spec) {
+      if (this.selection?.kind === 'floor') {
+        const stack = createEl('div', 'studio-inspector-stack');
+        stack.append(this.buildSelectionInspectorCard());
+        this.rightBodyEl.appendChild(stack);
+        return;
+      }
       const card = createEl('section', 'studio-card');
       const head = createEl('div', 'studio-card-head');
       head.append(
@@ -2497,16 +3001,143 @@ export class RibcageStudioApp {
     }
 
     const sel = this.selection;
+
+    if (sel.kind === 'floor') {
+      const floorItem = this.floorItems.find((it) => it.id === sel.id);
+      const head = createEl('div', 'studio-card-head');
+      head.append(
+        createEl('span', 'studio-card-title', 'Transform Inspector'),
+        createEl('span', 'studio-kind-pill is-floor', 'FLOOR'),
+      );
+      card.appendChild(head);
+      if (!floorItem) {
+        card.appendChild(createEl('div', 'studio-section-meta', 'Floor item no longer exists.'));
+        return card;
+      }
+
+      const nameRow = createEl('div', 'studio-field-row');
+      nameRow.appendChild(createEl('label', 'studio-field-label', 'Floor Object (Unattached)'));
+      const nameInput = createEl('input', 'studio-input');
+      nameInput.value = `${floorItem.name} (${floorItem.spec.name})`;
+      nameInput.readOnly = true;
+      nameRow.appendChild(nameInput);
+      card.appendChild(nameRow);
+
+      const applyFloorNumeric = (nextXyz: Vec3, nextRpy: Vec3) => {
+        if (!this.numericPreEditSnapshot) {
+          this.numericPreEditSnapshot = this.currentSnapshot();
+        }
+        this.floorItems = updateFloorItem(this.floorItems, floorItem.id, {
+          xyz: nextXyz,
+          rpy_deg: nextRpy,
+        });
+        this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+      };
+
+      const makeFloorAxisInput = (
+        label: string,
+        val: number,
+        step: string,
+        digits: number,
+        key: 'x' | 'y' | 'z' | 'roll' | 'pitch' | 'yaw',
+        onChange: (nextNum: number) => void,
+      ) => {
+        const cell = createEl('div', 'studio-vec-cell');
+        cell.appendChild(createEl('span', 'studio-vec-axis', label));
+        const input = createEl('input', 'studio-input studio-num-input');
+        input.type = 'number';
+        input.step = step;
+        input.value = formatCoord(val, digits);
+        input.addEventListener('input', () => {
+          const parsed = Number.parseFloat(input.value);
+          if (Number.isFinite(parsed)) onChange(parsed);
+        });
+        input.addEventListener('change', () => this.commitPendingNumericEdit());
+        input.addEventListener('blur', () => this.commitPendingNumericEdit());
+        this.numericInputs[key] = input;
+        cell.appendChild(input);
+        return cell;
+      };
+
+      const posRow = createEl('div', 'studio-field-row');
+      posRow.appendChild(createEl('span', 'studio-field-label', 'World Position XYZ (m)'));
+      const posGrid = createEl('div', 'studio-vec-grid');
+      posGrid.append(
+        makeFloorAxisInput('X', floorItem.xyz[0], '0.01', 4, 'x', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric([v, cur.xyz[1], cur.xyz[2]], cur.rpy_deg);
+        }),
+        makeFloorAxisInput('Y', floorItem.xyz[1], '0.01', 4, 'y', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric([cur.xyz[0], v, cur.xyz[2]], cur.rpy_deg);
+        }),
+        makeFloorAxisInput('Z', floorItem.xyz[2], '0.01', 4, 'z', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric([cur.xyz[0], cur.xyz[1], v], cur.rpy_deg);
+        }),
+      );
+      posRow.appendChild(posGrid);
+      card.appendChild(posRow);
+
+      const rotRow = createEl('div', 'studio-field-row');
+      rotRow.appendChild(createEl('span', 'studio-field-label', 'Orientation RPY (deg)'));
+      const rotGrid = createEl('div', 'studio-vec-grid');
+      rotGrid.append(
+        makeFloorAxisInput('R', floorItem.rpy_deg[0], '5', 2, 'roll', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric(cur.xyz, [v, cur.rpy_deg[1], cur.rpy_deg[2]]);
+        }),
+        makeFloorAxisInput('P', floorItem.rpy_deg[1], '5', 2, 'pitch', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric(cur.xyz, [cur.rpy_deg[0], v, cur.rpy_deg[2]]);
+        }),
+        makeFloorAxisInput('Y', floorItem.rpy_deg[2], '5', 2, 'yaw', (v) => {
+          const cur = this.floorItems.find((i) => i.id === floorItem.id);
+          if (cur) applyFloorNumeric(cur.xyz, [cur.rpy_deg[0], cur.rpy_deg[1], v]);
+        }),
+      );
+      rotRow.appendChild(rotGrid);
+      card.appendChild(rotRow);
+
+      const actions = createEl('div', 'studio-inline-actions');
+      const seatBtn = createEl('button', 'st-btn', 'Seat on Floor');
+      seatBtn.type = 'button';
+      seatBtn.addEventListener('click', () => this.handleSeatFloorItemOnFloor(floorItem.id));
+      actions.appendChild(seatBtn);
+
+      if (this.spec) {
+        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${this.spec.root_link}`);
+        attachBtn.type = 'button';
+        attachBtn.addEventListener('click', () => {
+          void this.handleAttachFloorItemToFrame(floorItem.id, [], this.spec!.root_link, {
+            xyz: [0, 0, 0.02],
+            rpy_deg: [0, 0, 0],
+          });
+        });
+        actions.appendChild(attachBtn);
+      }
+
+      const delBtn = createEl('button', 'st-btn is-danger', 'Delete');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        void this.handleDeleteFloorItem(floorItem.id);
+      });
+      actions.appendChild(delBtn);
+
+      card.appendChild(actions);
+      return card;
+    }
+
     const resolvedMount = resolveActiveMountForSelection(this.spec, sel);
-    const isHostLinkWithMounts = Boolean(sel.kind === 'link' && resolvedMount?.isHostLink);
+    const isLinkControllingMount = Boolean(sel.kind === 'link' && resolvedMount);
 
     const head = createEl('div', 'studio-card-head');
     head.append(
       createEl('span', 'studio-card-title', 'Transform Inspector'),
       createEl(
         'span',
-        `studio-kind-pill is-${isHostLinkWithMounts ? 'mount' : sel.kind}`,
-        isHostLinkWithMounts
+        `studio-kind-pill is-${isLinkControllingMount ? 'mount' : sel.kind}`,
+        isLinkControllingMount
           ? 'LINK · MOUNT'
           : sel.kind === 'link'
             ? 'LINK'
@@ -2639,7 +3270,9 @@ export class RibcageStudioApp {
         const note = createEl(
           'div',
           'studio-connected-mount-note',
-          `Host TF "${sel.name}" → mounted rig "${resolvedMount.mount.name}"`,
+          resolvedMount.isHostLink
+            ? `Host TF "${sel.name}" → mounted rig "${resolvedMount.mount.name}"`
+            : `Rig TF "${sel.name}" → controlling mount "${resolvedMount.mount.name}"`,
         );
         note.setAttribute('data-host-link-mount-note', 'true');
         card.appendChild(note);

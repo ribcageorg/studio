@@ -7,6 +7,7 @@ import {
   rosTransformToThreeMatrix,
   threeMatrixToRosTransform,
   threeMatrixToRosWorldQuat,
+  threePosToRos,
 } from '../spec/coords';
 import type { RigMount, RigSpec, ThemeMode, Vec3 } from '../spec/types';
 import { createEl } from '../shared/dom';
@@ -43,8 +44,18 @@ import {
   resolveActiveMountForSelection,
   rigPathKey,
   wouldCreateMountCycle,
+  type FloorItem,
   type StudioSelection,
 } from './state';
+import {
+  buildFloorDropReticle,
+  createStudioFloorGrid,
+  DEFAULT_FLOOR_GRID_STYLE,
+  FLOOR_GRID_STYLES,
+  parseFloorGridStyle,
+  type FloorGridStyle,
+  type StudioFloorGrid,
+} from './floorGrid';
 import {
   buildTfTreeGraph,
   computeAncestorChain,
@@ -79,19 +90,39 @@ import {
 } from './tfVisuals';
 
 export type GizmoMode = 'translate' | 'rotate';
-export type { ViewCubeTargetId };
+export type CameraProjectionMode = 'ortho' | 'persp';
+export const CAMERA_PROJECTION_MODES: readonly CameraProjectionMode[] = ['ortho', 'persp'];
+export const DEFAULT_CAMERA_PROJECTION: CameraProjectionMode = 'ortho';
+
+export function parseCameraProjectionMode(
+  raw: string | null | undefined,
+): CameraProjectionMode | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'ortho' || normalized === 'orthographic') return 'ortho';
+  if (normalized === 'persp' || normalized === 'perspective') return 'persp';
+  return undefined;
+}
+
+export type { ViewCubeTargetId, FloorGridStyle };
+export { FLOOR_GRID_STYLES, DEFAULT_FLOOR_GRID_STYLE, parseFloorGridStyle };
 
 export const STUDIO_CATALOG_MIME = 'application/x-ribcage-catalog-id';
+
+export type EditableStudioSelection = Extract<
+  StudioSelection,
+  { kind: 'frame' | 'mount' | 'floor' }
+>;
 
 export interface StudioViewportCallbacks {
   onSelect?: (selection: StudioSelection | null) => void;
   onLiveTransformChange?: (
-    selection: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
+    selection: EditableStudioSelection,
     xyz: Vec3,
     rpyDeg: Vec3,
   ) => void;
   onTransformCommit?: (
-    selection: Extract<StudioSelection, { kind: 'frame' | 'mount' }>,
+    selection: EditableStudioSelection,
     xyz: Vec3,
     rpyDeg: Vec3,
   ) => void;
@@ -100,6 +131,21 @@ export interface StudioViewportCallbacks {
     parentFrame: string,
     options?: { targetRigPath?: string[]; xyz?: Vec3; rpy_deg?: Vec3 },
   ) => void;
+  onDropCatalogItemOnFloor?: (
+    catalogId: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ) => void;
+  onMoveFloorItem?: (
+    floorItemId: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ) => void;
+  onAttachFloorItemToFrame?: (
+    floorItemId: string,
+    targetRigPath: string[],
+    targetParentFrame: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ) => void;
+  onDeleteFloorItem?: (floorItemId: string) => void;
   onAddChildFrame?: (rigPath: string[], parentFrame: string) => void;
   onRenameCustomFrame?: (rigPath: string[], currentName: string, nextName: string) => void;
   onDeleteCustomFrame?: (rigPath: string[], frameName: string) => void;
@@ -117,6 +163,8 @@ export interface StudioViewportCallbacks {
   ) => void;
   onTfModeChange?: (mode: TfVisibilityMode) => void;
   onRenderStyleChange?: (style: RigRenderStyle) => void;
+  onFloorGridStyleChange?: (style: FloorGridStyle) => void;
+  onCameraProjectionChange?: (mode: CameraProjectionMode) => void;
   onConnectError?: (message: string) => void;
   getActiveDragCatalogId?: () => string | null;
   getActiveDragCatalogSpec?: () => RigSpec | null;
@@ -132,6 +180,8 @@ export interface StudioViewportOptions {
   tfMode?: TfVisibilityMode;
   renderStyle?: RigRenderStyle;
   fetchImpl?: typeof fetch;
+  floorGridStyle?: FloorGridStyle;
+  cameraProjection?: CameraProjectionMode;
   callbacks?: StudioViewportCallbacks;
 }
 
@@ -191,6 +241,28 @@ interface ActiveCatalogDrag {
   childQuaternion: THREE.Quaternion;
   altKey: boolean;
   tether: MagneticTetherCandidate | null;
+  floorPlacement: boolean;
+}
+
+interface FloorItemVisual {
+  id: string;
+  name: string;
+  item: FloorItem;
+  wrapper: THREE.Group;
+  visuals: LineArtRigVisual[];
+  pickMeshes: THREE.Mesh[];
+  localMinY: number;
+}
+
+interface ActiveFloorDrag {
+  floorVisual: FloorItemVisual;
+  grabOffsetXZ: THREE.Vector2;
+  initialPos: THREE.Vector3;
+  initialQuaternion: THREE.Quaternion;
+  currentRootWorldPos: THREE.Vector3;
+  currentQuaternion: THREE.Quaternion;
+  altKey: boolean;
+  tether: MagneticTetherCandidate | null;
 }
 
 interface ActiveWireConnect {
@@ -234,6 +306,9 @@ const MAX_ELEVATION = VIEW_CUBE_MAX_ELEVATION;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 5.0;
 const CAMERA_SNAP_DURATION_MS = 240;
+const PERSP_FOV_DEG = 38;
+const PERSP_HALF_FOV_TAN = Math.tan(THREE.MathUtils.degToRad(PERSP_FOV_DEG * 0.5));
+const MAX_FLOOR_DROP_RADIUS = 8.0;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -458,13 +533,17 @@ export class StudioViewport {
   private snapEnabled: boolean;
   private tfMode: TfVisibilityMode;
   private renderStyle: RigRenderStyle;
+  private floorGridStyle: FloorGridStyle;
+  private cameraProjection: CameraProjectionMode;
   private explodedTarget = 0;
   private explodeFactor = 0;
 
   private spec: RigSpec | null = null;
+  private floorItems: FloorItem[] = [];
   private selection: StudioSelection | null = null;
   private destroyed = false;
   private loadGeneration = 0;
+  private floorLoadGeneration = 0;
 
   // DOM
   private canvasEl!: HTMLCanvasElement;
@@ -476,6 +555,10 @@ export class StudioViewport {
   private viewportBarEl!: HTMLElement;
   private styleToggleEl!: HTMLElement;
   private styleButtons = new Map<RigRenderStyle, HTMLButtonElement>();
+  private gridToggleEl!: HTMLElement;
+  private gridButtons = new Map<FloorGridStyle, HTMLButtonElement>();
+  private cameraToggleEl!: HTMLElement;
+  private cameraButtons = new Map<CameraProjectionMode, HTMLButtonElement>();
   private tfToggleEl!: HTMLElement;
   private tfModeButtons = new Map<TfVisibilityMode, HTMLButtonElement>();
   private hudStatusEl!: HTMLElement;
@@ -493,8 +576,14 @@ export class StudioViewport {
   private scene = new THREE.Scene();
   private lightingRig: StudioLightingRig | null = null;
   private studioEnv: StudioEnvironmentHandle | null = null;
-  private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+  private floorGrid: StudioFloorGrid | null = null;
+  private floorY = 0;
+  private floorDropReticle: THREE.Group | null = null;
+  private orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+  private perspCamera = new THREE.PerspectiveCamera(PERSP_FOV_DEG, 1, 0.01, 100);
+  private cameraZoom = 1.0;
   private assemblyGroup = new THREE.Group();
+  private floorGroup = new THREE.Group();
   private guidesGroup = new THREE.Group();
   private tfTreeGroup = new THREE.Group();
   private tetherGroup = new THREE.Group();
@@ -511,6 +600,7 @@ export class StudioViewport {
   private glbCache = new Map<string, Promise<THREE.Object3D>>();
   private rootVisual: LineArtRigVisual | null = null;
   private subRigs: MountedSubRigVisual[] = [];
+  private floorItemVisuals: FloorItemVisual[] = [];
   private frameTransforms = new Map<string, THREE.Matrix4>();
   private tfGraph: TfTreeGraph | null = null;
   private renderedTfNodes: TfFrameNode[] = [];
@@ -532,8 +622,15 @@ export class StudioViewport {
   private hasFramedOnce = false;
 
   // Pointer & hover state
-  private pointerMode: 'none' | 'orbit' | 'pan' | 'pending-mount-drag' | 'drag-mount' | 'drag-wire' =
-    'none';
+  private pointerMode:
+    | 'none'
+    | 'orbit'
+    | 'pan'
+    | 'pending-mount-drag'
+    | 'drag-mount'
+    | 'pending-floor-drag'
+    | 'drag-floor'
+    | 'drag-wire' = 'none';
   private dragPointerId: number | null = null;
   private downX = 0;
   private downY = 0;
@@ -550,7 +647,7 @@ export class StudioViewport {
   private hoveredMountEdgeKey: string | null = null;
   private hoveredRigKey: string | null = null;
 
-  // Drag-and-drop, mount reparent drag, wire-connect, and preview states
+  // Drag-and-drop, mount reparent drag, floor drag, wire-connect, and preview states
   private isDragOverActive = false;
   private activeSnapTarget: string | null = null;
   private dragDepth = 0;
@@ -558,7 +655,9 @@ export class StudioViewport {
   private catalogDragPreviewVisuals: LineArtRigVisual[] = [];
   private catalogDragPreviewCatalogId: string | null = null;
   private catalogDragPreviewBuildGen = 0;
+  private catalogDragPreviewMinY = 0;
   private mountDrag: ActiveMountDrag | null = null;
+  private floorDrag: ActiveFloorDrag | null = null;
   private wireConnect: ActiveWireConnect | null = null;
   private tetherPreview: ActiveCatalogDrag | null = null;
 
@@ -570,6 +669,10 @@ export class StudioViewport {
   private pointerNdc = new THREE.Vector2();
   private readonly fetchImpl?: typeof fetch;
 
+  private get camera(): THREE.Camera {
+    return this.cameraProjection === 'persp' ? this.perspCamera : this.orthoCamera;
+  }
+
   constructor(container: HTMLElement, options: StudioViewportOptions = {}) {
     this.container = container;
     this.callbacks = options.callbacks ?? {};
@@ -579,6 +682,8 @@ export class StudioViewport {
     this.snapEnabled = options.snapEnabled ?? false;
     this.tfMode = options.tfMode ?? 'auto';
     this.renderStyle = options.renderStyle ?? DEFAULT_RIG_RENDER_STYLE;
+    this.floorGridStyle = options.floorGridStyle ?? DEFAULT_FLOOR_GRID_STYLE;
+    this.cameraProjection = options.cameraProjection ?? DEFAULT_CAMERA_PROJECTION;
     this.explodedTarget = options.exploded ? 1 : 0;
     this.explodeFactor = this.explodedTarget;
 
@@ -650,6 +755,70 @@ export class StudioViewport {
     this.syncStyleButtons();
     styleControl.appendChild(this.styleToggleEl);
 
+    // Floor Grid style control (+ + crossings, full grid, dots, off)
+    const gridControl = createEl('div', 'studio-viewport-control');
+    gridControl.appendChild(createEl('span', 'studio-viewport-control-label', 'GRID'));
+    this.gridToggleEl = createEl('div', 'studio-viewport-grid-toggle');
+    this.gridToggleEl.setAttribute('role', 'group');
+    this.gridToggleEl.setAttribute('aria-label', 'Floor Grid Style');
+    this.gridToggleEl.setAttribute('data-floor-grid-toggle', 'true');
+    const gridLabels: Record<FloorGridStyle, string> = {
+      cross: '+',
+      grid: 'Grid',
+      dots: 'Dots',
+      off: 'Off',
+    };
+    for (const gridStyle of FLOOR_GRID_STYLES) {
+      const btn = createEl('button', 'studio-grid-toggle-btn', gridLabels[gridStyle]);
+      btn.type = 'button';
+      btn.setAttribute('data-floor-grid', gridStyle);
+      btn.title =
+        gridStyle === 'cross'
+          ? 'Light + + crosshairs on floor intersections'
+          : gridStyle === 'grid'
+            ? 'Light full floor grid'
+            : gridStyle === 'dots'
+              ? 'Minimal floor dots'
+              : 'Hide floor grid';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setFloorGridStyle(gridStyle);
+      });
+      this.gridButtons.set(gridStyle, btn);
+      this.gridToggleEl.appendChild(btn);
+    }
+    this.syncGridButtons();
+    gridControl.appendChild(this.gridToggleEl);
+
+    // Camera Projection control (Ortho vs Persp)
+    const camControl = createEl('div', 'studio-viewport-control');
+    camControl.appendChild(createEl('span', 'studio-viewport-control-label', 'CAM'));
+    this.cameraToggleEl = createEl('div', 'studio-viewport-cam-toggle');
+    this.cameraToggleEl.setAttribute('role', 'group');
+    this.cameraToggleEl.setAttribute('aria-label', 'Camera Projection');
+    this.cameraToggleEl.setAttribute('data-camera-projection-toggle', 'true');
+    const camLabels: Record<CameraProjectionMode, string> = {
+      ortho: 'Ortho',
+      persp: 'Persp',
+    };
+    for (const camMode of CAMERA_PROJECTION_MODES) {
+      const btn = createEl('button', 'studio-cam-toggle-btn', camLabels[camMode]);
+      btn.type = 'button';
+      btn.setAttribute('data-camera-projection', camMode);
+      btn.title =
+        camMode === 'ortho'
+          ? 'Orthographic projection (P to toggle)'
+          : 'Perspective projection (P to toggle)';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setCameraProjection(camMode);
+      });
+      this.cameraButtons.set(camMode, btn);
+      this.cameraToggleEl.appendChild(btn);
+    }
+    this.syncCameraButtons();
+    camControl.appendChild(this.cameraToggleEl);
+
     // Compact 0px TF visibility toggle in top-right of viewport
     const tfControl = createEl('div', 'studio-viewport-control');
     tfControl.appendChild(createEl('span', 'studio-viewport-control-label', 'TF'));
@@ -675,7 +844,7 @@ export class StudioViewport {
     this.syncTfModeButtons();
     tfControl.appendChild(this.tfToggleEl);
 
-    this.viewportBarEl.append(styleControl, tfControl);
+    this.viewportBarEl.append(styleControl, gridControl, camControl, tfControl);
 
     this.emptyHintEl = createEl('div', 'studio-empty-hint');
     this.emptyHintEl.setAttribute('data-empty-canvas-hint', 'true');
@@ -729,7 +898,10 @@ export class StudioViewport {
   }
 
   private syncEmptyCanvasHint(): void {
-    this.emptyHintEl.classList.toggle('is-visible', this.spec === null);
+    this.emptyHintEl.classList.toggle(
+      'is-visible',
+      this.spec === null && this.floorItems.length === 0,
+    );
   }
 
   private rebuildRosTriads(axesHex: { x: number; y: number; z: number }): void {
@@ -777,12 +949,48 @@ export class StudioViewport {
     this.container.setAttribute('data-render-style', this.renderStyle);
   }
 
+  private syncGridButtons(): void {
+    for (const [style, btn] of this.gridButtons) {
+      const active = style === this.floorGridStyle;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    this.container.setAttribute('data-floor-grid', this.floorGridStyle);
+  }
+
+  private syncCameraButtons(): void {
+    for (const [mode, btn] of this.cameraButtons) {
+      const active = mode === this.cameraProjection;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    this.container.setAttribute('data-camera-projection', this.cameraProjection);
+  }
+
+  private rebuildFloorDropReticle(palette: ReturnType<typeof getThemePalette>): void {
+    if (this.floorDropReticle) {
+      this.scene.remove(this.floorDropReticle);
+      disposeObjectTree(this.floorDropReticle);
+      this.floorDropReticle = null;
+    }
+    const reticle = buildFloorDropReticle(palette, 0.16);
+    reticle.visible = false;
+    this.floorDropReticle = reticle;
+    this.scene.add(reticle);
+  }
+
   private initThree(): void {
     const palette = getThemePalette(this.theme);
     this.scene.background = new THREE.Color(palette.bgHex);
     this.lightingRig = createStudioLightingRig(palette);
     this.scene.add(this.lightingRig.group);
+    this.floorGrid = createStudioFloorGrid(palette, this.floorGridStyle);
+    this.floorGrid.setElevationY(this.floorY);
+    this.scene.add(this.floorGrid.group);
+    this.rebuildFloorDropReticle(palette);
     this.scene.add(this.assemblyGroup);
+    this.floorGroup.name = 'studio:floor_items';
+    this.scene.add(this.floorGroup);
     this.scene.add(this.guidesGroup);
     this.scene.add(this.tfTreeGroup);
     this.scene.add(this.tetherGroup);
@@ -1016,6 +1224,11 @@ export class StudioViewport {
         this.cancelMountDrag();
         return;
       }
+      if (this.floorDrag) {
+        e.preventDefault();
+        this.cancelFloorDrag();
+        return;
+      }
       if (this.catalogDrag || this.catalogDragPreviewCatalogId || this.callbacks.getActiveDragCatalogId?.()) {
         e.preventDefault();
         this.cancelCatalogDrag();
@@ -1114,15 +1327,21 @@ export class StudioViewport {
       this.cancelCameraAnimation();
       this.pointerMode = 'pan';
     } else if (e.button === 0) {
-      // If a mounted sub-rig is selected and user pointer-downs directly on its mesh body
-      // (and not on a TF frame square), prepare for free-drag reparenting with magnetic tether!
-      const draggableSubRig = this.pickSelectedSubRigForDrag(e.clientX, e.clientY);
-      if (draggableSubRig && this.explodedTarget === 0) {
-        this.prepareMountDrag(draggableSubRig, e);
-        this.pointerMode = 'pending-mount-drag';
+      // If a floor item or mounted sub-rig is selected and user pointer-downs directly on its
+      // mesh body (not on a TF frame square), prepare for free-drag!
+      const draggableFloor = this.pickSelectedFloorItemForDrag(e.clientX, e.clientY);
+      if (draggableFloor) {
+        this.prepareFloorDrag(draggableFloor, e);
+        this.pointerMode = 'pending-floor-drag';
       } else {
-        this.cancelCameraAnimation();
-        this.pointerMode = 'orbit';
+        const draggableSubRig = this.pickSelectedSubRigForDrag(e.clientX, e.clientY);
+        if (draggableSubRig && this.explodedTarget === 0) {
+          this.prepareMountDrag(draggableSubRig, e);
+          this.pointerMode = 'pending-mount-drag';
+        } else {
+          this.cancelCameraAnimation();
+          this.pointerMode = 'orbit';
+        }
       }
     } else {
       return;
@@ -1165,6 +1384,22 @@ export class StudioViewport {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
 
+    if (this.pointerMode === 'pending-floor-drag') {
+      const dist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
+      if (dist >= 5 && this.floorDrag) {
+        this.pointerMode = 'drag-floor';
+        this.transformControls?.detach();
+        this.container.classList.add('is-drag-target');
+        this.updateFloorDrag(e.clientX, e.clientY, e.altKey, e.shiftKey);
+      }
+      return;
+    }
+
+    if (this.pointerMode === 'drag-floor') {
+      this.updateFloorDrag(e.clientX, e.clientY, e.altKey, e.shiftKey);
+      return;
+    }
+
     if (this.pointerMode === 'pending-mount-drag') {
       const dist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
       if (dist >= 5 && this.mountDrag) {
@@ -1187,7 +1422,7 @@ export class StudioViewport {
       this.cancelCameraAnimation();
       const rect = this.canvasEl.getBoundingClientRect();
       const viewHeight = Math.max(1, rect.height);
-      const frustumHeight = (this.camera.top - this.camera.bottom) / this.camera.zoom;
+      const frustumHeight = this.getVisibleFrustumHeight();
       const worldPerPixel = frustumHeight / viewHeight;
 
       const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
@@ -1225,6 +1460,19 @@ export class StudioViewport {
     this.canvasEl.releasePointerCapture?.(e.pointerId);
     this.canvasEl.classList.remove('is-dragging');
 
+    if (prevMode === 'drag-floor') {
+      this.finishFloorDrag(e.altKey);
+      return;
+    }
+
+    if (prevMode === 'pending-floor-drag') {
+      this.floorDrag = null;
+      if (moveDist < 5 && !this.isGizmoDragging) {
+        this.handleCanvasClick(e.clientX, e.clientY);
+      }
+      return;
+    }
+
     if (prevMode === 'drag-mount') {
       this.finishMountDrag(e.altKey);
       return;
@@ -1247,8 +1495,9 @@ export class StudioViewport {
     e.preventDefault();
     this.cancelCameraAnimation();
     const zoomFactor = Math.exp(-e.deltaY * 0.0014);
-    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
-    this.camera.updateProjectionMatrix();
+    this.cameraZoom = THREE.MathUtils.clamp(this.cameraZoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
+    this.applyCameraZoomAndProjection();
+    this.updateCameraTransform();
     this.updateOutlineWidths();
     this.updateOverlayPositions();
   };
@@ -1398,7 +1647,7 @@ export class StudioViewport {
   }
 
   private handleCanvasClick(clientX: number, clientY: number): void {
-    if (!this.spec) return;
+    if (!this.spec && this.floorItemVisuals.length === 0) return;
     const rect = this.canvasEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -1406,43 +1655,62 @@ export class StudioViewport {
     const localY = clientY - rect.top;
 
     // 1. Check TF frame squares (3D filled quad raycast + screen-space fallback) first
-    const hitNode = this.pickTfFrameAtPoint(clientX, clientY, localX, localY, rect, 16);
-    if (hitNode) {
-      const rawSel: StudioSelection =
-        hitNode.kind === 'custom'
-          ? {
-              kind: 'frame',
-              name: hitNode.frameName,
-              ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
-            }
-          : {
-              kind: 'link',
-              name: hitNode.frameName,
-              ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
-            };
-      const sel = normalizeCrossRigSelection(this.spec, rawSel);
-      this.callbacks.onSelect?.(sel);
-      return;
+    if (this.spec) {
+      const hitNode = this.pickTfFrameAtPoint(clientX, clientY, localX, localY, rect, 16);
+      if (hitNode) {
+        const rawSel: StudioSelection =
+          hitNode.kind === 'custom'
+            ? {
+                kind: 'frame',
+                name: hitNode.frameName,
+                ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+              }
+            : {
+                kind: 'link',
+                name: hitNode.frameName,
+                ...(hitNode.rigPath.length > 0 ? { rigPath: [...hitNode.rigPath] } : {}),
+              };
+        const sel = normalizeCrossRigSelection(this.spec, rawSel);
+        this.callbacks.onSelect?.(sel);
+        return;
+      }
+
+      // 2. Check cross-rig mount dashed link edges
+      const hitEdge = this.pickMountEdgeAtStagePoint(localX, localY, rect, 8);
+      if (hitEdge) {
+        this.callbacks.onSelect?.({
+          kind: 'mount',
+          name: hitEdge.mountName,
+          mountPath: [...hitEdge.mountPath],
+        });
+        return;
+      }
     }
 
-    // 2. Check cross-rig mount dashed link edges
-    const hitEdge = this.pickMountEdgeAtStagePoint(localX, localY, rect, 8);
-    if (hitEdge) {
-      this.callbacks.onSelect?.({
-        kind: 'mount',
-        name: hitEdge.mountName,
-        mountPath: [...hitEdge.mountPath],
-      });
-      return;
-    }
-
-    // 3. Raycast 3D pick meshes (mounts & base links)
+    // 3. Raycast 3D pick meshes (mounts, base links, and unattached floor items)
+    const floorPickMeshes = this.floorItemVisuals.flatMap((fv) => fv.pickMeshes);
+    const pickCandidates =
+      floorPickMeshes.length > 0
+        ? [...this.allPickMeshes, ...floorPickMeshes]
+        : this.allPickMeshes;
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.allPickMeshes, false);
+    const hits = this.raycaster.intersectObjects(pickCandidates, false);
     if (hits.length > 0) {
       const hitMesh = hits[0]!.object as THREE.Mesh;
+      const floorItemId = hitMesh.userData.floorItemId as string | undefined;
+      if (floorItemId) {
+        const floorEntry = this.floorItemVisuals.find((fv) => fv.id === floorItemId);
+        if (floorEntry) {
+          this.callbacks.onSelect?.({
+            kind: 'floor',
+            id: floorEntry.id,
+            name: floorEntry.name,
+          });
+          return;
+        }
+      }
       const mountPathStr = hitMesh.userData.mountPath as string | undefined;
       if (mountPathStr) {
         const mountPath = mountPathStr.split('/').filter(Boolean);
@@ -1466,10 +1734,15 @@ export class StudioViewport {
     }
   }
 
-  // ==================== MOUNT FREE-DRAG + MAGNETIC TETHER ====================
+  // ==================== MOUNT & FLOOR FREE-DRAG + MAGNETIC TETHER ====================
 
-  private getEditableSelectionTarget(): Extract<StudioSelection, { kind: 'frame' | 'mount' }> | null {
-    if (!this.spec || !this.selection) return null;
+  private getEditableSelectionTarget(): EditableStudioSelection | null {
+    if (!this.selection) return null;
+    if (this.selection.kind === 'floor') {
+      const floorId = this.selection.id;
+      return this.floorItems.some((item) => item.id === floorId) ? this.selection : null;
+    }
+    if (!this.spec) return null;
     if (this.selection.kind === 'frame') {
       return this.selection;
     }
@@ -1640,6 +1913,164 @@ export class StudioViewport {
     this.refreshTransformsOnly({ syncGizmo: true });
   }
 
+  // ==================== FLOOR ITEM FREE-DRAG (MOVE ON FLOOR OR ATTACH TO RIG) ====================
+
+  private pickSelectedFloorItemForDrag(
+    clientX: number,
+    clientY: number,
+  ): FloorItemVisual | null {
+    if (!this.selection || this.selection.kind !== 'floor') return null;
+    const targetId = this.selection.id;
+    const floorVisual = this.floorItemVisuals.find((fv) => fv.id === targetId);
+    if (!floorVisual) return null;
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(floorVisual.pickMeshes, false);
+    return hits.length > 0 ? floorVisual : null;
+  }
+
+  private prepareFloorDrag(floorVisual: FloorItemVisual, e: PointerEvent): void {
+    const floorHit = this.computeFloorPointForClientPoint(e.clientX, e.clientY);
+    const originPos = floorVisual.wrapper.position.clone();
+    const grabOffsetXZ = floorHit
+      ? new THREE.Vector2(originPos.x - floorHit.x, originPos.z - floorHit.z)
+      : new THREE.Vector2(0, 0);
+    this.floorDrag = {
+      floorVisual,
+      grabOffsetXZ,
+      initialPos: originPos.clone(),
+      initialQuaternion: floorVisual.wrapper.quaternion.clone(),
+      currentRootWorldPos: originPos.clone(),
+      currentQuaternion: floorVisual.wrapper.quaternion.clone(),
+      altKey: e.altKey,
+      tether: null,
+    };
+  }
+
+  private updateFloorDrag(
+    clientX: number,
+    clientY: number,
+    altKey: boolean,
+    shiftKey: boolean,
+  ): void {
+    const drag = this.floorDrag;
+    if (!drag) return;
+    const floorHit = this.computeFloorPointForClientPoint(clientX, clientY);
+    if (!floorHit) return;
+
+    const floorX = floorHit.x + drag.grabOffsetXZ.x;
+    const floorZ = floorHit.z + drag.grabOffsetXZ.y;
+    const floorWorldPos = new THREE.Vector3(
+      floorX,
+      this.floorY - drag.floorVisual.localMinY,
+      floorZ,
+    );
+
+    const tether = this.findOptionalCatalogOrFloorTether({
+      clientX,
+      clientY,
+      childRigLabel: drag.floorVisual.name,
+      childRootFrameName: drag.floorVisual.item.spec.root_link,
+      altKey,
+      forceFloor: shiftKey,
+    });
+
+    drag.altKey = altKey;
+    drag.tether = tether;
+
+    if (tether) {
+      drag.currentRootWorldPos.copy(
+        tether.snapMode === 'flush'
+          ? tether.hostNode.worldPosition
+          : (this.computeCursorWorldPointForDrag(clientX, clientY) ?? floorWorldPos),
+      );
+      drag.currentQuaternion.copy(tether.hostNode.worldQuaternion);
+      if (this.floorDropReticle) this.floorDropReticle.visible = false;
+    } else {
+      drag.currentRootWorldPos.copy(floorWorldPos);
+      drag.currentQuaternion.copy(drag.initialQuaternion);
+      if (this.floorDropReticle) {
+        this.floorDropReticle.position.set(floorX, this.floorY, floorZ);
+        this.floorDropReticle.visible = true;
+      }
+    }
+
+    drag.floorVisual.wrapper.position.copy(drag.currentRootWorldPos);
+    drag.floorVisual.wrapper.quaternion.copy(drag.currentQuaternion);
+    drag.floorVisual.wrapper.updateMatrix();
+
+    this.rebuildTfTreeVisuals();
+    this.rebuildTetherVisuals();
+    this.updateOverlayPositions();
+    this.renderOnce();
+  }
+
+  private finishFloorDrag(altKey: boolean): void {
+    const drag = this.floorDrag;
+    this.floorDrag = null;
+    this.container.classList.remove('is-drag-target');
+    if (this.floorDropReticle) this.floorDropReticle.visible = false;
+    this.clearTetherVisuals();
+    this.updateOverlayPositions();
+    if (!drag) return;
+
+    if (drag.tether) {
+      const childWorldMatrix = new THREE.Matrix4().compose(
+        drag.currentRootWorldPos,
+        drag.currentQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      );
+      const transform = computeMountedTransformFromWorld(
+        drag.tether.hostNode.worldMatrix,
+        childWorldMatrix,
+        drag.tether.snapMode,
+        { bypassSnap: altKey },
+      );
+      this.callbacks.onAttachFloorItemToFrame?.(
+        drag.floorVisual.id,
+        [...drag.tether.hostNode.rigPath],
+        drag.tether.hostNode.frameName,
+        transform,
+      );
+      return;
+    }
+
+    const worldMat = new THREE.Matrix4().compose(
+      drag.currentRootWorldPos,
+      drag.currentQuaternion,
+      new THREE.Vector3(1, 1, 1),
+    );
+    const rosTf = threeMatrixToRosTransform(worldMat);
+    const xyz: Vec3 = [round5(rosTf.xyz[0]), round5(rosTf.xyz[1]), round5(rosTf.xyz[2])];
+    const rpy_deg: Vec3 = [
+      round5(rosTf.rpy_deg[0]),
+      round5(rosTf.rpy_deg[1]),
+      round5(rosTf.rpy_deg[2]),
+    ];
+    this.callbacks.onMoveFloorItem?.(drag.floorVisual.id, { xyz, rpy_deg });
+  }
+
+  private cancelFloorDrag(): void {
+    const drag = this.floorDrag;
+    this.floorDrag = null;
+    this.pointerMode = 'none';
+    this.dragPointerId = null;
+    this.container.classList.remove('is-drag-target');
+    if (this.floorDropReticle) this.floorDropReticle.visible = false;
+    this.clearTetherVisuals();
+    if (drag) {
+      drag.floorVisual.wrapper.position.copy(drag.initialPos);
+      drag.floorVisual.wrapper.quaternion.copy(drag.initialQuaternion);
+      drag.floorVisual.wrapper.updateMatrix();
+    }
+    this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
+    this.renderOnce();
+  }
+
   // ==================== CATALOG DRAG-AND-DROP + LIVE 3D PREVIEW + MAGNETIC TETHER ====================
 
   public prewarmCatalogSpec(spec: RigSpec): void {
@@ -1793,10 +2224,12 @@ export class StudioViewport {
     }
     const activeDrag = this.catalogDrag;
     const tether = activeDrag?.tether ?? null;
+    const isFloorPlacement = Boolean(activeDrag?.floorPlacement);
 
     let targetParent = this.activeSnapTarget;
     let targetRigPath: string[] | undefined;
     let dropTransform: { xyz: Vec3; rpy_deg: Vec3 } | undefined;
+    let floorTransform: { xyz: Vec3; rpy_deg: Vec3 } | undefined;
 
     if (tether && activeDrag) {
       targetParent = tether.hostNode.frameName;
@@ -1812,17 +2245,58 @@ export class StudioViewport {
         tether.snapMode,
         { bypassSnap: altKey },
       );
+    } else if (this.spec && isFloorPlacement && activeDrag) {
+      const worldMat = new THREE.Matrix4().compose(
+        activeDrag.childWorldPos,
+        activeDrag.childQuaternion,
+        new THREE.Vector3(1, 1, 1),
+      );
+      const tf = threeMatrixToRosTransform(worldMat);
+      floorTransform = {
+        xyz: [round5(tf.xyz[0]), round5(tf.xyz[1]), round5(tf.xyz[2])],
+        rpy_deg: [round5(tf.rpy_deg[0]), round5(tf.rpy_deg[1]), round5(tf.rpy_deg[2])],
+      };
     } else if (this.spec) {
-      targetParent =
-        targetParent ??
-        this.pickDropTargetAtClientPoint(clientX, clientY) ??
-        this.getDefaultAttachParent();
+      const rect = this.canvasEl.getBoundingClientRect();
+      // Synthetic jsdom drop events on unmeasured elements (rect 0x0) without activeDrag
+      // preserve backwards-compatible attach to default parent; interactive drops on open
+      // floor without a target place unattached onto the floor.
+      if (!activeDrag && (rect.width <= 0 || rect.height <= 0)) {
+        targetParent = targetParent ?? this.getDefaultAttachParent();
+      } else {
+        const directTarget = targetParent ?? this.pickDropTargetAtClientPoint(clientX, clientY);
+        if (directTarget) {
+          targetParent = directTarget;
+        } else {
+          const floorPt =
+            this.computeFloorPointForClientPoint(clientX, clientY) ??
+            new THREE.Vector3(0.65, this.floorY, 0);
+          const rosPos = threePosToRos([
+            floorPt.x,
+            this.floorY - this.catalogDragPreviewMinY,
+            floorPt.z,
+          ]);
+          floorTransform = {
+            xyz: [round5(rosPos[0]), round5(rosPos[1]), round5(rosPos[2])],
+            rpy_deg: [0, 0, 0],
+          };
+        }
+      }
     }
 
     this.clearCatalogDragState({ disposePreview: true });
 
     if (catalogId && !this.spec) {
       this.callbacks.onDropCatalogItem?.(catalogId, '', {});
+      return;
+    }
+
+    if (catalogId && floorTransform) {
+      if (this.callbacks.onDropCatalogItemOnFloor) {
+        this.callbacks.onDropCatalogItemOnFloor(catalogId, floorTransform);
+      } else if (this.spec) {
+        this.callbacks.onDropCatalogItem?.(catalogId, this.getDefaultAttachParent(), {});
+      }
       return;
     }
 
@@ -1843,6 +2317,53 @@ export class StudioViewport {
     this.updateCatalogDragAtClientPoint(catalogId, e.clientX, e.clientY, e.altKey, previewSpec);
   }
 
+  private findOptionalCatalogOrFloorTether(params: {
+    clientX: number;
+    clientY: number;
+    childRigLabel: string;
+    childRootFrameName: string;
+    altKey: boolean;
+    forceFloor: boolean;
+  }): MagneticTetherCandidate | null {
+    if (!this.spec || !this.tfGraph || params.forceFloor) return null;
+    const rect = this.canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const cursorWorldPos = this.computeCursorWorldPointForDrag(params.clientX, params.clientY);
+    if (!cursorWorldPos) return null;
+
+    // Require intentional proximity to the host rig (tighter 3D radius + either mesh hover or
+    // screen-space proximity to a host TF node) so dragging into open floor cleanly detaches
+    // and places onto the floor instead of magnetically hijacking across the whole canvas.
+    const lx = params.clientX - rect.left;
+    const ly = params.clientY - rect.top;
+    let closestNodePx = Infinity;
+    for (const node of this.tfGraph.nodes) {
+      const proj = this.projectToStage(node.worldPosition, rect);
+      if (!proj) continue;
+      const d = Math.hypot(proj.x - lx, proj.y - ly);
+      if (d < closestNodePx) closestNodePx = d;
+    }
+
+    const hoveringHostMesh = this.pickRigKeyAtClientPoint(params.clientX, params.clientY, rect) !== null;
+    if (!hoveringHostMesh && closestNodePx > 96) {
+      return null;
+    }
+
+    return findMagneticTetherCandidate({
+      draggedRootWorldPos: cursorWorldPos,
+      draggedRigLabel: params.childRigLabel,
+      draggedRootFrameName: params.childRootFrameName,
+      sourceMountPath: null,
+      candidateNodes: this.tfGraph.nodes,
+      tetherRadiusMeters: hoveringHostMesh
+        ? Math.max(0.42, this.fitRadius * 1.05)
+        : Math.min(0.32, Math.max(0.18, this.fitRadius * 0.52)),
+      flushSnapRadiusMeters: 0.012,
+      altKey: params.altKey,
+    });
+  }
+
   private updateCatalogDragAtClientPoint(
     catalogId: string,
     clientX: number,
@@ -1856,30 +2377,35 @@ export class StudioViewport {
 
     this.ensureCatalogDragPreviewMesh(catalogId, previewSpec);
 
-    const cursorWorldPos = this.computeCursorWorldPointForDrag(clientX, clientY);
+    const floorPt = this.computeFloorPointForClientPoint(clientX, clientY);
+    const cursorWorldPos = this.computeCursorWorldPointForDrag(clientX, clientY) ?? floorPt;
     if (!cursorWorldPos) return;
 
-    const tether =
-      this.spec && this.tfGraph
-        ? findMagneticTetherCandidate({
-            draggedRootWorldPos: cursorWorldPos,
-            draggedRigLabel: childRigLabel,
-            draggedRootFrameName: childRootFrameName,
-            sourceMountPath: null,
-            candidateNodes: this.tfGraph.nodes,
-            tetherRadiusMeters: Math.max(0.42, this.fitRadius * 1.05),
-            flushSnapRadiusMeters: 0.012,
-            altKey,
-          })
-        : null;
+    const tether = this.findOptionalCatalogOrFloorTether({
+      clientX,
+      clientY,
+      childRigLabel,
+      childRootFrameName,
+      altKey,
+      forceFloor: this.isShiftKeyDown,
+    });
 
-    const childWorldPos =
-      tether && tether.snapMode === 'flush'
-        ? tether.hostNode.worldPosition.clone()
-        : cursorWorldPos.clone();
-    const childQuaternion = tether
-      ? tether.hostNode.worldQuaternion.clone()
-      : new THREE.Quaternion();
+    const floorPlacement = !tether;
+    let childWorldPos: THREE.Vector3;
+    let childQuaternion: THREE.Quaternion;
+
+    if (tether) {
+      childWorldPos =
+        tether.snapMode === 'flush'
+          ? tether.hostNode.worldPosition.clone()
+          : cursorWorldPos.clone();
+      childQuaternion = tether.hostNode.worldQuaternion.clone();
+    } else {
+      const targetFloor = floorPt ?? new THREE.Vector3(cursorWorldPos.x, this.floorY, cursorWorldPos.z);
+      const minY = this.computeCatalogPreviewMinY(previewSpec);
+      childWorldPos = new THREE.Vector3(targetFloor.x, this.floorY - minY, targetFloor.z);
+      childQuaternion = new THREE.Quaternion();
+    }
 
     this.catalogDrag = {
       catalogId,
@@ -1890,17 +2416,51 @@ export class StudioViewport {
       childQuaternion,
       altKey,
       tether,
+      floorPlacement,
     };
     this.activeSnapTarget = tether?.hostNode.frameName ?? null;
 
     this.syncCatalogDragPreviewTransform();
-    if (this.spec) {
+    if (this.spec && tether) {
       this.renderSnapTargets(clientX, clientY, this.activeSnapTarget ?? undefined);
+    } else if (this.spec) {
+      this.snapOverlayEl.classList.remove('is-active');
+      this.snapOverlayEl.innerHTML = '';
     }
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
     this.renderOnce();
+  }
+
+  private computeCatalogPreviewMinY(spec: RigSpec | null): number {
+    if (this.catalogDragPreviewVisuals.length > 0) {
+      return this.catalogDragPreviewMinY;
+    }
+    const boundsMin = spec?.assets?.bounds?.min;
+    if (boundsMin && Number.isFinite(boundsMin[1])) {
+      return boundsMin[1];
+    }
+    return 0;
+  }
+
+  private computeFloorPointForClientPoint(clientX: number, clientY: number): THREE.Vector3 | null {
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.floorY);
+    const hit = this.intersectClientPointWithPlane(clientX, clientY, floorPlane);
+    if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
+      const dist = Math.hypot(hit.x, hit.z);
+      if (dist > MAX_FLOOR_DROP_RADIUS) {
+        const scale = MAX_FLOOR_DROP_RADIUS / dist;
+        hit.x *= scale;
+        hit.z *= scale;
+      }
+      hit.y = this.floorY;
+      return hit;
+    }
+    const fallback = this.computeCursorWorldPointForDrag(clientX, clientY);
+    if (!fallback) return null;
+    fallback.y = this.floorY;
+    return fallback;
   }
 
   private ensureCatalogDragPreviewMesh(catalogId: string, spec: RigSpec | null): void {
@@ -1931,6 +2491,7 @@ export class StudioViewport {
         glbCache: this.glbCache,
         uniformColor: true,
         renderStyle: this.renderStyle,
+        fetchImpl: this.fetchImpl,
       });
       visuals.push(rootVisual);
       rootObjects.push(rootVisual.group);
@@ -1956,6 +2517,7 @@ export class StudioViewport {
               glbCache: this.glbCache,
               uniformColor: true,
               renderStyle: this.renderStyle,
+              fetchImpl: this.fetchImpl,
             },
           );
           visuals.push(subVisual);
@@ -2017,21 +2579,28 @@ export class StudioViewport {
         }
         const curPalette = getThemePalette(this.theme);
         const heightPx = Math.max(120, this.container.clientHeight || 540);
-        const frustumHeight =
-          (this.camera.top - this.camera.bottom) / Math.max(0.1, this.camera.zoom);
+        const frustumHeight = this.getVisibleFrustumHeight();
         const worldWidth = (frustumHeight / heightPx) * 1.65;
 
         for (const v of visuals) {
           v.applyStyle(curPalette, 'highlighted', this.renderStyle);
           v.setOutlineWorldWidth(worldWidth);
         }
+        const previewBox = new THREE.Box3();
         for (const obj of rootObjects) {
           obj.traverse((child) => {
             child.raycast = () => {};
           });
           this.catalogDragPreviewGroup.add(obj);
+          obj.updateMatrixWorld(true);
+          previewBox.expandByObject(obj);
         }
+        this.catalogDragPreviewMinY =
+          !previewBox.isEmpty() && Number.isFinite(previewBox.min.y) ? previewBox.min.y : 0;
         this.catalogDragPreviewVisuals = visuals;
+        if (this.catalogDrag && this.catalogDrag.floorPlacement) {
+          this.catalogDrag.childWorldPos.y = this.floorY - this.catalogDragPreviewMinY;
+        }
         this.syncCatalogDragPreviewTransform();
         this.renderOnce();
       })
@@ -2042,7 +2611,24 @@ export class StudioViewport {
 
   private syncCatalogDragPreviewTransform(): void {
     const active = this.catalogDrag;
-    if (!active || this.catalogDragPreviewVisuals.length === 0) {
+    if (!active) {
+      this.catalogDragPreviewGroup.visible = false;
+      if (this.floorDropReticle) this.floorDropReticle.visible = false;
+      return;
+    }
+    if (this.floorDropReticle) {
+      if (active.floorPlacement) {
+        this.floorDropReticle.position.set(
+          active.childWorldPos.x,
+          this.floorY,
+          active.childWorldPos.z,
+        );
+        this.floorDropReticle.visible = true;
+      } else {
+        this.floorDropReticle.visible = false;
+      }
+    }
+    if (this.catalogDragPreviewVisuals.length === 0) {
       this.catalogDragPreviewGroup.visible = false;
       return;
     }
@@ -2055,6 +2641,7 @@ export class StudioViewport {
   private disposeCatalogDragPreviewMesh(): void {
     this.catalogDragPreviewBuildGen += 1;
     this.catalogDragPreviewCatalogId = null;
+    this.catalogDragPreviewMinY = 0;
     this.catalogDragPreviewGroup.visible = false;
     while (this.catalogDragPreviewGroup.children.length > 0) {
       this.catalogDragPreviewGroup.remove(this.catalogDragPreviewGroup.children[0]!);
@@ -2068,6 +2655,7 @@ export class StudioViewport {
   private clearCatalogDragState(options?: { disposePreview?: boolean }): void {
     this.catalogDrag = null;
     this.catalogDragPreviewGroup.visible = false;
+    if (this.floorDropReticle) this.floorDropReticle.visible = false;
     if (options?.disposePreview !== false) {
       this.disposeCatalogDragPreviewMesh();
     }
@@ -2341,6 +2929,7 @@ export class StudioViewport {
       childQuaternion: hostNode.worldQuaternion.clone(),
       altKey: Boolean(options.altKey),
       tether,
+      floorPlacement: false,
     };
 
     this.rebuildTfTreeVisuals();
@@ -2487,7 +3076,7 @@ export class StudioViewport {
   // ==================== GIZMO HANDLING (DEPTH >= 0 FRAMES & MOUNTS) ====================
 
   private handleGizmoObjectChange(): void {
-    if (this.gizmoSyncGuard || !this.spec || !this.getEditableSelectionTarget()) return;
+    if (this.gizmoSyncGuard || !this.getEditableSelectionTarget()) return;
 
     this.gizmoAnchor.updateMatrix();
     const rawWorldMat = this.gizmoAnchor.matrix.clone().multiply(GLTF_Y_UP_TO_ROS_Z_UP_MATRIX);
@@ -2496,15 +3085,23 @@ export class StudioViewport {
   }
 
   private applyGizmoTransformFromRawWorldMat(rawWorldMat: THREE.Matrix4): void {
-    if (!this.spec) return;
     const editable = this.getEditableSelectionTarget();
     if (!editable) return;
 
     let parentWorldMat = new THREE.Matrix4().identity();
     let targetRecord: { xyz: Vec3; rpy_deg: Vec3 } | null = null;
     let parentFrameLabel = 'PARENT';
+    let floorVisualForEdit: FloorItemVisual | null = null;
 
-    if (editable.kind === 'frame') {
+    if (editable.kind === 'floor') {
+      const floorVisual = this.floorItemVisuals.find((fv) => fv.id === editable.id);
+      const floorItem = this.floorItems.find((item) => item.id === editable.id);
+      if (!floorVisual || !floorItem) return;
+      parentFrameLabel = 'FLOOR';
+      targetRecord = floorItem;
+      floorVisualForEdit = floorVisual;
+    } else if (editable.kind === 'frame') {
+      if (!this.spec) return;
       const rigPath = editable.rigPath ?? [];
       const ownerSpec = getRigSpecAtPath(this.spec, rigPath);
       const frame = ownerSpec?.frames.find((f) => f.name === editable.name);
@@ -2520,6 +3117,7 @@ export class StudioViewport {
       }
       targetRecord = frame;
     } else {
+      if (!this.spec) return;
       const mountPath = getSelectionMountPath(editable);
       const mount = this.findMountByPath(mountPath);
       if (!mount) return;
@@ -2619,7 +3217,14 @@ export class StudioViewport {
     targetRecord.xyz = finalXyz;
     targetRecord.rpy_deg = finalRpy;
     this.gizmoLastTransform = { xyz: finalXyz, rpy_deg: finalRpy };
-    this.refreshTransformsOnly({ syncGizmo: false });
+    if (floorVisualForEdit) {
+      floorVisualForEdit.item.xyz = finalXyz;
+      floorVisualForEdit.item.rpy_deg = finalRpy;
+      this.applyFloorVisualTransform(floorVisualForEdit);
+      this.updateOverlayPositions();
+    } else {
+      this.refreshTransformsOnly({ syncGizmo: false });
+    }
     this.callbacks.onLiveTransformChange?.(editable, finalXyz, finalRpy);
   }
 
@@ -2728,6 +3333,7 @@ export class StudioViewport {
 
   private getSelectedFrameId(): TfFrameId | null {
     if (!this.spec || !this.selection) return null;
+    if (this.selection.kind === 'floor') return null;
     if (this.selection.kind === 'link' || this.selection.kind === 'frame') {
       return makeTfFrameId(this.selection.rigPath ?? [], this.selection.name);
     }
@@ -3535,6 +4141,7 @@ export class StudioViewport {
   private updateTetherReadoutPosition(rect: DOMRect): void {
     const activeDrag = this.catalogDrag ?? this.tetherPreview;
     const activeMount = this.mountDrag;
+    const activeFloorDrag = this.floorDrag;
 
     if (activeDrag?.tether) {
       const p0 = this.projectToStage(activeDrag.tether.hostNode.worldPosition, rect);
@@ -3548,6 +4155,51 @@ export class StudioViewport {
           activeDrag.tether.snapMode === 'flush' ? 'is-flush' : 'is-offset',
         );
         return;
+      }
+    }
+
+    if (activeDrag && activeDrag.floorPlacement && !activeDrag.tether) {
+      const p = this.projectToStage(activeDrag.childWorldPos, rect);
+      if (p) {
+        const ros = threePosToRos(activeDrag.childWorldPos);
+        this.showTetherReadoutAt(
+          rect,
+          p.x,
+          p.y - 26,
+          `FLOOR · ${ros[0].toFixed(2)}, ${ros[1].toFixed(2)} m (unattached)`,
+          'is-offset',
+        );
+        return;
+      }
+    }
+
+    if (activeFloorDrag) {
+      if (activeFloorDrag.tether) {
+        const p0 = this.projectToStage(activeFloorDrag.tether.hostNode.worldPosition, rect);
+        const p1 = this.projectToStage(activeFloorDrag.currentRootWorldPos, rect);
+        if (p0 && p1) {
+          this.showTetherReadoutAt(
+            rect,
+            (p0.x + p1.x) * 0.5,
+            Math.min(p0.y, p1.y) - 24,
+            activeFloorDrag.tether.readout,
+            activeFloorDrag.tether.snapMode === 'flush' ? 'is-flush' : 'is-offset',
+          );
+          return;
+        }
+      } else {
+        const p = this.projectToStage(activeFloorDrag.currentRootWorldPos, rect);
+        if (p) {
+          const ros = threePosToRos(activeFloorDrag.currentRootWorldPos);
+          this.showTetherReadoutAt(
+            rect,
+            p.x,
+            p.y - 26,
+            `FLOOR · ${ros[0].toFixed(2)}, ${ros[1].toFixed(2)} m`,
+            'is-offset',
+          );
+          return;
+        }
       }
     }
 
@@ -3620,18 +4272,23 @@ export class StudioViewport {
   public clearSpec(): void {
     ++this.loadGeneration;
     this.spec = null;
-    this.selection = null;
+    if (this.selection && this.selection.kind !== 'floor') {
+      this.selection = null;
+    }
     this.tfGraph = null;
     this.wireConnect = null;
     this.mountDrag = null;
     this.catalogDrag = null;
     this.tetherPreview = null;
     this.clearSceneContents();
+    this.floorY = 0;
+    this.floorGrid?.setElevationY(0);
     this.wireSvgEl.innerHTML = '';
     this.hideFramePill();
     this.tetherReadoutEl.style.display = 'none';
     this.rosAxesGroup.visible = false;
     this.hoverRosAxesGroup.visible = false;
+    this.syncSelectionVisuals(true);
     this.syncEmptyCanvasHint();
     this.renderOnce();
   }
@@ -3675,6 +4332,8 @@ export class StudioViewport {
     rootBox.getBoundingSphere(rootSphere);
     this.rootCenter.copy(rootSphere.center);
     this.rootRadius = Math.max(0.2, rootSphere.radius);
+    this.floorY = !rootBox.isEmpty() && Number.isFinite(rootBox.min.y) ? rootBox.min.y : 0;
+    this.floorGrid?.setElevationY(this.floorY);
 
     this.frameTransforms = computeFrameTransformsThree(this.spec, rootVisual.linkTransforms);
 
@@ -3780,6 +4439,224 @@ export class StudioViewport {
       this.selection = selection;
     }
     this.refreshTransformsOnly({ syncGizmo: true });
+  }
+
+  public getFloorElevationY(): number {
+    return this.floorY;
+  }
+
+  public getFloorItemLocalMinY(floorItemId: string): number {
+    return this.floorItemVisuals.find((fv) => fv.id === floorItemId)?.localMinY ?? 0;
+  }
+
+  public getLinkParents(rigPath?: readonly string[]): Map<string, string> {
+    if (!rigPath || rigPath.length === 0) {
+      return new Map(this.rootVisual?.linkParents ?? []);
+    }
+    const key = rigPathKey(rigPath);
+    const sub = this.subRigs.find((s) => rigPathKey(s.mountPath) === key);
+    return new Map(sub?.visual.linkParents ?? []);
+  }
+
+  private clearFloorItemsVisuals(): void {
+    for (const fv of this.floorItemVisuals) {
+      this.floorGroup.remove(fv.wrapper);
+      for (const v of fv.visuals) {
+        v.dispose();
+      }
+    }
+    this.floorItemVisuals = [];
+  }
+
+  private applyFloorVisualTransform(fv: FloorItemVisual): void {
+    const mat = rosTransformToThreeMatrix(fv.item.xyz, fv.item.rpy_deg);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    mat.decompose(pos, quat, scale);
+    fv.wrapper.position.copy(pos);
+    fv.wrapper.quaternion.copy(quat);
+    fv.wrapper.scale.copy(scale);
+    fv.wrapper.updateMatrix();
+    fv.wrapper.updateMatrixWorld(true);
+  }
+
+  public async setFloorItems(
+    items: readonly FloorItem[],
+    options?: { selection?: StudioSelection | null },
+  ): Promise<void> {
+    const gen = ++this.floorLoadGeneration;
+    this.floorItems = structuredClone([...items]);
+    if (options?.selection !== undefined) {
+      this.selection = options.selection;
+    }
+    this.syncEmptyCanvasHint();
+    this.clearFloorItemsVisuals();
+
+    const palette = getThemePalette(this.theme);
+    const builtVisuals: FloorItemVisual[] = [];
+
+    for (const item of this.floorItems) {
+      const visuals: LineArtRigVisual[] = [];
+      const pickMeshes: THREE.Mesh[] = [];
+      const wrapper = new THREE.Group();
+      wrapper.name = `floor:${item.id}`;
+
+      const rootVisual = await buildLineArtRigVisual(
+        item.spec,
+        `floor:${item.id}`,
+        true,
+        palette,
+        {
+          glbCache: this.glbCache,
+          uniformColor: true,
+          renderStyle: this.renderStyle,
+          fetchImpl: this.fetchImpl,
+        },
+      );
+      if (this.destroyed || gen !== this.floorLoadGeneration) {
+        rootVisual.dispose();
+        for (const bv of builtVisuals) {
+          for (const v of bv.visuals) v.dispose();
+        }
+        return;
+      }
+      for (const pm of rootVisual.pickMeshes) {
+        pm.userData.floorItemId = item.id;
+      }
+      visuals.push(rootVisual);
+      pickMeshes.push(...rootVisual.pickMeshes);
+      wrapper.add(rootVisual.group);
+
+      const addNestedMounts = async (
+        parentSpec: RigSpec,
+        parentLinkTransforms: Map<string, THREE.Matrix4>,
+        parentWorldMat: THREE.Matrix4,
+        mountPath: string[],
+      ): Promise<boolean> => {
+        const parentFrames = computeFrameTransformsThree(parentSpec, parentLinkTransforms);
+        for (const mount of parentSpec.mounts) {
+          const nextPath = [...mountPath, mount.name];
+          const subVisual = await buildLineArtRigVisual(
+            mount.rig,
+            `floor:${item.id}:${nextPath.join('/')}`,
+            true,
+            palette,
+            {
+              glbCache: this.glbCache,
+              uniformColor: true,
+              renderStyle: this.renderStyle,
+              fetchImpl: this.fetchImpl,
+            },
+          );
+          if (this.destroyed || gen !== this.floorLoadGeneration) {
+            subVisual.dispose();
+            return false;
+          }
+          for (const pm of subVisual.pickMeshes) {
+            pm.userData.floorItemId = item.id;
+          }
+          const parentFrameMat =
+            parentFrames.get(mount.parent)?.clone() ?? new THREE.Matrix4().identity();
+          const mountLocalMat = rosTransformToThreeMatrix(mount.xyz, mount.rpy_deg);
+          const composedMat = parentWorldMat
+            .clone()
+            .multiply(parentFrameMat)
+            .multiply(mountLocalMat);
+          const pos = new THREE.Vector3();
+          const quat = new THREE.Quaternion();
+          const scale = new THREE.Vector3();
+          composedMat.decompose(pos, quat, scale);
+          const subWrap = new THREE.Group();
+          subWrap.position.copy(pos);
+          subWrap.quaternion.copy(quat);
+          subWrap.scale.copy(scale);
+          subWrap.add(subVisual.group);
+          wrapper.add(subWrap);
+          visuals.push(subVisual);
+          pickMeshes.push(...subVisual.pickMeshes);
+
+          const ok = await addNestedMounts(
+            mount.rig,
+            subVisual.linkTransforms,
+            composedMat,
+            nextPath,
+          );
+          if (!ok) return false;
+        }
+        return true;
+      };
+
+      if (item.spec.mounts.length > 0) {
+        const ok = await addNestedMounts(
+          item.spec,
+          rootVisual.linkTransforms,
+          new THREE.Matrix4().identity(),
+          [],
+        );
+        if (!ok) {
+          for (const v of visuals) v.dispose();
+          for (const bv of builtVisuals) {
+            for (const v of bv.visuals) v.dispose();
+          }
+          return;
+        }
+      }
+
+      wrapper.updateMatrixWorld(true);
+      const localBox = new THREE.Box3().setFromObject(wrapper);
+      const localMinY =
+        !localBox.isEmpty() && Number.isFinite(localBox.min.y) ? localBox.min.y : 0;
+
+      const fv: FloorItemVisual = {
+        id: item.id,
+        name: item.name,
+        item,
+        wrapper,
+        visuals,
+        pickMeshes,
+        localMinY,
+      };
+      this.applyFloorVisualTransform(fv);
+      builtVisuals.push(fv);
+    }
+
+    if (this.destroyed || gen !== this.floorLoadGeneration) {
+      for (const bv of builtVisuals) {
+        for (const v of bv.visuals) v.dispose();
+      }
+      return;
+    }
+
+    this.floorItemVisuals = builtVisuals;
+    for (const fv of builtVisuals) {
+      this.floorGroup.add(fv.wrapper);
+    }
+    this.syncSelectionVisuals(true);
+    this.updateOutlineWidths();
+    this.updateOverlayPositions();
+    this.renderOnce();
+  }
+
+  public updateFloorItemsTransforms(
+    items: readonly FloorItem[],
+    selection?: StudioSelection | null,
+  ): void {
+    this.floorItems = structuredClone([...items]);
+    if (selection !== undefined) {
+      this.selection = selection;
+    }
+    for (const fv of this.floorItemVisuals) {
+      const updated = this.floorItems.find((it) => it.id === fv.id);
+      if (updated) {
+        fv.item = updated;
+        fv.name = updated.name;
+        this.applyFloorVisualTransform(fv);
+      }
+    }
+    this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
+    this.renderOnce();
   }
 
   private findMountByPath(mountPath: readonly string[]): RigMount | null {
@@ -3908,7 +4785,17 @@ export class StudioViewport {
   }
 
   private getSelectionWorldMatrix(selection: StudioSelection | null): THREE.Matrix4 | null {
-    if (!selection || !this.spec) return null;
+    if (!selection) return null;
+    if (selection.kind === 'floor') {
+      const fv = this.floorItemVisuals.find((entry) => entry.id === selection.id);
+      if (fv) {
+        fv.wrapper.updateMatrix();
+        return fv.wrapper.matrix.clone();
+      }
+      const floorItem = this.floorItems.find((entry) => entry.id === selection.id);
+      return floorItem ? rosTransformToThreeMatrix(floorItem.xyz, floorItem.rpy_deg) : null;
+    }
+    if (!this.spec) return null;
     if (selection.kind === 'link' || selection.kind === 'frame') {
       const rigPath = selection.rigPath ?? [];
       const tfNode = this.tfGraph?.nodeById.get(makeTfFrameId(rigPath, selection.name));
@@ -3961,6 +4848,14 @@ export class StudioViewport {
         subState = isHighlighted ? 'highlighted' : 'normal';
       }
       sub.visual.applyStyle(palette, subState, this.renderStyle);
+    }
+    for (const fv of this.floorItemVisuals) {
+      const isSelectedFloor =
+        this.selection?.kind === 'floor' && this.selection.id === fv.id;
+      const floorState: RigHighlightState = isSelectedFloor ? 'highlighted' : 'normal';
+      for (const v of fv.visuals) {
+        v.applyStyle(palette, floorState, this.renderStyle);
+      }
     }
     for (const previewVisual of this.catalogDragPreviewVisuals) {
       previewVisual.applyStyle(palette, 'highlighted', this.renderStyle);
@@ -4105,6 +5000,8 @@ export class StudioViewport {
     const palette = getThemePalette(theme);
     this.scene.background = new THREE.Color(palette.bg0Hex);
     this.lightingRig?.updatePalette(palette);
+    this.floorGrid?.setPalette(palette);
+    this.rebuildFloorDropReticle(palette);
     applyStudioRendererToneMapping(this.renderer, this.scene, palette);
     this.renderer?.setClearColor(palette.bg0Hex, 1);
     this.rebuildRosTriads(palette.axesHex);
@@ -4135,6 +5032,43 @@ export class StudioViewport {
     this.callbacks.onRenderStyleChange?.(style);
   }
 
+  public getFloorGridStyle(): FloorGridStyle {
+    return this.floorGridStyle;
+  }
+
+  public setFloorGridStyle(style: FloorGridStyle): void {
+    if (this.floorGridStyle === style) {
+      this.syncGridButtons();
+      return;
+    }
+    this.floorGridStyle = style;
+    this.floorGrid?.setStyle(style);
+    this.syncGridButtons();
+    this.renderOnce();
+    this.callbacks.onFloorGridStyleChange?.(style);
+  }
+
+  public getCameraProjection(): CameraProjectionMode {
+    return this.cameraProjection;
+  }
+
+  public setCameraProjection(mode: CameraProjectionMode): void {
+    if (this.cameraProjection === mode) {
+      this.syncCameraButtons();
+      return;
+    }
+    this.cameraProjection = mode;
+    this.syncCameraButtons();
+    if (this.transformControls) {
+      this.transformControls.camera = this.camera;
+    }
+    this.resizeViewport();
+    this.updateCameraTransform();
+    this.updateOverlayPositions();
+    this.renderOnce();
+    this.callbacks.onCameraProjectionChange?.(mode);
+  }
+
   public resetView(): void {
     this.snapToHome({ immediate: true });
   }
@@ -4159,7 +5093,7 @@ export class StudioViewport {
         elevation: resolved.elevation,
         target: this.baseOrbitTarget.clone(),
         radius: this.orbitRadius,
-        zoom: this.camera.zoom,
+        zoom: this.cameraZoom,
       },
       options?.immediate ?? false,
     );
@@ -4214,7 +5148,7 @@ export class StudioViewport {
       this.elevation = targetEl;
       this.orbitTarget.copy(goal.target);
       this.orbitRadius = goal.radius;
-      this.camera.zoom = goal.zoom;
+      this.cameraZoom = goal.zoom;
       this.resizeViewport();
       this.updateCameraTransform();
       this.updateOverlayPositions();
@@ -4235,7 +5169,7 @@ export class StudioViewport {
       targetTarget: goal.target.clone(),
       startRadius: this.orbitRadius,
       targetRadius: goal.radius,
-      startZoom: this.camera.zoom,
+      startZoom: this.cameraZoom,
       targetZoom: goal.zoom,
     };
   }
@@ -4256,18 +5190,15 @@ export class StudioViewport {
     this.orbitRadius = THREE.MathUtils.lerp(anim.startRadius, anim.targetRadius, eased);
 
     const nextZoom = THREE.MathUtils.lerp(anim.startZoom, anim.targetZoom, eased);
-    const zoomChanged = Math.abs(nextZoom - this.camera.zoom) > 1e-5;
-    this.camera.zoom = nextZoom;
-    if (zoomChanged) {
-      this.camera.far = Math.max(40, this.orbitRadius * 4);
-      this.camera.updateProjectionMatrix();
+    const zoomChanged = Math.abs(nextZoom - this.cameraZoom) > 1e-5;
+    this.cameraZoom = nextZoom;
+    if (zoomChanged || rawT >= 1) {
+      this.applyCameraZoomAndProjection();
       this.updateOutlineWidths();
     }
 
     if (rawT >= 1) {
       this.cameraAnim = null;
-      this.camera.far = Math.max(40, this.orbitRadius * 4);
-      this.camera.updateProjectionMatrix();
     }
 
     this.updateCameraTransform();
@@ -4289,10 +5220,53 @@ export class StudioViewport {
   ): { x: number; y: number } | null {
     const v = worldPos.clone().project(this.camera);
     if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) return null;
+    if (this.cameraProjection === 'persp' && v.z > 1) return null;
     return {
       x: (v.x * 0.5 + 0.5) * rect.width,
       y: (-v.y * 0.5 + 0.5) * rect.height,
     };
+  }
+
+  private getBaseHalfHeight(): number {
+    return Math.max(0.32, this.fitRadius * 1.42);
+  }
+
+  private getVisibleFrustumHeight(): number {
+    return (this.getBaseHalfHeight() * 2) / Math.max(0.1, this.cameraZoom);
+  }
+
+  private getEffectiveCameraDistance(): number {
+    if (this.cameraProjection === 'persp') {
+      const visibleHalfH = this.getBaseHalfHeight() / Math.max(0.1, this.cameraZoom);
+      return Math.max(0.15, visibleHalfH / PERSP_HALF_FOV_TAN);
+    }
+    return this.orbitRadius;
+  }
+
+  private applyCameraZoomAndProjection(): void {
+    const rect = this.container.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width || 800));
+    const height = Math.max(1, Math.round(rect.height || 540));
+    const aspect = width / height;
+    const halfH = this.getBaseHalfHeight();
+    const halfW = halfH * aspect;
+
+    this.orthoCamera.left = -halfW;
+    this.orthoCamera.right = halfW;
+    this.orthoCamera.top = halfH;
+    this.orthoCamera.bottom = -halfH;
+    this.orthoCamera.near = 0.01;
+    this.orthoCamera.far = Math.max(40, this.orbitRadius * 4);
+    this.orthoCamera.zoom = this.cameraZoom;
+    this.orthoCamera.updateProjectionMatrix();
+
+    const perspDist = this.getEffectiveCameraDistance();
+    this.perspCamera.fov = PERSP_FOV_DEG;
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.near = Math.max(0.005, Math.min(0.05, perspDist * 0.01));
+    this.perspCamera.far = Math.max(60, perspDist * 14);
+    this.perspCamera.zoom = 1.0;
+    this.perspCamera.updateProjectionMatrix();
   }
 
   private resizeViewport(): void {
@@ -4304,29 +5278,23 @@ export class StudioViewport {
       this.renderer.setSize(width, height, false);
     }
 
-    const aspect = width / height;
-    const halfH = Math.max(0.32, this.fitRadius * 1.42);
-    const halfW = halfH * aspect;
-
-    this.camera.left = -halfW;
-    this.camera.right = halfW;
-    this.camera.top = halfH;
-    this.camera.bottom = -halfH;
-    this.camera.near = 0.01;
-    this.camera.far = Math.max(40, this.orbitRadius * 4);
-    this.camera.updateProjectionMatrix();
-
+    this.applyCameraZoomAndProjection();
     this.updateOutlineWidths(height);
   }
 
   private updateOutlineWidths(stageHeight?: number): void {
     const heightPx = Math.max(120, stageHeight ?? (this.container.clientHeight || 540));
-    const frustumHeight = (this.camera.top - this.camera.bottom) / Math.max(0.1, this.camera.zoom);
+    const frustumHeight = this.getVisibleFrustumHeight();
     const worldWidth = (frustumHeight / heightPx) * 1.65;
 
     this.rootVisual?.setOutlineWorldWidth(worldWidth);
     for (const sub of this.subRigs) {
       sub.visual.setOutlineWorldWidth(worldWidth);
+    }
+    for (const fv of this.floorItemVisuals) {
+      for (const v of fv.visuals) {
+        v.setOutlineWorldWidth(worldWidth);
+      }
     }
     for (const previewVisual of this.catalogDragPreviewVisuals) {
       previewVisual.setOutlineWorldWidth(worldWidth);
@@ -4334,14 +5302,24 @@ export class StudioViewport {
   }
 
   private updateCameraTransform(): void {
+    const dist = this.getEffectiveCameraDistance();
     const cosEl = Math.cos(this.elevation);
-    const x = this.orbitTarget.x + this.orbitRadius * cosEl * Math.cos(this.azimuth);
-    const y = this.orbitTarget.y + this.orbitRadius * Math.sin(this.elevation);
-    const z = this.orbitTarget.z + this.orbitRadius * cosEl * Math.sin(this.azimuth);
+    const x = this.orbitTarget.x + dist * cosEl * Math.cos(this.azimuth);
+    const y = this.orbitTarget.y + dist * Math.sin(this.elevation);
+    const z = this.orbitTarget.z + dist * cosEl * Math.sin(this.azimuth);
 
-    this.camera.position.set(x, y, z);
-    this.camera.lookAt(this.orbitTarget);
-    this.camera.updateMatrixWorld();
+    this.orthoCamera.position.set(
+      this.orbitTarget.x + this.orbitRadius * cosEl * Math.cos(this.azimuth),
+      this.orbitTarget.y + this.orbitRadius * Math.sin(this.elevation),
+      this.orbitTarget.z + this.orbitRadius * cosEl * Math.sin(this.azimuth),
+    );
+    this.orthoCamera.lookAt(this.orbitTarget);
+    this.orthoCamera.updateMatrixWorld();
+
+    this.perspCamera.position.set(x, y, z);
+    this.perspCamera.lookAt(this.orbitTarget);
+    this.perspCamera.updateMatrixWorld();
+
     this.viewCube?.setOrientation(this.azimuth, this.elevation);
   }
 
@@ -4396,7 +5374,15 @@ export class StudioViewport {
     this.viewCube?.dispose();
     this.viewCube = null;
     this.disposeCatalogDragPreviewMesh();
+    this.clearFloorItemsVisuals();
     this.clearSceneContents();
+    this.floorGrid?.dispose();
+    this.floorGrid = null;
+    if (this.floorDropReticle) {
+      this.scene.remove(this.floorDropReticle);
+      disposeObjectTree(this.floorDropReticle);
+      this.floorDropReticle = null;
+    }
     this.lightingRig?.dispose();
     this.lightingRig = null;
     this.scene.environment = null;

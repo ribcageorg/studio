@@ -1,0 +1,47 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "respeaker",
+  "root_link": "respeaker_base",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.respeaker.rig:ReSpeaker",
+    "urdf_ref": "hardware/respeaker/data/urdf/respeaker.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {},
+  "links": [
+    "respeaker_base",
+    "respeaker_mic_array"
+  ],
+  "assets": {
+    "glb": "respeaker.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "d11296b46c1922f0d846543ae3c0ba5eb6f2917f0f3c93970096610224325a71",
+    "link_nodes": [
+      "respeaker_base",
+      "respeaker_mic_array"
+    ],
+    "center": [
+      -0.000324,
+      0.0092,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.054649,
+        0.0,
+        -0.054001
+      ],
+      "max": [
+        0.054001,
+        0.0184,
+        0.054001
+      ]
+    },
+    "urdf": "urdf/respeaker.urdf",
+    "urdf_meshes": {
+      "meshes/respeaker.glb": "urdf_meshes/respeaker/meshes/respeaker.glb"
+    }
+  }
+}

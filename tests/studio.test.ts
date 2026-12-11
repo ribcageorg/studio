@@ -33,6 +33,7 @@ import {
   getValidParentsForFrame,
   removeCustomFrame,
   removeMount,
+  resolveActiveMountForSelection,
   updateCustomFrame,
   wouldCreateFrameCycle,
 } from '../src/studio/state';
@@ -64,7 +65,7 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
   it('loads and losslessly round-trips every real synced catalog *.rig.json (15 bundled starters + 100+ library entries)', () => {
     expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
     expect(new Set(catalogDoc.entries.map((e) => e.id)).size).toBe(catalogDoc.entries.length);
-    expect(bundledEntries.length).toBe(15);
+    expect(bundledEntries.length).toBe(16);
     for (const entry of bundledEntries) {
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
@@ -2136,6 +2137,275 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(app.getSpec()?.mounts.length).toBe(1);
     expect(app.getSpec()?.mounts[0]?.rig.name).toBe('slow_pod');
     expect(previewGroup.visible).toBe(false);
+
+    app.destroy();
+    rootEl.remove();
+  });
+
+  it('supports floor grid styles (+/grid/dots/off), Ortho/Persp toggle, unattached floor placement, non-custom sub-rig TF control, and directory-tree Hierarchy', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const mockRect: DOMRect = {
+      x: 300,
+      y: 40,
+      left: 300,
+      top: 40,
+      right: 1100,
+      bottom: 640,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    };
+
+    const go2BaseSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: {
+        kind: 'primitives',
+        links: ['base', 'trunk', 'front_camera'],
+        joints: [
+          {
+            name: 'base_to_trunk',
+            joint_type: 'fixed',
+            parent: 'base',
+            child: 'trunk',
+            xyz: [0, 0, 0],
+            rpy_deg: [0, 0, 0],
+          },
+          {
+            name: 'trunk_to_cam',
+            joint_type: 'fixed',
+            parent: 'trunk',
+            child: 'front_camera',
+            xyz: [0.3, 0, 0.05],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          {
+            link: 'base',
+            name: 'chassis',
+            shape: { kind: 'box', size: [0.5, 0.24, 0.14] },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const mid360Spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'mid360',
+      root_link: 'mid360_base',
+      base: {
+        kind: 'primitives',
+        links: ['mid360_base', 'mid360_link'],
+        joints: [
+          {
+            name: 'mid360_opt',
+            joint_type: 'fixed',
+            parent: 'mid360_base',
+            child: 'mid360_link',
+            xyz: [0, 0, 0.047],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+        bodies: [
+          {
+            link: 'mid360_base',
+            name: 'housing',
+            shape: { kind: 'cylinder', radius: 0.032, height: 0.06 },
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const mockCatalog = {
+      schema_version: 'rig.spec.v1',
+      entries: [
+        {
+          id: 'go2_webrtc',
+          title: 'Unitree Go2',
+          category: 'quadruped',
+          description: 'Go2 base',
+          spec: 'go2.rig.json',
+          glb: '',
+          glb_bytes: 0,
+          source_hash: 'h1',
+          link_count: 3,
+          mount_count: 0,
+        },
+        {
+          id: 'mid360',
+          title: 'Livox Mid-360',
+          category: 'sensor',
+          description: 'Mid-360 sensor',
+          spec: 'mid360.rig.json',
+          glb: '',
+          glb_bytes: 0,
+          source_hash: 'h2',
+          link_count: 2,
+          mount_count: 0,
+        },
+      ],
+    };
+
+    const fetchMock: typeof fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('catalog.json')) {
+        return new Response(JSON.stringify(mockCatalog), { status: 200 });
+      }
+      if (url.endsWith('go2.rig.json')) {
+        return new Response(JSON.stringify(go2BaseSpec), { status: 200 });
+      }
+      if (url.endsWith('mid360.rig.json')) {
+        return new Response(JSON.stringify(mid360Spec), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const app = new RibcageStudioApp(rootEl, {
+      catalogUrl: 'https://example.test/catalog/catalog.json',
+      initialRigId: 'go2_webrtc',
+      fetchImpl: fetchMock,
+    });
+    await flushStudioAsync();
+    await flushStudioAsync();
+
+    const viewportStage = rootEl.querySelector<HTMLElement>('.studio-viewport-stage')!;
+    const canvasEl = viewportStage.querySelector<HTMLCanvasElement>('.studio-viewport-canvas')!;
+    viewportStage.getBoundingClientRect = () => mockRect;
+    canvasEl.getBoundingClientRect = () => mockRect;
+
+    // 1. Floor grid style toggles default to 'cross' (+ +) and switch cleanly
+    expect(app.getFloorGridStyle()).toBe('cross');
+    const gridLinesBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="grid"]')!;
+    const gridDotsBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="dots"]')!;
+    const gridOffBtn = rootEl.querySelector<HTMLButtonElement>('[data-floor-grid="off"]')!;
+    gridLinesBtn.click();
+    expect(app.getFloorGridStyle()).toBe('grid');
+    gridDotsBtn.click();
+    expect(app.getFloorGridStyle()).toBe('dots');
+    gridOffBtn.click();
+    expect(app.getFloorGridStyle()).toBe('off');
+
+    // 2. Ortho <-> Persp camera toggle via button and 'P' keyboard shortcut (with input focus guard)
+    expect(app.getCameraProjection()).toBe('ortho');
+    const perspBtn = rootEl.querySelector<HTMLButtonElement>('[data-camera-projection="persp"]')!;
+    perspBtn.click();
+    expect(app.getCameraProjection()).toBe('persp');
+    const searchInput = rootEl.querySelector<HTMLInputElement>('[data-catalog-search="true"]')!;
+    searchInput.focus();
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    expect(app.getCameraProjection()).toBe('persp');
+    searchInput.blur();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    expect(app.getCameraProjection()).toBe('ortho');
+
+    // 3. Dragging onto far open floor places unattached FloorItem without attaching to Go2
+    const midCard = rootEl.querySelector<HTMLElement>('.studio-catalog-card[data-catalog-id="mid360"]')!;
+    midCard.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 60, clientY: 160, bubbles: true }));
+    // Move to far bottom-left corner of viewport (far from Go2 TF nodes -> open floor!)
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 330, clientY: 590, bubbles: true }));
+    await flushStudioAsync();
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 330, clientY: 590, bubbles: true }));
+    await flushStudioAsync();
+    await flushStudioAsync();
+
+    expect(app.getSpec()?.mounts.length).toBe(0);
+    expect(app.getFloorItems().length).toBe(1);
+    expect(app.getFloorItems()[0]?.spec.name).toBe('mid360');
+
+    // Delete & Undo on floor item works cleanly
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(0);
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+
+    // 4. Selecting ANY non-custom TF on a mounted sub-rig (e.g. mid360_link) enables rig-level mount controls
+    const attachBtn = midCard.querySelector<HTMLButtonElement>('.st-btn.is-accent')!;
+    attachBtn.click();
+    await flushStudioAsync();
+    await flushStudioAsync();
+    expect(app.getSpec()?.mounts.length).toBe(1);
+    const mountName = app.getSpec()!.mounts[0]!.name;
+    const resolvedFromOptLink = resolveActiveMountForSelection(app.getSpec(), {
+      kind: 'link',
+      name: 'mid360_link',
+      rigPath: [mountName],
+    });
+    expect(resolvedFromOptLink).not.toBeNull();
+    expect(resolvedFromOptLink?.mountPath).toEqual([mountName]);
+    expect(resolvedFromOptLink?.isHostLink).toBe(false);
+
+    // Custom-added TF frame on a mounted sub-rig keeps its own TF frame editing (does NOT resolve to mount)
+    expect(
+      resolveActiveMountForSelection(app.getSpec(), {
+        kind: 'frame',
+        name: 'custom_sensor_tf',
+        rigPath: [mountName],
+      }),
+    ).toBeNull();
+
+    // 5. Directory-style Hierarchy tree shows true nested depths, guides, collapse/expand, and Floor section
+    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
+      (b) => b.textContent?.includes('Hierarchy'),
+    )!;
+    hierarchyTab.click();
+    const baseRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="base"]')!;
+    const trunkRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="trunk"]')!;
+    const camRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="front_camera"]')!;
+    expect(baseRow.getAttribute('data-tree-depth')).toBe('0');
+    expect(trunkRow.getAttribute('data-tree-depth')).toBe('1');
+    expect(camRow.getAttribute('data-tree-depth')).toBe('2');
+    expect(trunkRow.querySelector('.studio-tree-guides')).not.toBeNull();
+    expect(rootEl.querySelector('.studio-tree-row[data-tree-kind="floor"]')).not.toBeNull();
+
+    // Collapsing 'trunk' hides its child 'front_camera' and shows collapsed badge
+    const trunkCaret = trunkRow.querySelector<HTMLButtonElement>('[data-tree-toggle="true"]')!;
+    trunkCaret.click();
+    expect(rootEl.querySelector('.studio-tree-row[data-tree-name="front_camera"]')).toBeNull();
+    expect(rootEl.querySelector('.studio-tree-collapsed-count')).not.toBeNull();
+
+    // 6. Floor item remains inspectable even when root rig is deleted, and Undo restores root
+    baseRow.click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()).toBeNull();
+    expect(app.getFloorItems().length).toBe(1);
+    const floorRowAfterClear = rootEl.querySelector<HTMLElement>(
+      '.studio-tree-row[data-tree-kind="floor"]',
+    )!;
+    floorRowAfterClear.click();
+    expect(rootEl.querySelector('.studio-kind-pill.is-floor')?.textContent).toBe('FLOOR');
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getSpec()?.name).toBe('go2');
+
+    // 7. Attaching floor item via inspector Attach button moves it into mounts and Undo restores it to floor
+    const floorRowForAttach = rootEl.querySelector<HTMLElement>(
+      '.studio-tree-row[data-tree-kind="floor"]',
+    )!;
+    floorRowForAttach.click();
+    const attachToRootBtn = Array.from(
+      rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn.is-accent'),
+    ).find((b) => b.textContent?.includes('Attach'));
+    expect(attachToRootBtn).toBeDefined();
+    attachToRootBtn!.click();
+    await flushStudioAsync();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(0);
+    expect(app.getSpec()?.mounts.length).toBe(2);
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+    expect(app.getSpec()?.mounts.length).toBe(1);
 
     app.destroy();
     rootEl.remove();

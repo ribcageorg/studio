@@ -1,10 +1,20 @@
 import { collectRigLinks } from '../spec/loader';
 import type { RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
 
+export interface FloorItem {
+  id: string;
+  name: string;
+  catalogId?: string;
+  spec: RigSpec;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+}
+
 export type StudioSelection =
   | { kind: 'link'; name: string; rigPath?: string[]; activeMountPath?: string[] }
   | { kind: 'frame'; name: string; rigPath?: string[] }
-  | { kind: 'mount'; name: string; mountPath?: string[] };
+  | { kind: 'mount'; name: string; mountPath?: string[] }
+  | { kind: 'floor'; id: string; name: string };
 
 export interface ConnectedMountInfo {
   mount: RigMount;
@@ -24,6 +34,7 @@ export function rigPathKey(rigPath?: readonly string[] | null): string {
 
 export function getSelectionRigPath(selection: StudioSelection | null | undefined): string[] {
   if (!selection) return [];
+  if (selection.kind === 'floor') return [];
   if (selection.kind === 'mount') {
     return selection.mountPath && selection.mountPath.length > 0
       ? [...selection.mountPath]
@@ -45,7 +56,12 @@ export function selectionsEqual(
   b: StudioSelection | null | undefined,
 ): boolean {
   if (!a || !b) return !a && !b;
-  if (a.kind !== b.kind || a.name !== b.name) return false;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'floor' && b.kind === 'floor') {
+    return a.id === b.id;
+  }
+  if (a.kind === 'floor' || b.kind === 'floor') return false;
+  if (a.name !== b.name) return false;
   return rigPathKey(getSelectionRigPath(a)) === rigPathKey(getSelectionRigPath(b));
 }
 
@@ -452,20 +468,98 @@ export function resolveActiveMountForSelection(
   if (selection.kind === 'link') {
     const rigPath = selection.rigPath ?? [];
     const connected = getMountsAttachedToFrame(root, rigPath, selection.name);
-    if (connected.length === 0) return null;
-    const preferredKey = selection.activeMountPath ? rigPathKey(selection.activeMountPath) : null;
-    const active =
-      (preferredKey
-        ? connected.find((entry) => rigPathKey(entry.mountPath) === preferredKey)
-        : undefined) ?? connected[0]!;
-    return {
-      mount: active.mount,
-      mountPath: active.mountPath,
-      allConnectedMounts: connected,
-      isHostLink: true,
-    };
+    if (connected.length > 0) {
+      const preferredKey = selection.activeMountPath ? rigPathKey(selection.activeMountPath) : null;
+      const active =
+        (preferredKey
+          ? connected.find((entry) => rigPathKey(entry.mountPath) === preferredKey)
+          : undefined) ?? connected[0]!;
+      return {
+        mount: active.mount,
+        mountPath: active.mountPath,
+        allConnectedMounts: connected,
+        isHostLink: true,
+      };
+    }
+    // Selecting ANY built-in (non-custom) link TF on a mounted sub-rig (e.g. `mid360_link`
+    // on a Livox Mid-360) enables rig-level move/rotate gizmo & drag on its mount TF.
+    if (rigPath.length > 0) {
+      const ownMount = getMountAtPath(root, rigPath);
+      if (ownMount) {
+        return {
+          mount: ownMount,
+          mountPath: [...rigPath],
+          allConnectedMounts: [{ mount: ownMount, mountPath: [...rigPath] }],
+          isHostLink: false,
+        };
+      }
+    }
+    return null;
   }
   return null;
+}
+
+export function generateUniqueFloorItemName(
+  existing: readonly FloorItem[],
+  baseName: string,
+): string {
+  const taken = new Set(existing.map((f) => f.name));
+  const cleanBase = sanitizeIdentifier(baseName, 'item');
+  if (!taken.has(cleanBase)) return cleanBase;
+  let i = 2;
+  while (taken.has(`${cleanBase}_${i}`)) i++;
+  return `${cleanBase}_${i}`;
+}
+
+export function createFloorItem(
+  existing: readonly FloorItem[],
+  spec: RigSpec,
+  options: {
+    catalogId?: string;
+    name?: string;
+    xyz?: Vec3;
+    rpy_deg?: Vec3;
+  } = {},
+): FloorItem {
+  const name = generateUniqueFloorItemName(existing, options.name ?? spec.name);
+  const usedIds = new Set(existing.map((f) => f.id));
+  let id = `floor:${name}`;
+  let idx = 2;
+  while (usedIds.has(id)) {
+    id = `floor:${name}_${idx++}`;
+  }
+  return {
+    id,
+    name,
+    ...(options.catalogId ? { catalogId: options.catalogId } : {}),
+    spec: cloneRigSpec(spec),
+    xyz: cleanVec3(options.xyz ?? [0, 0, 0]),
+    rpy_deg: cleanVec3(options.rpy_deg ?? [0, 0, 0]),
+  };
+}
+
+export function updateFloorItem(
+  items: readonly FloorItem[],
+  id: string,
+  patch: { name?: string; xyz?: Vec3; rpy_deg?: Vec3 },
+): FloorItem[] {
+  return items.map((item) => {
+    if (item.id !== id) return item;
+    const nextName =
+      patch.name !== undefined && patch.name.trim().length > 0
+        ? patch.name.trim()
+        : item.name;
+    return {
+      ...item,
+      name: nextName,
+      xyz: patch.xyz !== undefined ? cleanVec3(patch.xyz) : [...item.xyz],
+      rpy_deg: patch.rpy_deg !== undefined ? cleanVec3(patch.rpy_deg) : [...item.rpy_deg],
+    };
+  });
+}
+
+export function removeFloorItem(items: readonly FloorItem[], id: string): FloorItem[] {
+  return items.filter((item) => item.id !== id);
 }
 
 /**

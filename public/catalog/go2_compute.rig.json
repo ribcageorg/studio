@@ -12,15 +12,17 @@
   "drivers": {},
   "links": [
     "go2_compute_base",
-    "lidar_mount"
+    "lidar_mount",
+    "respeaker_mount"
   ],
   "assets": {
     "glb": "go2_compute.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "262774f75e4ce0470a83626b4e9fe57f45c8da8f00a69eeced5b67ba86d3641a",
+    "source_hash": "222b10c9ad7d86edb85bcc731f517bba4c46ed761ea126191695c96acf433f7f",
     "link_nodes": [
       "go2_compute_base",
-      "lidar_mount"
+      "lidar_mount",
+      "respeaker_mount"
     ],
     "center": [
       0.09571,

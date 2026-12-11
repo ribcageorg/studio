@@ -89,7 +89,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     const bundledEntries = starterEntries.filter((e) => !e.lazy);
     const lazyEntries = starterEntries.filter((e) => Boolean(e.lazy));
     expect(starterEntries.length).toBeGreaterThanOrEqual(110);
-    expect(bundledEntries.length).toBe(15);
+    expect(bundledEntries.length).toBe(16);
     expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
 
     const allPills = computeCatalogCategoryPills(starterEntries, '');
@@ -116,7 +116,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(byKey.get('humanoid')!.count).toBeGreaterThanOrEqual(30);
     expect(byKey.get('arm')!.count).toBeGreaterThanOrEqual(20);
     expect(byKey.get('hand')!.count).toBeGreaterThanOrEqual(5);
-    expect(byKey.get('sensor')!.count).toBe(3);
+    expect(byKey.get('sensor')!.count).toBe(4);
     expect(byKey.get('drone')!.count).toBeGreaterThanOrEqual(2);
     expect(byKey.get('mobile')!.count).toBeGreaterThanOrEqual(10);
     expect(byKey.get('other')!.count).toBe(1);
@@ -148,7 +148,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     // Filtering keeps bundled starters cleanly sorted above on-demand library robots
     const allFiltered = filterCatalogEntries(starterEntries);
     const firstLazyIdx = allFiltered.findIndex((e) => !isBundledCatalogEntry(e));
-    expect(firstLazyIdx).toBe(15);
+    expect(firstLazyIdx).toBe(16);
     expect(allFiltered.slice(0, firstLazyIdx).every((e) => isBundledCatalogEntry(e))).toBe(true);
     expect(allFiltered.slice(firstLazyIdx).every((e) => !isBundledCatalogEntry(e))).toBe(true);
 
@@ -936,7 +936,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
       }
     }
 
-    expect(bundled.length).toBe(15);
+    expect(bundled.length).toBe(16);
     expect(lazy.length).toBeGreaterThanOrEqual(95);
     expect(pythonAttrs.size).toBeGreaterThanOrEqual(108);
 
