@@ -159,6 +159,7 @@ export interface CatalogUrdfSource {
   urdf_path: string;
   raw_base_url: string;
   urdf_url: string;
+  extra_raw_bases?: Record<string, string>;
 }
 
 export interface UrdfManifest {

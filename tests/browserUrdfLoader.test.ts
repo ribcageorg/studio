@@ -6,13 +6,17 @@ import {
   clearInMemoryRigModel,
   clearInMemoryUrdfXml,
   cloneInMemoryRigModel,
+  fetchWithGitHubLfsFallback,
   getInMemoryRigModel,
   getInMemoryUrdfXml,
+  isGitHubLfsPointerBytes,
   loadRemoteUrdfRig,
   makeInMemoryGlbUri,
   parseBrowserUrdfXml,
   parseMeshPayloadToRosZUp,
   resolveCandidateRepoPathsForMesh,
+  resolveGitHubLfsUrl,
+  resolveUrdfUrl,
 } from '../src/spec/browserUrdfLoader';
 import {
   extractGlbLinkParents,
@@ -1158,5 +1162,404 @@ endsolid tri`;
     expect(afterColor.b).toBeCloseTo(origColor.b, 6);
 
     visual.dispose();
+  });
+});
+
+describe('Issue #422: GitHub LFS fallback, package:/// & package://../ paths, and relative urdf_url + extra_raw_bases', () => {
+  afterEach(() => {
+    clearInMemoryRigModel();
+    clearInMemoryUrdfXml();
+  });
+
+  function makeSingleTriangleBinaryStl(): ArrayBuffer {
+    // 80-byte header + 4-byte triangle count + 1*50-byte triangle = 134 bytes (< 512 bytes!)
+    const buf = new ArrayBuffer(134);
+    const view = new DataView(buf);
+    view.setUint32(80, 1, true);
+    view.setFloat32(84, 0, true);
+    view.setFloat32(88, 0, true);
+    view.setFloat32(92, 1, true);
+    view.setFloat32(96, 0, true);
+    view.setFloat32(100, 0, true);
+    view.setFloat32(104, 0, true);
+    view.setFloat32(108, 0.25, true);
+    view.setFloat32(112, 0, true);
+    view.setFloat32(116, 0, true);
+    view.setFloat32(120, 0, true);
+    view.setFloat32(124, 0.25, true);
+    view.setFloat32(128, 0.2, true);
+    return buf;
+  }
+
+  it('detects GitHub LFS pointers (< 512 bytes) and retries ONCE against media.githubusercontent.com without retrying non-LFS small meshes', async () => {
+    const lfsPointer =
+      'version https://git-lfs.github.com/spec/v1\n' +
+      'oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n' +
+      'size 12345\n';
+    const lfsPointerBytes = new TextEncoder().encode(lfsPointer);
+    expect(lfsPointerBytes.byteLength).toBeLessThan(512);
+    expect(isGitHubLfsPointerBytes(lfsPointerBytes)).toBe(true);
+
+    // Exactly 512 bytes must NOT be treated as an LFS pointer
+    const oversizedPointer = new TextEncoder().encode(
+      `${lfsPointer}${'#'.repeat(512 - lfsPointerBytes.byteLength)}`,
+    );
+    expect(oversizedPointer.byteLength).toBe(512);
+    expect(isGitHubLfsPointerBytes(oversizedPointer)).toBe(false);
+
+    // Real small binary STL (134 bytes < 512) must NOT be treated as an LFS pointer
+    const tinyStl = makeSingleTriangleBinaryStl();
+    expect(tinyStl.byteLength).toBe(134);
+    expect(isGitHubLfsPointerBytes(tinyStl)).toBe(false);
+
+    // URL conversion checks
+    expect(
+      resolveGitHubLfsUrl(
+        'https://raw.githubusercontent.com/org/repo/abc123def/meshes/my%20part.stl',
+      ),
+    ).toBe('https://media.githubusercontent.com/media/org/repo/abc123def/meshes/my%20part.stl');
+    expect(
+      resolveGitHubLfsUrl('https://codeberg.org/org/repo/raw/commit/abc/meshes/part.stl'),
+    ).toBeNull();
+    expect(resolveGitHubLfsUrl('https://raw.githubusercontent.com/org/repo')).toBeNull();
+
+    const rawBase =
+      'https://raw.githubusercontent.com/acme/lfs_bot/1111111111111111111111111111111111111111';
+    const mediaBase =
+      'https://media.githubusercontent.com/media/acme/lfs_bot/1111111111111111111111111111111111111111';
+    const urdfUrl = `${rawBase}/urdf/lfs_bot.urdf`;
+    const bodyRawUrl = `${rawBase}/meshes/body_lfs.stl`;
+    const bodyMediaUrl = `${mediaBase}/meshes/body_lfs.stl`;
+    const capRawUrl = `${rawBase}/meshes/tiny_cap.stl`;
+    const capMediaUrl = `${mediaBase}/meshes/tiny_cap.stl`;
+
+    const realBoxStl = makeBinaryStlBox([-0.1, -0.1, 0], [0.1, 0.1, 0.4]);
+    const urdfXml = `<?xml version="1.0"?>
+<robot name="lfs_bot">
+  <link name="base_link">
+    <visual><geometry><mesh filename="package://lfs_bot/meshes/body_lfs.stl"/></geometry></visual>
+  </link>
+  <link name="cap_link">
+    <visual><geometry><mesh filename="package://lfs_bot/meshes/tiny_cap.stl"/></geometry></visual>
+  </link>
+  <joint name="cap_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="cap_link"/>
+    <origin xyz="0 0 0.4" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const fetchedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      fetchedUrls.push(url);
+      if (url === urdfUrl) return makeMockResponse(urdfXml, url, 200);
+      if (url === bodyRawUrl) return makeMockResponse(lfsPointer, url, 200);
+      if (url === bodyMediaUrl) return makeMockResponse(realBoxStl, url, 200);
+      if (url === capRawUrl) return makeMockResponse(tinyStl, url, 200);
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const result = await loadRemoteUrdfRig({
+      source: {
+        host: 'github.com',
+        repo: 'acme/lfs_bot',
+        commit: '1111111111111111111111111111111111111111',
+        package_dir: '',
+        urdf_path: 'urdf/lfs_bot.urdf',
+        raw_base_url: rawBase,
+        urdf_url: urdfUrl,
+      },
+      entry: { id: 'robot_lfs_bot', python_attr: 'lfs_bot' },
+      fetchImpl: fetchMock,
+    });
+
+    expect(result.warnings).toEqual([]);
+    // LFS mesh was fetched from raw, detected as pointer, retried ONCE against media, and recorded media URL
+    expect(fetchedUrls.filter((u) => u === bodyRawUrl)).toHaveLength(1);
+    expect(fetchedUrls.filter((u) => u === bodyMediaUrl)).toHaveLength(1);
+    expect(result.urdfMeshes['package://lfs_bot/meshes/body_lfs.stl']).toBe(bodyMediaUrl);
+    expect(result.spec.assets?.urdf_meshes?.['package://lfs_bot/meshes/body_lfs.stl']).toBe(
+      bodyMediaUrl,
+    );
+
+    // Small non-LFS mesh (< 512 bytes) did NOT retry media.githubusercontent.com
+    expect(fetchedUrls.filter((u) => u === capRawUrl)).toHaveLength(1);
+    expect(fetchedUrls).not.toContain(capMediaUrl);
+    expect(result.urdfMeshes['package://lfs_bot/meshes/tiny_cap.stl']).toBe(capRawUrl);
+
+    // Direct helper check: retry happens at most ONCE even if media endpoint also returns pointer-like payload
+    const singleRetryCalls: string[] = [];
+    const singleRetryFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      singleRetryCalls.push(url);
+      return makeMockResponse(lfsPointer, url, 200);
+    }) as unknown as typeof fetch;
+    const directRes = await fetchWithGitHubLfsFallback(bodyRawUrl, singleRetryFetch);
+    expect(directRes.ok).toBe(true);
+    expect(directRes.usedLfsFallback).toBe(true);
+    expect(singleRetryCalls).toEqual([bodyRawUrl, bodyMediaUrl]);
+  });
+
+  it('normalizes package:///<rel> and package://../<rel> mesh paths while strictly rejecting repo-root escapes', async () => {
+    // 1. Empty package name: `package:///<rel>` (e.g. onshape-to-robot / Open Duck Mini v2)
+    const duckSource = {
+      package_dir: 'open_duck_mini_v2',
+      urdf_path: 'open_duck_mini_v2/urdf/robot.urdf',
+    };
+    expect(resolveCandidateRepoPathsForMesh('package:///assets/foot.stl', duckSource)).toEqual([
+      'open_duck_mini_v2/urdf/assets/foot.stl',
+      'open_duck_mini_v2/assets/foot.stl',
+      'assets/foot.stl',
+    ]);
+
+    // 2. Relative parent package prefix: `package://../<rel>` (e.g. Berkeley Humanoid Lite)
+    const bhlSource = {
+      package_dir: 'berkeley_humanoid_lite_description',
+      urdf_path: 'berkeley_humanoid_lite_description/urdf/berkeley_humanoid_lite.urdf',
+    };
+    expect(resolveCandidateRepoPathsForMesh('package://../meshes/pelvis.stl', bhlSource)).toEqual([
+      'berkeley_humanoid_lite_description/meshes/pelvis.stl',
+      'meshes/pelvis.stl',
+    ]);
+    expect(resolveCandidateRepoPathsForMesh('package://./meshes/pelvis.stl', bhlSource)).toEqual([
+      'berkeley_humanoid_lite_description/urdf/meshes/pelvis.stl',
+      'berkeley_humanoid_lite_description/meshes/pelvis.stl',
+      'meshes/pelvis.stl',
+    ]);
+
+    // 3. Strict repo-root traversal rejection
+    expect(
+      resolveCandidateRepoPathsForMesh('package://../../../../etc/passwd', bhlSource),
+    ).toEqual([]);
+    expect(
+      resolveCandidateRepoPathsForMesh('package:///../../../../etc/passwd', bhlSource),
+    ).toEqual([]);
+    expect(
+      resolveCandidateRepoPathsForMesh('package://../meshes/pelvis.stl', {
+        package_dir: '',
+        urdf_path: 'robot.urdf',
+      }),
+    ).toEqual([]);
+    expect(resolveCandidateRepoPathsForMesh('package://../', bhlSource)).toEqual([]);
+    expect(resolveCandidateRepoPathsForMesh('package://../../', bhlSource)).toEqual([]);
+    expect(
+      resolveCandidateRepoPathsForMesh('package://some_pkg/../../etc/passwd', bhlSource),
+    ).toEqual([]);
+
+    // 4. End-to-end load with both `package:///` and `package://../` on Codeberg raw base
+    const codebergBase =
+      'https://codeberg.org/open-robotics/duck_bhl/raw/commit/2222222222222222222222222222222222222222';
+    const urdfUrl = `${codebergBase}/robots/bhl/urdf/robot.urdf`;
+    const footUrl = `${codebergBase}/robots/bhl/assets/foot.stl`;
+    const pelvisUrl = `${codebergBase}/robots/bhl/meshes/pelvis.stl`;
+    const stlBox = makeBinaryStlBox([-0.05, -0.05, 0], [0.05, 0.05, 0.2]);
+
+    const urdfXml = `<?xml version="1.0"?>
+<robot name="duck_bhl">
+  <link name="pelvis">
+    <visual><geometry><mesh filename="package://../meshes/pelvis.stl"/></geometry></visual>
+  </link>
+  <link name="foot">
+    <visual><geometry><mesh filename="package:///assets/foot.stl"/></geometry></visual>
+  </link>
+  <joint name="ankle" type="fixed">
+    <parent link="pelvis"/>
+    <child link="foot"/>
+    <origin xyz="0 0 -0.2" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === urdfUrl) return makeMockResponse(urdfXml, url, 200);
+      if (url === footUrl || url === pelvisUrl) return makeMockResponse(stlBox, url, 200);
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    const loaded = await loadRemoteUrdfRig({
+      source: {
+        host: 'codeberg.org',
+        repo: 'open-robotics/duck_bhl',
+        commit: '2222222222222222222222222222222222222222',
+        package_dir: 'robots/bhl',
+        urdf_path: 'robots/bhl/urdf/robot.urdf',
+        raw_base_url: codebergBase,
+        urdf_url: urdfUrl,
+      },
+      entry: { id: 'duck_bhl' },
+      fetchImpl: fetchMock,
+    });
+
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.urdfMeshes['package://../meshes/pelvis.stl']).toBe(pelvisUrl);
+    expect(loaded.urdfMeshes['package:///assets/foot.stl']).toBe(footUrl);
+  });
+
+  it('resolves relative baked urdf_url against baseUrl while resolving meshes against remote raw_base_url and extra_raw_bases', async () => {
+    const primaryBase =
+      'https://raw.githubusercontent.com/turtlebot/turtlebot4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const create3Base =
+      'https://raw.githubusercontent.com/iRobotEducation/create3_sim/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/irobot_create_common/irobot_create_description';
+    const xarmBase =
+      'https://raw.githubusercontent.com/xArm-Developer/xarm_ros2/cccccccccccccccccccccccccccccccccccccccc';
+
+    // Unit checks for resolveUrdfUrl avoiding double /catalog/catalog/
+    expect(
+      resolveUrdfUrl('./catalog/urdf/xarm6.urdf', 'https://studio.ribcage.dev/catalog/catalog.json'),
+    ).toBe('https://studio.ribcage.dev/catalog/urdf/xarm6.urdf');
+    expect(
+      resolveUrdfUrl('urdf/turtlebot4.urdf', 'https://studio.ribcage.dev/catalog/catalog.json'),
+    ).toBe('https://studio.ribcage.dev/catalog/urdf/turtlebot4.urdf');
+    expect(
+      resolveUrdfUrl('/api/urdf/xarm6.urdf', 'https://studio.ribcage.dev/api/catalog/'),
+    ).toBe('/api/urdf/xarm6.urdf');
+
+    // Candidate URL ordering puts extra_raw_bases FIRST for secondary packages
+    const tb4Source: CatalogUrdfSource = {
+      host: 'github.com',
+      repo: 'turtlebot/turtlebot4',
+      commit: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      package_dir: 'turtlebot4_description',
+      urdf_path: 'turtlebot4_description/urdf/standard/turtlebot4.urdf.xacro',
+      raw_base_url: primaryBase,
+      urdf_url: 'urdf/turtlebot4.urdf',
+      extra_raw_bases: {
+        irobot_create_description: create3Base,
+      },
+    };
+    const create3Candidates = buildCandidateMeshUrls(
+      'package://irobot_create_description/meshes/body_visual.stl',
+      tb4Source,
+    );
+    expect(create3Candidates[0]).toBe(`${create3Base}/meshes/body_visual.stl`);
+    expect(
+      buildCandidateMeshUrls('package://irobot_create_description/../../etc/passwd', tb4Source),
+    ).toEqual([]);
+
+    const stlBox = makeBinaryStlBox([-0.1, -0.1, 0], [0.1, 0.1, 0.15]);
+    const tb4Urdf = `<?xml version="1.0"?>
+<robot name="turtlebot4">
+  <link name="base_link">
+    <visual><geometry><mesh filename="package://irobot_create_description/meshes/body_visual.stl"/></geometry></visual>
+  </link>
+  <link name="shell_link">
+    <visual><geometry><mesh filename="package://turtlebot4_description/meshes/shell.stl"/></geometry></visual>
+  </link>
+  <joint name="shell_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="shell_link"/>
+    <origin xyz="0 0 0.1" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const xarmUrdf = `<?xml version="1.0"?>
+<robot name="xarm6">
+  <link name="link_base">
+    <visual><geometry><mesh filename="package://xarm_description/meshes/xarm6/visual/link_base.stl"/></geometry></visual>
+  </link>
+</robot>`;
+
+    const fetched: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      fetched.push(url);
+      if (url === 'https://studio.ribcage.dev/catalog/urdf/turtlebot4.urdf') {
+        return makeMockResponse(tb4Urdf, url, 200);
+      }
+      if (
+        url === 'https://studio.ribcage.dev/catalog/urdf/xarm6.urdf' ||
+        url === '/api/urdf/xarm6.urdf'
+      ) {
+        return makeMockResponse(xarmUrdf, url, 200);
+      }
+      if (
+        url === `${create3Base}/meshes/body_visual.stl` ||
+        url === `${primaryBase}/turtlebot4_description/meshes/shell.stl` ||
+        url === `${xarmBase}/xarm_description/meshes/xarm6/visual/link_base.stl`
+      ) {
+        return makeMockResponse(stlBox, url, 200);
+      }
+      return makeMockResponse('Not Found', url, 404);
+    }) as unknown as typeof fetch;
+
+    // 1. Load TurtleBot4 via loadCatalogEntrySpec (catalog-relative `urdf/turtlebot4.urdf` + `extra_raw_bases`)
+    const tb4Entry: CatalogEntry = {
+      id: 'robot_turtlebot4',
+      title: 'TurtleBot 4',
+      category: 'mobile',
+      description: 'Baked xacro URDF with Create3 secondary package',
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: '',
+      link_count: 0,
+      mount_count: 0,
+      lazy: true,
+      cached: false,
+      python_attr: 'turtlebot4',
+      urdf_source: tb4Source,
+    };
+    const staticCatalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: 'https://studio.ribcage.dev/catalog/catalog.json',
+      entries: [tb4Entry],
+    };
+
+    const tb4Spec = await loadCatalogEntrySpec(staticCatalog, tb4Entry, { fetchImpl: fetchMock });
+    expect(tb4Spec.assets?.urdf).toBe('https://studio.ribcage.dev/catalog/urdf/turtlebot4.urdf');
+    expect(
+      tb4Spec.assets?.urdf_meshes?.['package://irobot_create_description/meshes/body_visual.stl'],
+    ).toBe(`${create3Base}/meshes/body_visual.stl`);
+    expect(
+      tb4Spec.assets?.urdf_meshes?.['package://turtlebot4_description/meshes/shell.stl'],
+    ).toBe(`${primaryBase}/turtlebot4_description/meshes/shell.stl`);
+    expect(tb4Spec.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+
+    // 2. Load xArm6 with `./catalog/urdf/xarm6.urdf` relative path
+    const xarmRelRes = await loadRemoteUrdfRig({
+      source: {
+        host: 'github.com',
+        repo: 'xArm-Developer/xarm_ros2',
+        commit: 'cccccccccccccccccccccccccccccccccccccccc',
+        package_dir: 'xarm_description',
+        urdf_path: 'xarm_description/urdf/xarm6/xarm6.urdf.xacro',
+        raw_base_url: xarmBase,
+        urdf_url: './catalog/urdf/xarm6.urdf',
+      },
+      baseUrl: 'https://studio.ribcage.dev/catalog/catalog.json',
+      entry: { id: 'robot_xarm6', python_attr: 'xarm6' },
+      fetchImpl: fetchMock,
+    });
+    expect(xarmRelRes.warnings).toEqual([]);
+    expect(xarmRelRes.spec.assets?.urdf).toBe('https://studio.ribcage.dev/catalog/urdf/xarm6.urdf');
+    expect(
+      xarmRelRes.urdfMeshes['package://xarm_description/meshes/xarm6/visual/link_base.stl'],
+    ).toBe(`${xarmBase}/xarm_description/meshes/xarm6/visual/link_base.stl`);
+
+    // 3. Load xArm6 with `/api/urdf/xarm6.urdf` root-relative path
+    clearInMemoryUrdfXml();
+    const xarmApiRes = await loadRemoteUrdfRig({
+      source: {
+        host: 'github.com',
+        repo: 'xArm-Developer/xarm_ros2',
+        commit: 'cccccccccccccccccccccccccccccccccccccccc',
+        package_dir: 'xarm_description',
+        urdf_path: 'xarm_description/urdf/xarm6/xarm6.urdf.xacro',
+        raw_base_url: xarmBase,
+        urdf_url: '/api/urdf/xarm6.urdf',
+      },
+      baseUrl: 'https://studio.ribcage.dev/api/catalog/',
+      entry: { id: 'robot_xarm6_api', python_attr: 'xarm6' },
+      fetchImpl: fetchMock,
+    });
+    expect(xarmApiRes.warnings).toEqual([]);
+    expect(xarmApiRes.spec.assets?.urdf).toBe('/api/urdf/xarm6.urdf');
+    expect(fetched).toContain('/api/urdf/xarm6.urdf');
+    expect(
+      xarmApiRes.urdfMeshes['package://xarm_description/meshes/xarm6/visual/link_base.stl'],
+    ).toBe(`${xarmBase}/xarm_description/meshes/xarm6/visual/link_base.stl`);
   });
 });

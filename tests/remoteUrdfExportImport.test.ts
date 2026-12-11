@@ -14,7 +14,12 @@ import {
 } from '../src/spec/loader';
 import type { CatalogUrdfSource, RigSpec } from '../src/spec/types';
 import { getThemePalette } from '../src/shared/theme';
-import { loadPersistedRigBuild } from '../src/studio/buildPersistence';
+import {
+  loadPersistedRigBuild,
+  rehydratePersistedRigSpec,
+  savePersistedRigBuild,
+} from '../src/studio/buildPersistence';
+import { loadCatalogEntrySpec, type CatalogEntry, type LoadedCatalog } from '../src/studio/catalog';
 import { RibcageStudioApp } from '../src/studio/StudioApp';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
 import { RibcageRigViewer } from '../src/viewer/RigViewer';
@@ -583,5 +588,207 @@ describe('Issue #412: strip ephemeral urdf-mem:// on export and re-hydrate on im
     expect(el3.querySelector('.rc-viewer-status.is-error')).toBeNull();
     viewer3.destroy();
     el3.remove();
+  });
+
+  it('round-trips baked relative urdf_url + extra_raw_bases + GitHub LFS across .rig.json export, localStorage persistence, and RigViewer re-hydration (#422)', async () => {
+    const primaryBase =
+      'https://raw.githubusercontent.com/turtlebot/turtlebot4/1234567890abcdef1234567890abcdef12345678';
+    const mediaBase =
+      'https://media.githubusercontent.com/media/turtlebot/turtlebot4/1234567890abcdef1234567890abcdef12345678';
+    const create3Base =
+      'https://raw.githubusercontent.com/iRobotEducation/create3_sim/fedcba0987654321fedcba0987654321fedcba09/irobot_create_common/irobot_create_description';
+
+    const lfsPointer =
+      'version https://git-lfs.github.com/spec/v1\n' +
+      'oid sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\n' +
+      'size 134\n';
+
+    const makeTriStl = (): ArrayBuffer => {
+      const buf = new ArrayBuffer(134);
+      const view = new DataView(buf);
+      view.setUint32(80, 1, true);
+      view.setFloat32(84, 0, true);
+      view.setFloat32(88, 0, true);
+      view.setFloat32(92, 1, true);
+      view.setFloat32(108, 0.3, true);
+      view.setFloat32(124, 0.3, true);
+      view.setFloat32(128, 0.2, true);
+      return buf;
+    };
+    const stlBuf = makeTriStl();
+
+    const tb4UrdfXml = `<?xml version="1.0"?>
+<robot name="turtlebot4">
+  <link name="base_link">
+    <visual><geometry><mesh filename="package://irobot_create_description/meshes/body_visual.stl"/></geometry></visual>
+  </link>
+  <link name="shell_link">
+    <visual><geometry><mesh filename="package://turtlebot4_description/meshes/shell.stl"/></geometry></visual>
+  </link>
+  <joint name="shell_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="shell_link"/>
+    <origin xyz="0 0 0.12" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const fetchedUrls: string[] = [];
+    const makeBakedFetch = (): typeof fetch =>
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        fetchedUrls.push(url);
+        if (
+          url === 'https://studio.ribcage.dev/catalog/urdf/turtlebot4.urdf' ||
+          url === 'http://127.0.0.1:4173/catalog/urdf/turtlebot4.urdf' ||
+          url === 'http://localhost:5173/catalog/urdf/turtlebot4.urdf'
+        ) {
+          return new Response(tb4UrdfXml, { status: 200 });
+        }
+        if (url === `${primaryBase}/turtlebot4_description/meshes/shell.stl`) {
+          return new Response(lfsPointer, { status: 200 });
+        }
+        if (url === `${mediaBase}/turtlebot4_description/meshes/shell.stl`) {
+          return new Response(stlBuf, { status: 200 });
+        }
+        if (url === `${create3Base}/meshes/body_visual.stl`) {
+          return new Response(stlBuf, { status: 200 });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch;
+
+    const entry: CatalogEntry = {
+      id: 'robot_turtlebot4',
+      title: 'TurtleBot 4',
+      category: 'mobile',
+      description: 'Baked URDF with extra_raw_bases and GitHub LFS mesh',
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: '',
+      link_count: 0,
+      mount_count: 0,
+      lazy: true,
+      cached: false,
+      python_attr: 'turtlebot4',
+      urdf_source: {
+        host: 'github.com',
+        repo: 'turtlebot/turtlebot4',
+        commit: '1234567890abcdef1234567890abcdef12345678',
+        package_dir: 'turtlebot4_description',
+        urdf_path: 'turtlebot4_description/urdf/turtlebot4.urdf.xacro',
+        raw_base_url: primaryBase,
+        urdf_url: 'urdf/turtlebot4.urdf',
+        extra_raw_bases: {
+          irobot_create_description: create3Base,
+        },
+      },
+    };
+    const originCatalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: 'https://studio.ribcage.dev/catalog/catalog.json',
+      entries: [entry],
+    };
+
+    // 1. Load from catalog
+    const loadedSpec = await loadCatalogEntrySpec(originCatalog, entry, {
+      fetchImpl: makeBakedFetch(),
+    });
+    expect(loadedSpec.assets?.urdf).toBe('https://studio.ribcage.dev/catalog/urdf/turtlebot4.urdf');
+    expect(loadedSpec.assets?.urdf_meshes?.['package://turtlebot4_description/meshes/shell.stl']).toBe(
+      `${mediaBase}/turtlebot4_description/meshes/shell.stl`,
+    );
+    expect(loadedSpec.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+
+    // 2. Export `.rig.json` — restores portable relative `urdf_url` and preserves `extra_raw_bases`
+    const exportedSpec = prepareRigSpecForExport(loadedSpec);
+    const exportedJson = serializeRigSpecJson(loadedSpec);
+    expect(exportedSpec.assets?.glb).toBeUndefined();
+    expect(exportedSpec.assets?.urdf).toBe('urdf/turtlebot4.urdf');
+    expect(exportedSpec.urdf_source?.urdf_url).toBe('urdf/turtlebot4.urdf');
+    expect(exportedSpec.assets?.urdf_source?.urdf_url).toBe('urdf/turtlebot4.urdf');
+    expect(exportedSpec.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+    expect(exportedSpec.assets?.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+    expect(exportedJson).not.toContain('urdf-mem://');
+    expect(exportedJson).not.toContain('https://studio.ribcage.dev');
+
+    // Re-parsing exported JSON with a new baseUrl preserves `extra_raw_bases` and resolves `urdf_url`
+    const reparsed = parseRigSpecJson(exportedJson, 'http://localhost:5173/catalog/catalog.json');
+    expect(reparsed.urdf_source?.urdf_url).toBe('http://localhost:5173/catalog/urdf/turtlebot4.urdf');
+    expect(reparsed.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+
+    // 3. Persist to localStorage on origin A and restore + re-hydrate on origin B (different port)
+    expect(
+      savePersistedRigBuild(loadedSpec, {
+        baseUrl: 'https://studio.ribcage.dev/catalog/catalog.json',
+      }),
+    ).toBe(true);
+    clearInMemoryRigModel();
+    clearInMemoryUrdfXml();
+
+    const restored = loadPersistedRigBuild({
+      baseUrl: 'http://127.0.0.1:4173/catalog/catalog.json',
+    });
+    expect(restored.status).toBe('ok');
+    if (restored.status === 'ok') {
+      expect(restored.build.spec.urdf_source?.urdf_url).toBe(
+        'http://127.0.0.1:4173/catalog/urdf/turtlebot4.urdf',
+      );
+      expect(restored.build.spec.urdf_source?.extra_raw_bases).toEqual({
+        irobot_create_description: create3Base,
+      });
+
+      const rehydrated = await rehydratePersistedRigSpec(restored.build.spec, {
+        catalog: {
+          source: 'static',
+          baseUrl: 'http://127.0.0.1:4173/catalog/catalog.json',
+          entries: [],
+        },
+        fetchImpl: makeBakedFetch(),
+      });
+      expect(rehydrated.warnings).toEqual([]);
+      expect(rehydrated.rehydratedCount).toBe(1);
+      expect(rehydrated.spec.urdf_source?.extra_raw_bases).toEqual({
+        irobot_create_description: create3Base,
+      });
+      expect(getInMemoryRigModel(rehydrated.spec.assets!.glb!)).toBeInstanceOf(THREE.Object3D);
+    }
+
+    // 4. Standalone RibcageRigViewer re-hydrates exported `.rig.json` with relative `urdf_url` + `baseUrl`
+    clearInMemoryRigModel();
+    clearInMemoryUrdfXml();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const viewer = new RibcageRigViewer(el, {
+      spec: exportedJson,
+      baseUrl: 'http://localhost:5173/catalog/catalog.json',
+      fetchImpl: makeBakedFetch(),
+    });
+    await flushAsync(20);
+
+    const vInternal = viewer as unknown as {
+      spec: RigSpec | null;
+      rootVisual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> } | null;
+    };
+    expect(el.querySelector('.rc-viewer-status.is-error')).toBeNull();
+    expect(vInternal.rootVisual).not.toBeNull();
+    expect(vInternal.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(vInternal.rootVisual!.linkTransforms.has('shell_link')).toBe(true);
+    expect(vInternal.spec?.urdf_source?.extra_raw_bases).toEqual({
+      irobot_create_description: create3Base,
+    });
+    expect(fetchedUrls).toContain('http://localhost:5173/catalog/urdf/turtlebot4.urdf');
+    expect(fetchedUrls).toContain(`${create3Base}/meshes/body_visual.stl`);
+    expect(fetchedUrls).toContain(`${mediaBase}/turtlebot4_description/meshes/shell.stl`);
+
+    viewer.destroy();
+    el.remove();
   });
 });

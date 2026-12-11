@@ -578,6 +578,14 @@
         "urdf_url": {
           "type": "string",
           "minLength": 1
+        },
+        "extra_raw_bases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Optional mapping from secondary ROS package names (e.g. `irobot_create_description`) to their pinned upstream raw base URLs."
         }
       }
     }

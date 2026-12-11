@@ -9,6 +9,7 @@ import {
   type JoinedUrdfResult,
   type MeshExportFormat,
 } from './urdfJoin';
+import { fetchWithGitHubLfsFallback, type FetchMeshBytesResult } from './urdfUrlUtils';
 
 // ==================== IEEE CRC-32 ====================
 
@@ -423,20 +424,19 @@ export async function bundleJoinedUrdfZip(
       throw new Error(`Cannot fetch mesh "${url}": fetch API is unavailable`);
     }
 
-    let response: Response;
+    let fetched: FetchMeshBytesResult;
     try {
-      response = await fetchFn(url);
+      fetched = await fetchWithGitHubLfsFallback(url, fetchFn);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(`Failed to fetch mesh "${url}": ${reason}`);
     }
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch mesh "${url}": HTTP ${response.status}`);
+    if (!fetched.ok || !fetched.bytes) {
+      throw new Error(`Failed to fetch mesh "${fetched.url}": HTTP ${fetched.status}`);
     }
 
-    const buf = await response.arrayBuffer();
-    fetchedByUrl.set(url, new Uint8Array(buf));
+    fetchedByUrl.set(url, fetched.bytes);
   }
 
   // 2. Convert GLB-only meshes to binary STL when exporting in `stl` mode

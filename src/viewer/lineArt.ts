@@ -737,6 +737,8 @@ export interface BuildLineArtOptions {
   uniformColor?: boolean;
   /** Initial 3D rendering style (defaults to `'shaded'`). */
   renderStyle?: RigRenderStyle;
+  /** Optional base URL for resolving relative baked URDF paths during re-hydration. */
+  baseUrl?: string;
   /** Optional fetch implementation for on-demand remote URDF re-hydration. */
   fetchImpl?: typeof fetch;
   /** Whether to re-hydrate missing/unregistered remote URDFs on demand (default `true`). */
@@ -841,6 +843,7 @@ export async function buildLineArtRigVisual(
   if (options?.rehydrateRemoteUrdf !== false && specNeedsRemoteUrdfHydration(spec)) {
     try {
       const hydrated = await loadRemoteUrdfForSpec(spec, {
+        baseUrl: options?.baseUrl,
         fetchImpl: options?.fetchImpl,
       });
       if (hydrated?.assets?.glb) {

@@ -8,6 +8,7 @@ import {
 import { prepareRigSpecForExport, resolveAssetUrl, validateRigSpec } from '../spec/loader';
 import { synthesizeUrdfSourceFromUrl } from '../spec/remoteUrdfHydration';
 import type { CatalogUrdfSource, RigAssets, RigSpec } from '../spec/types';
+import { cloneUrdfSource, resolveUrdfUrl } from '../spec/urdfUrlUtils';
 import {
   type CatalogEntry,
   type CatalogLoadProgressCallback,
@@ -161,7 +162,11 @@ function cloneAndRelativizeAssets(
   if (urdfManifest) out.urdf_manifest = relativizeAssetPathAgainstBase(urdfManifest, baseDir);
 
   const urdfSource = source.urdf_source ?? originalAssets?.urdf_source;
-  if (urdfSource) out.urdf_source = { ...urdfSource };
+  if (urdfSource) {
+    const cloned = cloneUrdfSource(urdfSource);
+    cloned.urdf_url = relativizeAssetPathAgainstBase(cloned.urdf_url, baseDir);
+    out.urdf_source = cloned;
+  }
 
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -192,8 +197,11 @@ function mergePreparedSpecForPersistence(
   if (!next.python_attr && original.python_attr) {
     next.python_attr = original.python_attr;
   }
-  if (!next.urdf_source && original.urdf_source) {
-    next.urdf_source = { ...original.urdf_source };
+  const topUrdfSource = next.urdf_source ?? original.urdf_source;
+  if (topUrdfSource) {
+    const cloned = cloneUrdfSource(topUrdfSource);
+    cloned.urdf_url = relativizeAssetPathAgainstBase(cloned.urdf_url, baseDir);
+    next.urdf_source = cloned;
   }
   return next;
 }
@@ -239,7 +247,30 @@ function normalizeRawSpecAssetsForBase(raw: unknown, baseDir: URL | null): unkno
       }
       assets.urdf_meshes = nextMeshes;
     }
+    if (
+      typeof assets.urdf_source === 'object' &&
+      assets.urdf_source !== null &&
+      !Array.isArray(assets.urdf_source)
+    ) {
+      const src = { ...(assets.urdf_source as Record<string, unknown>) };
+      if (typeof src.urdf_url === 'string') {
+        src.urdf_url = normalizeRelativeAssetForBase(src.urdf_url, baseDir);
+      }
+      assets.urdf_source = src;
+    }
     cloned.assets = assets;
+  }
+
+  if (
+    typeof obj.urdf_source === 'object' &&
+    obj.urdf_source !== null &&
+    !Array.isArray(obj.urdf_source)
+  ) {
+    const src = { ...(obj.urdf_source as Record<string, unknown>) };
+    if (typeof src.urdf_url === 'string') {
+      src.urdf_url = normalizeRelativeAssetForBase(src.urdf_url, baseDir);
+    }
+    cloned.urdf_source = src;
   }
 
   if (Array.isArray(obj.mounts)) {
@@ -420,8 +451,13 @@ function findMatchingCatalogEntry(
     rig.assets?.urdf?.trim() ||
     '';
   if (urdfUrl) {
+    const resolvedUrdfUrl = resolveUrdfUrl(urdfUrl, catalog.baseUrl);
     const byUrl = catalog.entries.find(
-      (e) => e.urdf_source?.urdf_url === urdfUrl || e.urdf === urdfUrl,
+      (e) =>
+        e.urdf_source?.urdf_url === urdfUrl ||
+        e.urdf_source?.urdf_url === resolvedUrdfUrl ||
+        e.urdf === urdfUrl ||
+        e.urdf === resolvedUrdfUrl,
     );
     if (byUrl) return byUrl;
   }
@@ -489,9 +525,11 @@ function mergeRehydratedNode(original: RigSpec, fresh: RigSpec): RigSpec {
     mergedAssets.glb = fresh.assets.glb;
   }
   if (original.assets?.urdf_source || original.urdf_source) {
-    mergedAssets.urdf_source = {
-      ...(original.assets?.urdf_source ?? original.urdf_source)!,
-    };
+    mergedAssets.urdf_source = cloneUrdfSource(
+      (original.assets?.urdf_source ?? original.urdf_source)!,
+    );
+  } else if (fresh.assets?.urdf_source || fresh.urdf_source) {
+    mergedAssets.urdf_source = cloneUrdfSource((fresh.assets?.urdf_source ?? fresh.urdf_source)!);
   }
 
   return {
@@ -499,7 +537,11 @@ function mergeRehydratedNode(original: RigSpec, fresh: RigSpec): RigSpec {
     root_link: original.root_link || fresh.root_link,
     links: original.links && original.links.length > 0 ? original.links : fresh.links,
     python_attr: original.python_attr ?? fresh.python_attr,
-    urdf_source: original.urdf_source ?? fresh.urdf_source,
+    urdf_source: original.urdf_source
+      ? cloneUrdfSource(original.urdf_source)
+      : fresh.urdf_source
+        ? cloneUrdfSource(fresh.urdf_source)
+        : undefined,
     assets: Object.keys(mergedAssets).length > 0 ? mergedAssets : original.assets,
   };
 }
@@ -529,7 +571,8 @@ export async function rehydratePersistedRigSpec(
     matchedEntry: CatalogEntry | null,
     onProgress?: CatalogLoadProgressCallback,
   ): Promise<RigSpec> => {
-    const cacheKey = `${matchedEntry?.id ?? extractEphemeralSlug(rig.assets?.glb ?? '')}:${source.urdf_url}`;
+    const resolvedSourceUrl = resolveUrdfUrl(source.urdf_url, options.catalog?.baseUrl);
+    const cacheKey = `${matchedEntry?.id ?? extractEphemeralSlug(rig.assets?.glb ?? '')}:${resolvedSourceUrl}`;
     const existing = directCache.get(cacheKey);
     if (existing) {
       return existing.then((s) => structuredClone(s));
@@ -549,6 +592,7 @@ export async function rehydratePersistedRigSpec(
           : undefined);
       const res = await loadRemoteUrdfRig({
         source,
+        baseUrl: options.catalog?.baseUrl,
         entry: entryHint,
         fetchImpl: options.fetchImpl,
         onProgress,

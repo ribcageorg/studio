@@ -481,6 +481,7 @@ export class RibcageRigViewer {
       });
       if (this.destroyed || gen !== this.loadGeneration) return;
       const hydratedSpec = await rehydrateRemoteUrdfSpecTree(loaded.spec, {
+        baseUrl: this.options.baseUrl,
         fetchImpl: this.options.fetchImpl,
         onProgress: (rigName, loadedCount, totalCount, label) => {
           if (this.destroyed || gen !== this.loadGeneration) return;

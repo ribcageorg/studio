@@ -1500,4 +1500,157 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       expect(zipFiles.has(`${joined.robotName}/${relPath}`)).toBe(true);
     }
   });
+
+  it('exports Joined URDF (.urdf & .zip) with GitHub LFS fallback, package:///, package://../, and baked relative urdf_url + extra_raw_bases (#422)', async () => {
+    const makeTriStl = (tag: number): Uint8Array<ArrayBuffer> => {
+      const buf = new ArrayBuffer(134);
+      const view = new DataView(buf);
+      view.setUint8(0, tag);
+      view.setUint32(80, 1, true);
+      view.setFloat32(84, 0, true);
+      view.setFloat32(88, 0, true);
+      view.setFloat32(92, 1, true);
+      view.setFloat32(96, 0, true);
+      view.setFloat32(100, 0, true);
+      view.setFloat32(104, 0, true);
+      view.setFloat32(108, 0.3, true);
+      view.setFloat32(112, 0, true);
+      view.setFloat32(116, 0, true);
+      view.setFloat32(120, 0, true);
+      view.setFloat32(124, 0.3, true);
+      view.setFloat32(128, 0.25, true);
+      return new Uint8Array(buf);
+    };
+
+    const lfsPointerText =
+      'version https://git-lfs.github.com/spec/v1\n' +
+      'oid sha256:9999999999999999999999999999999999999999999999999999999999999999\n' +
+      'size 134\n';
+    const realLfsMeshBytes = makeTriStl(0x4c);
+    const secondaryMeshBytes = makeTriStl(0x53);
+    const duckFootBytes = makeTriStl(0x44);
+    const bhlPelvisBytes = makeTriStl(0x42);
+
+    const rawBase =
+      'https://raw.githubusercontent.com/turtlebot/turtlebot4/dddddddddddddddddddddddddddddddddddddddd';
+    const mediaBase =
+      'https://media.githubusercontent.com/media/turtlebot/turtlebot4/dddddddddddddddddddddddddddddddddddddddd';
+    const extraBase =
+      'https://raw.githubusercontent.com/iRobotEducation/create3_sim/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/irobot_create_common/irobot_create_description';
+
+    const bakedUrdfAbsUrl = `${REAL_CATALOG_ORIGIN}/catalog/urdf/turtlebot4_baked.urdf`;
+    const lfsShellRawUrl = `${rawBase}/turtlebot4_description/meshes/shell_lfs.stl`;
+    const lfsShellMediaUrl = `${mediaBase}/turtlebot4_description/meshes/shell_lfs.stl`;
+    const create3BodyUrl = `${extraBase}/meshes/create3_body.stl`;
+    const duckFootUrl = `${rawBase}/turtlebot4_description/urdf/assets/foot.stl`;
+    const bhlPelvisUrl = `${rawBase}/turtlebot4_description/meshes/pelvis.stl`;
+
+    const bakedUrdfXml = `<?xml version="1.0"?>
+<robot name="turtlebot4_baked">
+  <link name="base_link">
+    <visual><geometry><mesh filename="package://irobot_create_description/meshes/create3_body.stl"/></geometry></visual>
+  </link>
+  <link name="shell_link">
+    <visual><geometry><mesh filename="package://turtlebot4_description/meshes/shell_lfs.stl"/></geometry></visual>
+  </link>
+  <link name="foot_link">
+    <visual><geometry><mesh filename="package:///assets/foot.stl"/></geometry></visual>
+  </link>
+  <link name="pelvis_link">
+    <visual><geometry><mesh filename="package://../meshes/pelvis.stl"/></geometry></visual>
+  </link>
+  <joint name="shell_joint" type="fixed"><parent link="base_link"/><child link="shell_link"/><origin xyz="0 0 0.1" rpy="0 0 0"/></joint>
+  <joint name="foot_joint" type="fixed"><parent link="base_link"/><child link="foot_link"/><origin xyz="0 0 -0.05" rpy="0 0 0"/></joint>
+  <joint name="pelvis_joint" type="fixed"><parent link="shell_link"/><child link="pelvis_link"/><origin xyz="0 0 0.2" rpy="0 0 0"/></joint>
+</robot>`;
+
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchedUrls.push(url);
+      if (url === bakedUrdfAbsUrl) {
+        return new Response(bakedUrdfXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      if (url === lfsShellRawUrl) {
+        return new Response(lfsPointerText, { status: 200, headers: { 'content-type': 'text/plain' } });
+      }
+      if (url === lfsShellMediaUrl) {
+        return new Response(realLfsMeshBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+      }
+      if (url === create3BodyUrl) {
+        return new Response(secondaryMeshBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+      }
+      if (url === duckFootUrl) {
+        return new Response(duckFootBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+      }
+      if (url === bhlPelvisUrl) {
+        return new Response(bhlPelvisBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const catalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+      entries: [],
+    };
+
+    // Spec with ONLY relative `urdf_source.urdf_url` + `extra_raw_bases` (no pre-populated `assets.urdf_meshes`!)
+    // so `composeJoinedUrdfForSpec` resolves all 4 mesh schemes directly from `urdf_source`
+    // and `bundleJoinedUrdfZip` exercises GitHub LFS fallback directly on `lfsShellRawUrl`.
+    const spec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'turtlebot4_baked',
+      root_link: 'base_link',
+      base: { kind: 'catalog', robot: 'turtlebot4' },
+      frames: [],
+      mounts: [],
+      urdf_source: {
+        host: 'github.com',
+        repo: 'turtlebot/turtlebot4',
+        commit: 'dddddddddddddddddddddddddddddddddddddddd',
+        package_dir: 'turtlebot4_description',
+        urdf_path: 'turtlebot4_description/urdf/turtlebot4.urdf',
+        raw_base_url: rawBase,
+        urdf_url: 'urdf/turtlebot4_baked.urdf',
+        extra_raw_bases: {
+          irobot_create_description: extraBase,
+        },
+      },
+    };
+
+    const joined = await composeJoinedUrdfForSpec(spec, { catalog, fetchImpl: mockFetch });
+    expect(joined.summary.synthesizedRigs).toEqual([]);
+    const urls = joined.meshes.map((m) => m.url);
+    expect(urls).toContain(create3BodyUrl);
+    expect(urls).toContain(lfsShellRawUrl);
+    expect(urls).toContain(duckFootUrl);
+    expect(urls).toContain(bhlPelvisUrl);
+
+    const bundled = await bundleJoinedUrdfZip(joined, {
+      format: 'stl',
+      fetchImpl: mockFetch,
+      compression: 'store',
+    });
+
+    // Verify LFS pointer triggered media.githubusercontent.com retry inside bundleJoinedUrdfZip
+    expect(fetchedUrls).toContain(lfsShellRawUrl);
+    expect(fetchedUrls).toContain(lfsShellMediaUrl);
+
+    const zipFiles = readAndVerifyZipArchive(bundled.zipBytes);
+    const lfsMeshRef = joined.meshes.find((m) => m.url === lfsShellRawUrl)!;
+    const bundledLfsBytes = zipFiles.get(`${joined.robotName}/${lfsMeshRef.archivePath}`)!;
+    expect(bundledLfsBytes).toEqual(realLfsMeshBytes);
+    // Must NOT be the 130-byte LFS pointer text
+    expect(new TextDecoder().decode(bundledLfsBytes)).not.toContain('git-lfs.github.com/spec/v1');
+
+    const secondaryRef = joined.meshes.find((m) => m.url === create3BodyUrl)!;
+    expect(zipFiles.get(`${joined.robotName}/${secondaryRef.archivePath}`)).toEqual(
+      secondaryMeshBytes,
+    );
+    const duckRef = joined.meshes.find((m) => m.url === duckFootUrl)!;
+    expect(zipFiles.get(`${joined.robotName}/${duckRef.archivePath}`)).toEqual(duckFootBytes);
+    const bhlRef = joined.meshes.find((m) => m.url === bhlPelvisUrl)!;
+    expect(zipFiles.get(`${joined.robotName}/${bhlRef.archivePath}`)).toEqual(bhlPelvisBytes);
+  });
 });

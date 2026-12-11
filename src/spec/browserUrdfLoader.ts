@@ -16,6 +16,7 @@ import {
   registerInMemoryRigModel,
   registerInMemoryUrdfXml,
 } from './inMemoryRigRegistry';
+import { registerResolvedAssetOriginalPath } from './loader';
 import type {
   CatalogUrdfSource,
   JointType,
@@ -26,18 +27,47 @@ import type {
   Vec3,
 } from './types';
 import { parseUrdfXml, type XmlElement } from './urdfJoin';
+import {
+  buildCandidateMeshUrls,
+  cloneUrdfSource,
+  fetchWithGitHubLfsFallback,
+  GITHUB_LFS_POINTER_MAX_BYTES,
+  GITHUB_LFS_POINTER_PREFIX,
+  isGitHubLfsPointerBytes,
+  joinRawUrl,
+  normalizePosixRel,
+  posixBasename,
+  resolveCandidateRepoPathsForMesh,
+  resolveGitHubLfsUrl,
+  resolveUrdfUrl,
+  type FetchMeshBytesResult,
+  type MeshPathResolutionSource,
+} from './urdfUrlUtils';
 
 export {
+  buildCandidateMeshUrls,
   clearInMemoryRigModel,
   clearInMemoryUrdfXml,
   cloneInMemoryRigModel,
+  cloneUrdfSource,
+  fetchWithGitHubLfsFallback,
   getInMemoryRigModel,
   getInMemoryUrdfXml,
+  GITHUB_LFS_POINTER_MAX_BYTES,
+  GITHUB_LFS_POINTER_PREFIX,
   IN_MEMORY_GLB_SCHEME,
+  isGitHubLfsPointerBytes,
   isInMemoryGlbUri,
+  joinRawUrl,
   makeInMemoryGlbUri,
+  normalizePosixRel,
   registerInMemoryRigModel,
   registerInMemoryUrdfXml,
+  resolveCandidateRepoPathsForMesh,
+  resolveGitHubLfsUrl,
+  resolveUrdfUrl,
+  type FetchMeshBytesResult,
+  type MeshPathResolutionSource,
 };
 
 const RAD2DEG = 180 / Math.PI;
@@ -45,203 +75,9 @@ const DEFAULT_MESH_CONCURRENCY = 6;
 const TRANSPARENT_1X1_GIF_DATA_URI =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-// ==================== POSIX PATH & REMOTE URL RESOLUTION ====================
-
-function posixDirname(p: string): string {
-  const trimmed = p.replace(/\/+$/, '');
-  const idx = trimmed.lastIndexOf('/');
-  return idx < 0 ? '' : trimmed.slice(0, idx);
-}
-
-function posixBasename(p: string): string {
-  const trimmed = p.replace(/\/+$/, '');
-  const idx = trimmed.lastIndexOf('/');
-  return idx < 0 ? trimmed : trimmed.slice(idx + 1);
-}
-
-/**
- * Normalizes a repository-relative POSIX path, rejecting paths that escape repo root.
- * Mirrors `ribcage.urdf_fetch._normalize_posix_rel`.
- */
-export function normalizePosixRel(pathStr: string): string {
-  const cleaned = pathStr.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!cleaned || cleaned === '.') return '';
-
-  const parts = cleaned.split('/');
-  const stack: string[] = [];
-  for (const part of parts) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (stack.length === 0) {
-        throw new Error(`Refusing path escaping repository root: ${JSON.stringify(pathStr)}`);
-      }
-      stack.pop();
-    } else {
-      stack.push(part);
-    }
-  }
-  return stack.join('/');
-}
-
-/**
- * Joins a repository-relative path onto a raw base URL (GitHub/Codeberg),
- * URI-encoding each path segment safely. Mirrors `ribcage.urdf_fetch._join_raw_url`.
- */
-export function joinRawUrl(rawBaseUrl: string, relPath: string): string {
-  const trimmedBase = rawBaseUrl.replace(/\/+$/, '');
-  const trimmedRel = relPath.replace(/^\/+/, '');
-  if (!trimmedRel) return trimmedBase;
-  const encoded = trimmedRel
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-  return `${trimmedBase}/${encoded}`;
-}
-
-export type MeshPathResolutionSource = Pick<
-  CatalogUrdfSource,
-  'raw_base_url' | 'package_dir' | 'urdf_path'
->;
-
-/**
- * Resolves ordered candidate repository-relative paths for a URDF `<mesh filename="..."/>`.
- * Mirrors `ribcage.urdf_fetch._candidate_repo_paths_for_mesh` (lines 454-535).
- */
-export function resolveCandidateRepoPathsForMesh(
-  rawFilename: string,
-  source: Pick<CatalogUrdfSource, 'package_dir' | 'urdf_path'>,
-): string[] {
-  const trimmed = rawFilename.trim();
-  if (!trimmed) return [];
-
-  let urdfRel = '';
-  try {
-    urdfRel = normalizePosixRel(source.urdf_path || '');
-  } catch {
-    urdfRel = '';
-  }
-  const urdfDir = posixDirname(urdfRel);
-
-  let packageDir = '';
-  try {
-    packageDir = normalizePosixRel(source.package_dir || '');
-  } catch {
-    packageDir = '';
-  }
-
-  const candidates: string[] = [];
-  const addCandidate = (repoRel: string): void => {
-    try {
-      const norm = normalizePosixRel(repoRel);
-      if (norm && !candidates.includes(norm)) {
-        candidates.push(norm);
-      }
-    } catch {
-      // Ignore candidates that escape repo root
-    }
-  };
-
-  if (trimmed.startsWith('package://')) {
-    const rest = trimmed.slice('package://'.length);
-    const slashIdx = rest.indexOf('/');
-    if (slashIdx <= 0 || slashIdx === rest.length - 1) {
-      return [];
-    }
-    const pkg = rest.slice(0, slashIdx);
-    const relRaw = rest.slice(slashIdx + 1);
-    let rel: string;
-    try {
-      rel = normalizePosixRel(relRaw);
-    } catch {
-      return [];
-    }
-    if (!rel) return [];
-
-    if (packageDir) {
-      // Case A: `<rel>` already includes `package_dir` (e.g. example-robot-data).
-      if (rel === packageDir || rel.startsWith(`${packageDir}/`)) {
-        addCandidate(rel);
-      }
-      // Case B: `<pkg>` matches basename of `package_dir`.
-      if (posixBasename(packageDir) === pkg) {
-        addCandidate(`${packageDir}/${rel}`);
-      }
-      // Case C: `<pkg>` matches an ancestor component of `package_dir`.
-      let cur = packageDir;
-      while (cur) {
-        if (posixBasename(cur) === pkg) {
-          addCandidate(`${cur}/${rel}`);
-        }
-        const parent = posixDirname(cur);
-        if (parent === cur) break;
-        cur = parent;
-      }
-      // Case D: Fallback inside `package_dir`, sibling of `package_dir`, `<pkg>/`, repo root.
-      addCandidate(`${packageDir}/${rel}`);
-      const pkgParent = posixDirname(packageDir);
-      if (pkgParent) {
-        addCandidate(`${pkgParent}/${pkg}/${rel}`);
-      }
-      addCandidate(`${pkg}/${rel}`);
-      addCandidate(rel);
-    } else {
-      // Walk ancestors of `urdf_dir` to find matching `<pkg>` directory.
-      let cur = urdfDir;
-      while (cur) {
-        if (posixBasename(cur) === pkg) {
-          addCandidate(`${cur}/${rel}`);
-        }
-        const parent = posixDirname(cur);
-        if (parent === cur) break;
-        cur = parent;
-      }
-      // Repo root itself, then `<pkg>/`, then parent of `urdf_dir`, then `urdf_dir`.
-      addCandidate(rel);
-      addCandidate(`${pkg}/${rel}`);
-      if (urdfDir) {
-        const urdfParent = posixDirname(urdfDir);
-        if (urdfParent) {
-          addCandidate(`${urdfParent}/${rel}`);
-          addCandidate(`${urdfParent}/${pkg}/${rel}`);
-        }
-        addCandidate(`${urdfDir}/${rel}`);
-      }
-    }
-
-    return candidates;
-  }
-
-  if (/^(file:\/\/|https?:\/\/|\/)/i.test(trimmed)) {
-    return [];
-  }
-
-  const joined = urdfDir ? `${urdfDir}/${trimmed}` : trimmed;
-  addCandidate(joined);
-  // Secondary fallback when `package_dir` is set and relative path doesn't traverse upwards
-  if (packageDir && !trimmed.startsWith('..')) {
-    addCandidate(`${packageDir}/${trimmed}`);
-  }
-  return candidates;
-}
-
-/**
- * Returns ordered candidate HTTPS URLs for a URDF `<mesh filename="..."/>`.
- */
-export function buildCandidateMeshUrls(
-  rawFilename: string,
-  source: MeshPathResolutionSource,
-): string[] {
-  const trimmed = rawFilename.trim();
-  if (!trimmed) return [];
-  if (/^https?:\/\//i.test(trimmed)) {
-    return [trimmed];
-  }
-  if (/^(file:\/\/|\/)/i.test(trimmed)) {
-    return [];
-  }
-  const repoPaths = resolveCandidateRepoPathsForMesh(trimmed, source);
-  return repoPaths.map((rel) => joinRawUrl(source.raw_base_url, rel));
-}
+// POSIX path, remote URL, extra_raw_bases, and GitHub LFS helpers live in `./urdfUrlUtils`
+// and are re-exported above so `urdfJoin.ts`, `zipWriter.ts`, and `loader.ts` can share them
+// without circular module dependencies.
 
 // ==================== URDF PARSING & ROS Z-UP KINEMATIC FK ====================
 
@@ -954,17 +790,20 @@ async function fetchAndParseMeshWithCandidates(
   let lastError = `Failed to fetch mesh "${rawFilename}"`;
   for (const url of candidates) {
     try {
-      const res = await fetchFn(url);
-      if (!res.ok) {
-        lastError = `HTTP ${res.status} fetching "${url}"`;
+      const fetched = await fetchWithGitHubLfsFallback(url, fetchFn);
+      if (!fetched.ok || !fetched.bytes) {
+        lastError = `HTTP ${fetched.status} fetching "${fetched.url}"`;
         continue;
       }
-      const rawBuf = await res.arrayBuffer();
-      const objectRos = parseMeshPayloadToRosZUp(rawBuf, url);
+      const rawBuf = fetched.bytes.buffer.slice(
+        fetched.bytes.byteOffset,
+        fetched.bytes.byteOffset + fetched.bytes.byteLength,
+      ) as ArrayBuffer;
+      const objectRos = parseMeshPayloadToRosZUp(rawBuf, fetched.url);
       return {
         entry: {
           rawFilename,
-          winningUrl: res.url || url,
+          winningUrl: fetched.url,
           objectRos,
         },
       };
@@ -980,6 +819,7 @@ async function fetchAndParseMeshWithCandidates(
 
 export interface LoadRemoteUrdfOptions {
   source: CatalogUrdfSource;
+  baseUrl?: string;
   entry?: Partial<Pick<CatalogEntry, 'id' | 'title' | 'python_attr' | 'source_hash'>>;
   fetchImpl?: typeof fetch;
   concurrency?: number;
@@ -1074,8 +914,16 @@ export async function loadRemoteUrdfRig(
   const warnings: string[] = [];
 
   // 1. Fetch URDF XML (check in-memory cache first if already loaded)
-  const urdfUrl = source.urdf_url.trim();
-  let urdfXml = getInMemoryUrdfXml(urdfUrl);
+  const rawUrdfUrl = source.urdf_url.trim();
+  const urdfUrl = resolveUrdfUrl(rawUrdfUrl, options.baseUrl);
+  if (urdfUrl !== rawUrdfUrl) {
+    registerResolvedAssetOriginalPath(urdfUrl, rawUrdfUrl);
+  }
+  const resolvedSource: CatalogUrdfSource = {
+    ...cloneUrdfSource(source),
+    urdf_url: urdfUrl,
+  };
+  let urdfXml = getInMemoryUrdfXml(urdfUrl) ?? (urdfUrl !== rawUrdfUrl ? getInMemoryUrdfXml(rawUrdfUrl) : undefined);
   if (!urdfXml) {
     const res = await fetchFn(urdfUrl, {
       headers: { Accept: 'application/xml, text/xml, text/plain, */*' },
@@ -1089,6 +937,9 @@ export async function loadRemoteUrdfRig(
   // 2. Parse URDF XML & compute ROS Z-up FK
   const parsed = parseBrowserUrdfXml(urdfXml);
   registerInMemoryUrdfXml(urdfUrl, urdfXml);
+  if (urdfUrl !== rawUrdfUrl) {
+    registerInMemoryUrdfXml(rawUrdfUrl, urdfXml);
+  }
 
   // 3. Collect unique visual mesh filenames
   const uniqueVisualMeshes: string[] = [];
@@ -1285,7 +1136,7 @@ export async function loadRemoteUrdfRig(
     drivers: {},
     links: [...parsed.orderedLinks],
     ...(pyAttr ? { python_attr: pyAttr } : {}),
-    urdf_source: { ...source },
+    urdf_source: cloneUrdfSource(resolvedSource),
     assets: {
       glb: glbUri,
       coordinate_system: 'gltf_y_up',
@@ -1295,7 +1146,7 @@ export async function loadRemoteUrdfRig(
       bounds,
       urdf: urdfUrl,
       urdf_meshes: { ...urdfMeshes },
-      urdf_source: { ...source },
+      urdf_source: cloneUrdfSource(resolvedSource),
     },
   };
 

@@ -3,6 +3,7 @@ import { getInMemoryUrdfXml, isInMemoryGlbUri } from './inMemoryRigRegistry';
 import { resolveAssetUrl } from './loader';
 import type {
   AssetCoordinateSystem,
+  CatalogUrdfSource,
   JointSpec,
   PrimitiveBodySpec,
   PrimitiveShapeSpec,
@@ -10,6 +11,7 @@ import type {
   UrdfManifest,
   Vec3,
 } from './types';
+import { buildCandidateMeshUrls, cloneUrdfSource, resolveUrdfUrl } from './urdfUrlUtils';
 import {
   resolveCatalogEntryUrdfAssets,
   type CatalogEntry,
@@ -414,8 +416,8 @@ function resolveMeshUrlFromMap(
     if (meshes[stripped]) {
       return meshes[stripped]!;
     }
-    // Strip package://<pkg>/ prefix if present
-    const pkgMatch = /^package:\/\/[^/]+\/(.+)$/i.exec(rawFilename);
+    // Strip package://<pkg>/ (or package:/// and package://../) prefix if present
+    const pkgMatch = /^package:\/\/[^/]*\/(.+)$/i.exec(rawFilename);
     if (pkgMatch?.[1]) {
       const sub = pkgMatch[1];
       if (meshes[sub]) return meshes[sub]!;
@@ -1400,14 +1402,14 @@ function findMatchingCatalogEntry(
     const byHash = catalog.entries.find(
       (e) =>
         e.source_hash === rigSpec.assets?.source_hash &&
-        (e.urdf || e.urdf_manifest || e.urdf_meshes),
+        (e.urdf || e.urdf_manifest || e.urdf_meshes || e.urdf_source),
     );
     if (byHash) return byHash;
   }
 
   for (const id of candidates) {
     const prefixed = catalog.entries.find(
-      (e) => e.id.startsWith(`${id}_`) && (e.urdf || e.urdf_manifest || e.urdf_meshes),
+      (e) => e.id.startsWith(`${id}_`) && (e.urdf || e.urdf_manifest || e.urdf_meshes || e.urdf_source),
     );
     if (prefixed) {
       return prefixed;
@@ -1425,6 +1427,16 @@ function isValidUrdfManifest(raw: unknown): raw is UrdfManifest {
     return false;
   }
   return Object.values(rec.meshes).every((v) => typeof v === 'string');
+}
+
+function collectUrdfMeshFilenames(el: XmlElement, out: Set<string>): void {
+  if (el.tag === 'mesh') {
+    const filename = el.attrs.filename?.trim();
+    if (filename) out.add(filename);
+  }
+  for (const child of el.children) {
+    collectUrdfMeshFilenames(child, out);
+  }
 }
 
 /**
@@ -1516,20 +1528,29 @@ export async function composeJoinedUrdfForSpec(
 
   await Promise.all(
     rigNodes.map(async ({ rig, pathKey }) => {
+      let urdfSource: CatalogUrdfSource | undefined =
+        rig.urdf_source ?? rig.assets?.urdf_source ?? undefined;
       let urdfUrl = rig.assets?.urdf;
       let meshes: Record<string, string> | undefined = rig.assets?.urdf_meshes
         ? { ...rig.assets.urdf_meshes }
         : undefined;
       let manifestUrl = rig.assets?.urdf_manifest;
 
-      if (!urdfUrl || !meshes) {
+      if (!urdfUrl || !meshes || !urdfSource) {
         const catEntry = findMatchingCatalogEntry(rig, catalog);
         if (catEntry) {
           const resolvedEntry = resolveCatalogEntryUrdfAssets(catEntry, catalog?.baseUrl);
           if (!urdfUrl && resolvedEntry.urdf) urdfUrl = resolvedEntry.urdf;
           if (!meshes && resolvedEntry.urdf_meshes) meshes = { ...resolvedEntry.urdf_meshes };
           if (!manifestUrl && resolvedEntry.urdf_manifest) manifestUrl = resolvedEntry.urdf_manifest;
+          if (!urdfSource && resolvedEntry.urdf_source) {
+            urdfSource = cloneUrdfSource(resolvedEntry.urdf_source);
+          }
         }
+      }
+
+      if (!urdfUrl && urdfSource?.urdf_url) {
+        urdfUrl = resolveUrdfUrl(urdfSource.urdf_url, catalog?.baseUrl);
       }
 
       if ((!urdfUrl || !meshes) && manifestUrl) {
@@ -1553,11 +1574,15 @@ export async function composeJoinedUrdfForSpec(
         const catEntry = findMatchingCatalogEntry(rig, catalog);
         if (catEntry) {
           const resolvedEntry = resolveCatalogEntryUrdfAssets(catEntry, catalog.baseUrl);
-          if (resolvedEntry.urdf && resolvedEntry.urdf !== urdfUrl) {
-            const catXml = await fetchUrdfXml(resolvedEntry.urdf);
+          const candidateEntryUrdf = resolvedEntry.urdf ?? resolvedEntry.urdf_source?.urdf_url;
+          if (candidateEntryUrdf && candidateEntryUrdf !== urdfUrl) {
+            const catXml = await fetchUrdfXml(candidateEntryUrdf);
             if (catXml) {
               xml = catXml;
-              urdfUrl = resolvedEntry.urdf;
+              urdfUrl = candidateEntryUrdf;
+              if (!urdfSource && resolvedEntry.urdf_source) {
+                urdfSource = cloneUrdfSource(resolvedEntry.urdf_source);
+              }
               if (resolvedEntry.urdf_meshes) {
                 meshes = { ...resolvedEntry.urdf_meshes };
               } else if (meshes && catalog.baseUrl) {
@@ -1581,7 +1606,7 @@ export async function composeJoinedUrdfForSpec(
           }
         }
         if (!xml && catalog.baseUrl) {
-          const rebasedUrdf = resolveAssetUrl(urdfUrl, catalog.baseUrl);
+          const rebasedUrdf = resolveUrdfUrl(urdfUrl, catalog.baseUrl);
           if (rebasedUrdf !== urdfUrl) {
             const rebasedXml = await fetchUrdfXml(rebasedUrdf);
             if (rebasedXml) {
@@ -1600,6 +1625,34 @@ export async function composeJoinedUrdfForSpec(
       }
 
       if (xml) {
+        if (urdfSource) {
+          try {
+            const parsedRoot = parseUrdfXml(xml);
+            const rawFilenames = new Set<string>();
+            collectUrdfMeshFilenames(parsedRoot, rawFilenames);
+            if (rawFilenames.size > 0) {
+              let augmentedMeshes = meshes;
+              for (const rawFilename of rawFilenames) {
+                if (
+                  augmentedMeshes &&
+                  resolveMeshUrlFromMap(rawFilename, augmentedMeshes) !== rawFilename
+                ) {
+                  continue;
+                }
+                const candidates = buildCandidateMeshUrls(rawFilename, urdfSource);
+                if (candidates.length > 0) {
+                  if (!augmentedMeshes) {
+                    augmentedMeshes = {};
+                  }
+                  augmentedMeshes[rawFilename] = candidates[0]!;
+                }
+              }
+              meshes = augmentedMeshes;
+            }
+          } catch {
+            // Non-fatal: joinRigSpecUrdf handles fallback if XML parsing fails
+          }
+        }
         sources.set(pathKey, {
           urdfXml: xml,
           meshes,

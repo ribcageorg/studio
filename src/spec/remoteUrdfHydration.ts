@@ -7,6 +7,7 @@ import {
   makeInMemoryGlbUri,
 } from './inMemoryRigRegistry';
 import type { CatalogUrdfSource, RigAssets, RigSpec } from './types';
+import { cloneUrdfSource, resolveUrdfUrl } from './urdfUrlUtils';
 
 export type RemoteUrdfHydrationProgressCallback = (
   rigName: string,
@@ -101,9 +102,11 @@ export function mergeHydratedUrdfSpec(original: RigSpec, fresh: RigSpec): RigSpe
     mergedAssets.glb = fresh.assets.glb;
   }
   if (original.assets?.urdf_source || original.urdf_source) {
-    mergedAssets.urdf_source = {
-      ...(original.assets?.urdf_source ?? original.urdf_source)!,
-    };
+    mergedAssets.urdf_source = cloneUrdfSource(
+      (original.assets?.urdf_source ?? original.urdf_source)!,
+    );
+  } else if (fresh.assets?.urdf_source || fresh.urdf_source) {
+    mergedAssets.urdf_source = cloneUrdfSource((fresh.assets?.urdf_source ?? fresh.urdf_source)!);
   }
 
   return {
@@ -111,7 +114,11 @@ export function mergeHydratedUrdfSpec(original: RigSpec, fresh: RigSpec): RigSpe
     root_link: original.root_link || fresh.root_link,
     links: original.links && original.links.length > 0 ? original.links : fresh.links,
     python_attr: original.python_attr ?? fresh.python_attr,
-    urdf_source: original.urdf_source ?? fresh.urdf_source,
+    urdf_source: original.urdf_source
+      ? cloneUrdfSource(original.urdf_source)
+      : fresh.urdf_source
+        ? cloneUrdfSource(fresh.urdf_source)
+        : undefined,
     assets: Object.keys(mergedAssets).length > 0 ? mergedAssets : original.assets,
   };
 }
@@ -119,6 +126,7 @@ export function mergeHydratedUrdfSpec(original: RigSpec, fresh: RigSpec): RigSpe
 export async function loadRemoteUrdfForSpec(
   spec: RigSpec,
   options?: {
+    baseUrl?: string;
     fetchImpl?: typeof fetch;
     onProgress?: (loaded: number, total: number, label: string) => void;
   },
@@ -131,6 +139,7 @@ export async function loadRemoteUrdfForSpec(
   const entryId = slug || spec.python_attr?.trim() || spec.name;
   const res = await loadRemoteUrdfRig({
     source,
+    baseUrl: options?.baseUrl,
     entry: {
       id: entryId,
       python_attr: spec.python_attr ?? undefined,
@@ -159,6 +168,7 @@ function treeNeedsAnyRemoteUrdfHydration(spec: RigSpec): boolean {
 export async function rehydrateRemoteUrdfSpecTree(
   spec: RigSpec,
   options?: {
+    baseUrl?: string;
     fetchImpl?: typeof fetch;
     onProgress?: RemoteUrdfHydrationProgressCallback;
   },
@@ -173,13 +183,15 @@ export async function rehydrateRemoteUrdfSpecTree(
     const source = resolveRemoteUrdfSourceForSpec(node);
     if (!source) return Promise.resolve(null);
     const slug = extractEphemeralGlbSlug(node.assets?.glb ?? '') || node.python_attr?.trim() || node.name;
-    const cacheKey = `${slug}:${source.urdf_url}`;
+    const resolvedUrdfUrl = resolveUrdfUrl(source.urdf_url, options?.baseUrl);
+    const cacheKey = `${slug}:${resolvedUrdfUrl}`;
     const existing = inflightCache.get(cacheKey);
     if (existing) {
       return existing.then((res) => (res ? structuredClone(res) : null));
     }
 
     const promise = loadRemoteUrdfForSpec(node, {
+      baseUrl: options?.baseUrl,
       fetchImpl: options?.fetchImpl,
       onProgress: options?.onProgress
         ? (loaded, total, label) => options.onProgress?.(node.name, loaded, total, label)

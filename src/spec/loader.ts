@@ -1,4 +1,5 @@
 import { isEphemeralInMemoryGlbUri } from './inMemoryRigRegistry';
+import { cloneUrdfSource, resolveUrdfUrl } from './urdfUrlUtils';
 import type {
   AssetCoordinateSystem,
   CatalogUrdfSource,
@@ -472,6 +473,25 @@ function parseRigBounds(raw: unknown, path: string): RigBoundsSpec | undefined {
 
 const resolvedAssetToOriginalPath = new Map<string, string>();
 
+/**
+ * Records an original relative/portable path for a resolved runtime asset URL
+ * so `prepareRigSpecForExport` can restore the portable path on `.rig.json` export.
+ */
+export function registerResolvedAssetOriginalPath(resolved: string, original: string): void {
+  if (resolved && original && resolved !== original) {
+    resolvedAssetToOriginalPath.set(resolved, original);
+  }
+}
+
+function restorePortableUrdfSource(source: CatalogUrdfSource): CatalogUrdfSource {
+  const cloned = cloneUrdfSource(source);
+  const originalUrdfUrl = resolvedAssetToOriginalPath.get(cloned.urdf_url);
+  if (originalUrdfUrl) {
+    cloned.urdf_url = originalUrdfUrl;
+  }
+  return cloned;
+}
+
 function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
@@ -542,7 +562,7 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
     }
   }
   if (raw.urdf_source !== undefined) {
-    const src = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`);
+    const src = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`, baseUrl);
     if (src) {
       assets.urdf_source = src;
     }
@@ -550,11 +570,36 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
   return assets;
 }
 
-function parseUrdfSource(raw: unknown, path: string): CatalogUrdfSource | undefined {
+function parseUrdfSource(
+  raw: unknown,
+  path: string,
+  baseUrl?: string,
+): CatalogUrdfSource | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be an object`);
   }
+  const rawUrdfUrl = parseNonEmptyString(raw.urdf_url, `${path}.urdf_url`);
+  const resolvedUrdfUrl = resolveUrdfUrl(rawUrdfUrl, baseUrl);
+  if (resolvedUrdfUrl !== rawUrdfUrl) {
+    resolvedAssetToOriginalPath.set(resolvedUrdfUrl, rawUrdfUrl);
+  }
+
+  let extra_raw_bases: Record<string, string> | undefined;
+  if (raw.extra_raw_bases !== undefined && raw.extra_raw_bases !== null) {
+    const parsedExtra = parseStringRecord(raw.extra_raw_bases, `${path}.extra_raw_bases`);
+    const cleanedExtra: Record<string, string> = {};
+    for (const [pkgName, rawUrl] of Object.entries(parsedExtra)) {
+      if (!pkgName.trim()) {
+        throw new RigSpecError(`${path}.extra_raw_bases keys must be non-empty strings`);
+      }
+      cleanedExtra[pkgName] = parseNonEmptyString(rawUrl, `${path}.extra_raw_bases.${pkgName}`);
+    }
+    if (Object.keys(cleanedExtra).length > 0) {
+      extra_raw_bases = cleanedExtra;
+    }
+  }
+
   return {
     host: parseNonEmptyString(raw.host, `${path}.host`),
     repo: parseNonEmptyString(raw.repo, `${path}.repo`),
@@ -562,7 +607,8 @@ function parseUrdfSource(raw: unknown, path: string): CatalogUrdfSource | undefi
     package_dir: typeof raw.package_dir === 'string' ? raw.package_dir : '',
     urdf_path: parseNonEmptyString(raw.urdf_path, `${path}.urdf_path`),
     raw_base_url: parseNonEmptyString(raw.raw_base_url, `${path}.raw_base_url`),
-    urdf_url: parseNonEmptyString(raw.urdf_url, `${path}.urdf_url`),
+    urdf_url: resolvedUrdfUrl,
+    ...(extra_raw_bases ? { extra_raw_bases } : {}),
   };
 }
 
@@ -638,7 +684,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     raw.python_attr !== undefined && raw.python_attr !== null
       ? parseNonEmptyString(raw.python_attr, `${path}.python_attr`)
       : undefined;
-  const urdf_source = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`);
+  const urdf_source = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`, baseUrl);
 
   return {
     schema_version: 'rig.spec.v1',
@@ -935,7 +981,9 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
         ...(rawUrdf ? { urdf: rawUrdf } : {}),
         ...(rawUrdfMeshes ? { urdf_meshes: rawUrdfMeshes } : {}),
         ...(rawManifest ? { urdf_manifest: rawManifest } : {}),
-        ...(spec.assets.urdf_source ? { urdf_source: { ...spec.assets.urdf_source } } : {}),
+        ...(spec.assets.urdf_source
+          ? { urdf_source: restorePortableUrdfSource(spec.assets.urdf_source) }
+          : {}),
       };
       if (Object.keys(nextAssets).length > 0) {
         exported.assets = nextAssets;
@@ -946,7 +994,7 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
     exported.python_attr = spec.python_attr;
   }
   if (spec.urdf_source) {
-    exported.urdf_source = { ...spec.urdf_source };
+    exported.urdf_source = restorePortableUrdfSource(spec.urdf_source);
   }
 
   return exported;

@@ -1,6 +1,12 @@
 import { isInMemoryGlbUri } from '../spec/inMemoryRigRegistry';
-import { extractResponseErrorMessage, loadRigSpec, resolveAssetUrl } from '../spec/loader';
+import {
+  extractResponseErrorMessage,
+  loadRigSpec,
+  registerResolvedAssetOriginalPath,
+  resolveAssetUrl,
+} from '../spec/loader';
 import type { CatalogUrdfSource, RigSpec } from '../spec/types';
+import { cloneUrdfSource, resolveUrdfUrl } from '../spec/urdfUrlUtils';
 
 export type { CatalogUrdfSource };
 
@@ -204,17 +210,38 @@ export function resolveCatalogEntryUrdfAssets(
 ): CatalogEntry {
   const resolved: CatalogEntry = { ...entry };
   if (entry.urdf) {
-    resolved.urdf = resolveAssetUrl(entry.urdf, baseUrl);
+    const resolvedUrdf = resolveUrdfUrl(entry.urdf, baseUrl);
+    if (resolvedUrdf !== entry.urdf) {
+      registerResolvedAssetOriginalPath(resolvedUrdf, entry.urdf);
+    }
+    resolved.urdf = resolvedUrdf;
   }
   if (entry.urdf_meshes) {
     const meshes: Record<string, string> = {};
     for (const [k, v] of Object.entries(entry.urdf_meshes)) {
-      meshes[k] = resolveAssetUrl(v, baseUrl);
+      const resolvedMesh = resolveAssetUrl(v, baseUrl);
+      if (resolvedMesh !== v) {
+        registerResolvedAssetOriginalPath(resolvedMesh, v);
+      }
+      meshes[k] = resolvedMesh;
     }
     resolved.urdf_meshes = meshes;
   }
   if (entry.urdf_manifest) {
-    resolved.urdf_manifest = resolveAssetUrl(entry.urdf_manifest, baseUrl);
+    const resolvedManifest = resolveAssetUrl(entry.urdf_manifest, baseUrl);
+    if (resolvedManifest !== entry.urdf_manifest) {
+      registerResolvedAssetOriginalPath(resolvedManifest, entry.urdf_manifest);
+    }
+    resolved.urdf_manifest = resolvedManifest;
+  }
+  if (entry.urdf_source) {
+    const clonedSource = cloneUrdfSource(entry.urdf_source);
+    const resolvedUrdfUrl = resolveUrdfUrl(clonedSource.urdf_url, baseUrl);
+    if (resolvedUrdfUrl !== clonedSource.urdf_url) {
+      registerResolvedAssetOriginalPath(resolvedUrdfUrl, clonedSource.urdf_url);
+    }
+    clonedSource.urdf_url = resolvedUrdfUrl;
+    resolved.urdf_source = clonedSource;
   }
   return resolved;
 }
@@ -396,13 +423,15 @@ export async function loadCatalogEntrySpec(
   },
 ): Promise<RigSpec> {
   if (isRemoteUrdfCatalogEntry(catalog, entry)) {
-    const resolvedUrdf = entry.urdf ? resolveAssetUrl(entry.urdf, catalog.baseUrl) : '';
-    const source = entry.urdf_source ?? synthesizeUrdfSourceFromUrl(resolvedUrdf);
+    const resolvedEntry = resolveCatalogEntryUrdfAssets(entry, catalog.baseUrl);
+    const resolvedUrdf = resolvedEntry.urdf ?? '';
+    const source = resolvedEntry.urdf_source ?? synthesizeUrdfSourceFromUrl(resolvedUrdf);
     options?.onProgress?.(0, 0, 'FETCHING URDF…');
     const { loadRemoteUrdfRig } = await import('../spec/browserUrdfLoader');
     const result = await loadRemoteUrdfRig({
       source,
-      entry,
+      baseUrl: catalog.baseUrl,
+      entry: resolvedEntry,
       fetchImpl: options?.fetchImpl,
       onProgress: options?.onProgress,
     });
@@ -438,15 +467,15 @@ export async function loadCatalogEntrySpec(
       assets.urdf_manifest = resolvedEntry.urdf_manifest;
     }
     if (!assets.urdf_source && resolvedEntry.urdf_source) {
-      assets.urdf_source = { ...resolvedEntry.urdf_source };
+      assets.urdf_source = cloneUrdfSource(resolvedEntry.urdf_source);
     }
     spec.assets = assets;
   }
   if (!spec.python_attr && entry.python_attr) {
     spec.python_attr = entry.python_attr;
   }
-  if (!spec.urdf_source && entry.urdf_source) {
-    spec.urdf_source = { ...entry.urdf_source };
+  if (!spec.urdf_source && resolvedEntry.urdf_source) {
+    spec.urdf_source = cloneUrdfSource(resolvedEntry.urdf_source);
   }
 
   return spec;
