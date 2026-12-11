@@ -873,6 +873,8 @@ export class StudioViewport {
 
   // Loop & observers
   private rafId: number | null = null;
+  private rafGeneration = 0;
+  private needsRender = false;
   private paused = false;
   private lastFrameTime = 0;
   private resizeObserver: ResizeObserver | null = null;
@@ -933,8 +935,9 @@ export class StudioViewport {
     this.buildDom();
     this.initThree();
     this.bindEvents();
+    this.needsRender = true;
     if (!this.paused) {
-      this.startLoop();
+      this.requestRender();
     }
   }
 
@@ -1326,11 +1329,16 @@ export class StudioViewport {
         helper.name = 'studio:transform_controls_helper';
         this.scene.add(helper);
 
+        this.transformControls.addEventListener('change', () => {
+          this.requestRender();
+        });
+
         this.transformControls.addEventListener('dragging-changed', (event) => {
           const dragging = Boolean(event.value);
           this.isGizmoDragging = dragging;
           if (dragging) {
             this.gizmoRawWorldMat = null;
+            this.requestRender();
             return;
           }
           this.gizmoRawWorldMat = null;
@@ -1346,7 +1354,7 @@ export class StudioViewport {
             }
             this.gizmoLastTransform = null;
           }
-          this.renderOnce();
+          this.requestRender();
         });
 
         this.transformControls.addEventListener('objectChange', () => {
@@ -1394,9 +1402,13 @@ export class StudioViewport {
       this.resizeObserver = new ResizeObserver(() => {
         this.resizeViewport();
         this.updateOverlayPositions();
-        this.renderOnce();
+        this.requestRender();
       });
       this.resizeObserver.observe(this.container);
+    }
+    window.addEventListener('resize', this.handleWindowResize);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
     }
   }
 
@@ -1421,6 +1433,10 @@ export class StudioViewport {
       this.container.removeEventListener('drop', this.handleDrop);
     }
 
+    window.removeEventListener('resize', this.handleWindowResize);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.activeTouchPointers.clear();
@@ -1437,7 +1453,7 @@ export class StudioViewport {
 
     if (this.gizmoRawWorldMat && this.spec && this.selection) {
       this.applyGizmoTransformFromRawWorldMat(this.gizmoRawWorldMat);
-      this.renderOnce();
+      this.requestRender();
     }
 
     if (altChanged && this.mountDrag && this.tfGraph) {
@@ -1455,7 +1471,7 @@ export class StudioViewport {
       this.rebuildTfTreeVisuals();
       this.rebuildTetherVisuals();
       this.updateOverlayPositions();
-      this.renderOnce();
+      this.requestRender();
     }
 
     if (altChanged && this.catalogDrag) {
@@ -1495,7 +1511,7 @@ export class StudioViewport {
       this.rebuildTfTreeVisuals();
       this.rebuildTetherVisuals();
       this.updateOverlayPositions();
-      this.renderOnce();
+      this.requestRender();
     }
   }
 
@@ -1583,7 +1599,7 @@ export class StudioViewport {
     if (this.readOnly) {
       this.updateOverlayPositions();
     }
-    this.renderOnce();
+    this.requestRender();
   }
 
   private readonly handleCanvasPointerLeave = (e: PointerEvent): void => {
@@ -1731,7 +1747,7 @@ export class StudioViewport {
               this.updateCameraTransform();
               this.updateOutlineWidths();
               this.updateOverlayPositions();
-              this.renderOnce();
+              this.requestRender();
             }
           }
           this.lastPinchDistance = dist;
@@ -1798,7 +1814,7 @@ export class StudioViewport {
       this.orbitTarget.addScaledVector(up, dy * worldPerPixel);
       this.updateCameraTransform();
       this.updateOverlayPositions();
-      this.renderOnce();
+      this.requestRender();
     }
   };
 
@@ -1889,7 +1905,7 @@ export class StudioViewport {
     this.updateCameraTransform();
     this.updateOutlineWidths();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   };
 
   private updateHoverState(clientX: number, clientY: number): void {
@@ -1937,7 +1953,7 @@ export class StudioViewport {
       if (this.readOnly) {
         this.updateOverlayPositions();
       }
-      this.renderOnce();
+      this.requestRender();
     }
   }
 
@@ -2274,6 +2290,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   private finishMountDrag(altKey: boolean): void {
@@ -2282,6 +2299,7 @@ export class StudioViewport {
     this.container.classList.remove('is-drag-target');
     this.clearTetherVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
 
     if (!drag) return;
 
@@ -2428,7 +2446,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   private finishFloorDrag(altKey: boolean): void {
@@ -2438,6 +2456,7 @@ export class StudioViewport {
     if (this.floorDropReticle) this.floorDropReticle.visible = false;
     this.clearTetherVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
     if (!drag) return;
 
     if (drag.tether) {
@@ -2493,7 +2512,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   // ==================== CATALOG DRAG-AND-DROP + LIVE 3D PREVIEW + MAGNETIC TETHER ====================
@@ -2561,7 +2580,6 @@ export class StudioViewport {
   public suspendPointerCatalogDrag(): void {
     if (!this.catalogDrag && !this.isDragOverActive) return;
     this.clearCatalogDragState({ disposePreview: false });
-    this.renderOnce();
   }
 
   public commitPointerCatalogDrag(params: {
@@ -2582,7 +2600,6 @@ export class StudioViewport {
 
   public cancelCatalogDrag(): void {
     this.clearCatalogDragState({ disposePreview: true });
-    this.renderOnce();
   }
 
   private readonly handleDragEnter = (e: DragEvent): void => {
@@ -2872,7 +2889,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   private computeCatalogPreviewMinY(spec: RigSpec | null): number {
@@ -2909,6 +2926,7 @@ export class StudioViewport {
     if (!spec) {
       if (this.catalogDragPreviewCatalogId && this.catalogDragPreviewCatalogId !== catalogId) {
         this.disposeCatalogDragPreviewMesh();
+        this.requestRender();
       }
       return;
     }
@@ -3045,7 +3063,7 @@ export class StudioViewport {
           this.catalogDrag.childWorldPos.y = this.floorY - this.catalogDragPreviewMinY;
         }
         this.syncCatalogDragPreviewTransform();
-        this.renderOnce();
+        this.requestRender();
       })
       .catch(() => {
         // Ignore transient preview build failures; TF wireframe square stays visible
@@ -3106,6 +3124,7 @@ export class StudioViewport {
     this.clearTetherVisuals();
     this.rebuildTfTreeVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   private computeCursorWorldPointForDrag(clientX: number, clientY: number): THREE.Vector3 | null {
@@ -3172,6 +3191,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   public cancelWireConnect(): void {
@@ -3182,6 +3202,7 @@ export class StudioViewport {
     this.clearTetherVisuals();
     this.rebuildTfTreeVisuals();
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   public isWireConnectActive(): boolean {
@@ -3227,6 +3248,7 @@ export class StudioViewport {
     if (targetChanged) {
       this.rebuildTfTreeVisuals();
       this.rebuildTetherVisuals();
+      this.requestRender();
     }
     this.renderWireSvgOverlay(rect);
     this.updateTetherReadoutPosition(rect);
@@ -3336,6 +3358,7 @@ export class StudioViewport {
       this.clearTetherVisuals();
       this.rebuildTfTreeVisuals();
       this.updateOverlayPositions();
+      this.requestRender();
       return;
     }
 
@@ -3390,7 +3413,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.rebuildTetherVisuals();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   // ==================== SNAP OVERLAY HELPERS ====================
@@ -3713,11 +3736,13 @@ export class StudioViewport {
   ): void {
     if (!active) {
       this.clearSnapOverlay();
+      this.requestRender();
       return;
     }
     this.isDragOverActive = true;
     this.container.classList.add('is-drag-target');
     this.renderSnapTargets(undefined, undefined, highlightTarget);
+    this.requestRender();
   }
 
   private clearSnapOverlay(): void {
@@ -3878,6 +3903,7 @@ export class StudioViewport {
       floorVisualForEdit.item.rpy_deg = finalRpy;
       this.applyFloorVisualTransform(floorVisualForEdit);
       this.updateOverlayPositions();
+      this.requestRender();
     } else {
       this.refreshTransformsOnly({ syncGizmo: false });
     }
@@ -4575,6 +4601,9 @@ export class StudioViewport {
 
     this.updateFramePillOverlay(rect);
     this.updateTetherReadoutPosition(rect);
+    if (this.isDragOverActive && !this.catalogDrag) {
+      this.renderSnapTargets(undefined, undefined, this.activeSnapTarget ?? undefined);
+    }
     if (this.wireConnect) {
       this.renderWireSvgOverlay(rect);
     }
@@ -5138,7 +5167,7 @@ export class StudioViewport {
     }
     this.syncSelectionVisuals(true);
     this.syncEmptyCanvasHint();
-    this.renderOnce();
+    this.requestRender();
   }
 
   public async setSpec(
@@ -5292,6 +5321,7 @@ export class StudioViewport {
       this.updateOutlineWidths();
       this.updateOverlayPositions();
     }
+    this.requestRender();
   }
 
   public updateTransformsFromSpec(
@@ -5516,7 +5546,7 @@ export class StudioViewport {
     this.syncSelectionVisuals(true);
     this.updateOutlineWidths();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   public updateFloorItemsTransforms(
@@ -5539,7 +5569,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   private findMountByPath(mountPath: readonly string[]): RigMount | null {
@@ -5624,6 +5654,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(options.syncGizmo);
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   public computeCurrentAssemblyBounds(): THREE.Box3 {
@@ -5982,6 +6013,7 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
+    this.requestRender();
   }
 
   public getHoveredRigKey(): string | null {
@@ -6003,7 +6035,7 @@ export class StudioViewport {
     if (options?.notify !== false) {
       this.callbacks.onHoverRigChange?.(rigKey);
     }
-    this.renderOnce();
+    this.requestRender();
   }
 
   public setTfMode(mode: TfVisibilityMode): void {
@@ -6017,9 +6049,8 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     this.syncSelectionVisuals(false);
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
     this.callbacks.onTfModeChange?.(mode);
-    this.renderOnce();
   }
 
   public getTfMode(): TfVisibilityMode {
@@ -6037,6 +6068,7 @@ export class StudioViewport {
     }
     this.gizmoMode = mode;
     this.transformControls?.setMode(mode);
+    this.requestRender();
   }
 
   public getGizmoMode(): GizmoMode {
@@ -6063,11 +6095,7 @@ export class StudioViewport {
     }
     this.syncSelectionVisuals(true);
     this.updateOverlayPositions();
-    if (options?.immediate) {
-      this.renderOnce();
-    } else if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
-      this.ensureAnimationLoop();
-    }
+    this.requestRender();
   }
 
   public isExploded(): boolean {
@@ -6137,7 +6165,7 @@ export class StudioViewport {
     this.syncSelectionVisuals(false);
     this.contourPass?.updateAppearance(palette, this.renderStyle);
     this.viewCube?.setTheme(theme);
-    this.renderOnce();
+    this.requestRender();
   }
 
   public getRenderStyle(): RigRenderStyle {
@@ -6153,7 +6181,7 @@ export class StudioViewport {
     this.syncStyleButtons();
     this.syncSelectionVisuals(false);
     this.contourPass?.updateAppearance(getThemePalette(this.theme), this.renderStyle);
-    this.renderOnce();
+    this.requestRender();
     this.callbacks.onRenderStyleChange?.(style);
   }
 
@@ -6170,7 +6198,7 @@ export class StudioViewport {
     this.floorGridStyle = next;
     this.floorGrid?.setStyle(next);
     this.syncGridButtons();
-    this.renderOnce();
+    this.requestRender();
     this.callbacks.onFloorGridStyleChange?.(next);
   }
 
@@ -6191,7 +6219,7 @@ export class StudioViewport {
     this.resizeViewport();
     this.updateCameraTransform();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
     this.callbacks.onCameraProjectionChange?.(mode);
   }
 
@@ -6261,18 +6289,13 @@ export class StudioViewport {
 
   public pause(): void {
     this.paused = true;
-    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.cancelScheduledFrame();
   }
 
   public resume(): void {
     if (this.destroyed) return;
     this.paused = false;
-    if (this.rafId === null) {
-      this.startLoop();
-    }
+    this.requestRender();
   }
 
   public setPaused(paused: boolean): void {
@@ -6400,7 +6423,7 @@ export class StudioViewport {
     );
     this.updateCameraTransform();
     this.updateOverlayPositions();
-    this.renderOnce();
+    this.requestRender();
   }
 
   private startCameraAnimation(
@@ -6429,7 +6452,7 @@ export class StudioViewport {
       this.resizeViewport();
       this.updateCameraTransform();
       this.updateOverlayPositions();
-      this.renderOnce();
+      this.requestRender();
       return;
     }
 
@@ -6453,7 +6476,7 @@ export class StudioViewport {
       startPerspDistance: this.activePerspDistance,
       targetPerspDistance: goal.perspDistance,
     };
-    this.ensureAnimationLoop();
+    this.requestRender();
   }
 
   private stepCameraAnimation(now: number): boolean {
@@ -6641,69 +6664,120 @@ export class StudioViewport {
     this.viewCube?.setOrientation(this.azimuth, this.elevation);
   }
 
+  private isDocumentHidden(): boolean {
+    return typeof document !== 'undefined' && Boolean(document.hidden);
+  }
+
+  private cancelScheduledFrame(): void {
+    this.rafGeneration += 1;
+    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = null;
+  }
+
+  private readonly handleWindowResize = (): void => {
+    if (this.destroyed) return;
+    this.resizeViewport();
+    this.updateOverlayPositions();
+    this.requestRender();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (this.destroyed) return;
+    if (this.isDocumentHidden()) {
+      if (this.rafId !== null || this.hasActiveAnimation()) {
+        this.needsRender = true;
+      }
+      this.cancelScheduledFrame();
+      return;
+    }
+    this.lastFrameTime = performance.now();
+    this.requestRender();
+  };
+
   private hasActiveAnimation(): boolean {
     return (
       this.cameraAnim !== null || Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4
     );
   }
 
-  private ensureAnimationLoop(): void {
-    if (this.destroyed || this.rafId !== null) return;
-    if (typeof requestAnimationFrame === 'undefined') return;
-    this.lastFrameTime = performance.now();
-
-    const tick = (now: number) => {
-      if (this.destroyed) {
-        this.rafId = null;
-        return;
-      }
-      if (this.paused && !this.hasActiveAnimation()) {
-        this.rafId = null;
-        return;
-      }
-      const dt = Math.min(0.1, Math.max(0.001, (now - this.lastFrameTime) / 1000));
-      this.lastFrameTime = now;
-
-      if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
-        this.explodeFactor = stepExplodeFactor(this.explodeFactor, this.explodedTarget, dt, 12);
-        this.applyExplodePositions();
-        this.syncHomeFramingForExplode();
-        this.rebuildTfGraphFromCurrentWrappers();
-        this.rebuildTfTreeVisuals();
-        this.updateOverlayPositions();
-      }
-
-      this.stepCameraAnimation(now);
-
-      if (this.isDragOverActive && !this.catalogDrag) {
-        this.renderSnapTargets(undefined, undefined, this.activeSnapTarget ?? undefined);
-      }
-
-      this.renderOnce();
-
-      const keepRunning =
-        this.hasActiveAnimation() || (!this.paused && (!this.readOnly || this.isDragOverActive));
-      if (keepRunning) {
-        this.rafId = requestAnimationFrame(tick);
-      } else {
-        this.rafId = null;
-      }
-    };
-
-    this.rafId = requestAnimationFrame(tick);
+  public requestRender(): void {
+    if (this.destroyed) return;
+    this.needsRender = true;
+    if (this.isDocumentHidden()) return;
+    if (this.paused && !this.hasActiveAnimation()) return;
+    this.ensureAnimationLoop();
   }
 
-  private startLoop(): void {
-    if (this.destroyed || this.paused) return;
-    if (this.readOnly && !this.hasActiveAnimation()) {
-      this.renderOnce();
-      return;
-    }
-    this.ensureAnimationLoop();
+  private ensureAnimationLoop(): void {
+    if (this.destroyed || this.rafId !== null) return;
+    if (this.isDocumentHidden()) return;
+    if (this.paused && !this.hasActiveAnimation()) return;
+    if (typeof requestAnimationFrame === 'undefined') return;
+
+    const scheduleNext = () => {
+      const gen = ++this.rafGeneration;
+      this.rafId = requestAnimationFrame((now: number) => {
+        if (gen !== this.rafGeneration) return;
+        this.rafId = null;
+        if (this.destroyed) return;
+        if (this.isDocumentHidden()) {
+          if (this.hasActiveAnimation()) {
+            this.needsRender = true;
+          }
+          return;
+        }
+        if (this.paused && !this.hasActiveAnimation()) {
+          return;
+        }
+
+        const dt = Math.min(0.1, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+        this.lastFrameTime = now;
+
+        let steppedAnimation = false;
+        if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
+          this.explodeFactor = stepExplodeFactor(this.explodeFactor, this.explodedTarget, dt, 12);
+          this.applyExplodePositions();
+          this.syncHomeFramingForExplode();
+          this.rebuildTfGraphFromCurrentWrappers();
+          this.rebuildTfTreeVisuals();
+          this.updateOverlayPositions();
+          steppedAnimation = true;
+        }
+
+        if (this.stepCameraAnimation(now)) {
+          steppedAnimation = true;
+        }
+
+        if (this.isDragOverActive && !this.catalogDrag) {
+          this.renderSnapTargets(undefined, undefined, this.activeSnapTarget ?? undefined);
+        }
+
+        if (this.needsRender || steppedAnimation) {
+          this.renderOnce();
+        }
+
+        const keepRunning =
+          !this.destroyed &&
+          !this.isDocumentHidden() &&
+          (this.hasActiveAnimation() || (!this.paused && this.needsRender));
+        if (keepRunning && this.rafId === null) {
+          scheduleNext();
+        }
+      });
+    };
+
+    this.lastFrameTime = performance.now();
+    scheduleNext();
   }
 
   public renderOnce(): void {
     if (this.destroyed) return;
+    this.needsRender = false;
+    if (this.rafId !== null && !this.hasActiveAnimation()) {
+      this.cancelScheduledFrame();
+    }
     if (this.renderer) {
       if (this.contourPass) {
         const { width, height } = this.getViewportSize();
@@ -6740,11 +6814,9 @@ export class StudioViewport {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.needsRender = false;
     this.cameraAnim = null;
-    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.cancelScheduledFrame();
     this.unbindEvents();
     this.viewCube?.dispose();
     this.viewCube = null;

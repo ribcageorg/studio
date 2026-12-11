@@ -11,7 +11,8 @@
     "build:app": "vite build",
     "build:embed": "vite build --config vite.embed.config.ts",
     "build": "npm run build:app && npm run build:embed",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "smoke:visual": "node tools/visual_smoke.mjs"
   },
   "dependencies": {
     "three": "^0.174.0"
