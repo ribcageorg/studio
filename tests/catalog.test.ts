@@ -496,6 +496,10 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     };
 
     let resolveSpot!: (res: Response) => void;
+    let markSpotStarted!: () => void;
+    const spotStarted = new Promise<void>((r) => {
+      markSpotStarted = r;
+    });
     let spotFetches = 0;
     let brokenFetches = 0;
 
@@ -525,6 +529,7 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
           spotFetches += 1;
           return new Promise<Response>((resolve) => {
             resolveSpot = resolve;
+            markSpotStarted();
           });
         }
         if (url.endsWith('broken_bot.rig.json')) {
@@ -577,7 +582,7 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     // keeps existing Go2 scene intact until resolution, and keeps searchInput focused!
     const loadBtn = visibleCards[0]!.querySelector<HTMLButtonElement>('button')!;
     loadBtn.click();
-    await flushAsync(10);
+    await spotStarted;
 
     expect(spotFetches).toBe(1);
     expect(app.getSpec()?.name).toBe('go2'); // scene not wiped while fetching
@@ -1143,6 +1148,10 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
 
     const stlBuf = makeBinaryStlBuffer();
     let resolveMesh2!: (res: Response) => void;
+    let markMesh2Started!: () => void;
+    const mesh2Started = new Promise<void>((r) => {
+      markMesh2Started = r;
+    });
     let urdfFetches = 0;
     let meshFetches = 0;
 
@@ -1160,6 +1169,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
         meshFetches += 1;
         return await new Promise<Response>((resolve) => {
           resolveMesh2 = resolve;
+          markMesh2Started();
         });
       }
       return new Response('Not Found', { status: 404 });
@@ -1203,11 +1213,21 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     const progressA: Array<[number, number, string]> = [];
     const progressB: Array<[number, number, string]> = [];
 
+    let markMesh1Done!: () => void;
+    const mesh1Done = new Promise<void>((r) => {
+      markMesh1Done = r;
+    });
+
     const p1 = loader.load(catalog, entry, {
-      onProgress: (l, t, label) => progressA.push([l, t, label]),
+      onProgress: (l, t, label) => {
+        progressA.push([l, t, label]);
+        if (l === 1 && t === 2) {
+          markMesh1Done();
+        }
+      },
     });
     // Wait until mesh1 finishes and mesh2 is pending
-    await flushAsync(25);
+    await Promise.all([mesh1Done, mesh2Started]);
 
     // Second concurrent listener joins the in-flight load (no duplicate fetch!)
     const p2 = loader.load(catalog, entry, {
@@ -1387,7 +1407,15 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
 
     let ur5UrdfFetches = 0;
     let resolveUr5Urdf!: (res: Response) => void;
+    let markUr5UrdfStarted!: () => void;
+    const ur5UrdfStarted = new Promise<void>((r) => {
+      markUr5UrdfStarted = r;
+    });
     let resolveUr5Mesh2!: (res: Response) => void;
+    let markUr5Mesh2Started!: () => void;
+    const ur5Mesh2Started = new Promise<void>((r) => {
+      markUr5Mesh2Started = r;
+    });
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -1416,6 +1444,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
         ur5UrdfFetches += 1;
         return await new Promise<Response>((resolve) => {
           resolveUr5Urdf = resolve;
+          markUr5UrdfStarted();
         });
       }
       if (url === ur5Mesh1Url) {
@@ -1424,6 +1453,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
       if (url === ur5Mesh2Url) {
         return await new Promise<Response>((resolve) => {
           resolveUr5Mesh2 = resolve;
+          markUr5Mesh2Started();
         });
       }
       if (url === brokenUrdfUrl) {
@@ -1456,7 +1486,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     // Clicking Load Base starts fetch & shows inline FETCHING URDF… progress
     const loadUr5Btn = ur5Card.querySelector<HTMLButtonElement>('button')!;
     loadUr5Btn.click();
-    await flushAsync(10);
+    await ur5UrdfStarted;
 
     expect(ur5UrdfFetches).toBe(1);
     const loadingCard = root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')!;
@@ -1465,10 +1495,12 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
 
     // Resolve URDF XML -> mesh 1 completes immediately, card shows MESHES 1/2…
     resolveUr5Urdf(new Response(ur5UrdfXml, { status: 200 }));
-    await flushAsync(25);
-    expect(
-      root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')?.textContent,
-    ).toContain('MESHES 1/2…');
+    await ur5Mesh2Started;
+    await vi.waitFor(() => {
+      expect(
+        root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')?.textContent,
+      ).toContain('MESHES 1/2…');
+    });
 
     // Resolve mesh 2 -> UR5 loads cleanly, card transitions to CACHED & READY · 2L
     resolveUr5Mesh2(new Response(stlBuf.slice(0), { status: 200 }));
