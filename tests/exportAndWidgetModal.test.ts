@@ -378,4 +378,90 @@ describe('Studio Export dropdown menu, cleaned top bar, live Widget Preview moda
 
     app.destroy();
   });
+
+  it('opens Export Python modal defaulting to Class mode, switches between Class and Script, updates hint/line count, and copies active mode', async () => {
+    const clipboardWrite = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardWrite },
+    });
+
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const app = new RibcageStudioApp(rootEl, {
+      initialTheme: 'dark',
+      initialSpec: FIXTURE_SPEC,
+      fetchImpl: createMockStudioFetch(),
+    });
+    await flushAsync();
+
+    // Open Copy as Python modal from Export menu
+    rootEl.querySelector<HTMLButtonElement>('[data-action="export-menu"]')!.click();
+    rootEl.querySelector<HTMLButtonElement>('[data-action="export-python"]')!.click();
+
+    const modal = rootEl.querySelector<HTMLElement>('[data-modal="python"]')!;
+    expect(modal).not.toBeNull();
+
+    const toggleGroup = modal.querySelector<HTMLElement>('[data-python-mode-toggle="true"]')!;
+    expect(toggleGroup).not.toBeNull();
+    const classBtn = toggleGroup.querySelector<HTMLButtonElement>('[data-python-mode="class"]')!;
+    const scriptBtn = toggleGroup.querySelector<HTMLButtonElement>('[data-python-mode="script"]')!;
+    const area = modal.querySelector<HTMLTextAreaElement>('.studio-code-area')!;
+    const hint = modal.querySelector<HTMLElement>('.studio-modal-hint')!;
+    const meta = modal.querySelector<HTMLElement>('.studio-modal-foot .studio-section-meta')!;
+    const copyBtn = modal.querySelector<HTMLButtonElement>('[data-action="python-copy"]')!;
+
+    // Defaults to Class mode
+    expect(classBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(classBtn.classList.contains('is-active')).toBe(true);
+    expect(scriptBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(scriptBtn.classList.contains('is-active')).toBe(false);
+    expect(area.value).toContain('@rc.rig(');
+    expect(area.value).toContain('class ');
+    expect(hint.textContent).toContain('@rc.rig');
+    const classCode = area.value;
+    expect(meta.textContent).toContain(`${classCode.split('\n').length - 1} lines`);
+    expect(meta.textContent).toContain('class');
+
+    // Copy Python copies Class mode code
+    copyBtn.click();
+    await flushAsync();
+    expect(clipboardWrite).toHaveBeenCalledTimes(1);
+    expect(clipboardWrite.mock.calls[0]?.[0]).toBe(classCode);
+
+    // Switch to Script mode
+    scriptBtn.click();
+    expect(scriptBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(scriptBtn.classList.contains('is-active')).toBe(true);
+    expect(classBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(classBtn.classList.contains('is-active')).toBe(false);
+    const scriptCode = area.value;
+    expect(scriptCode).not.toBe(classCode);
+    expect(scriptCode).not.toContain('@rc.rig(');
+    expect(scriptCode).toContain('rig = ');
+    expect(hint.textContent).toContain('Rig.to_python_code()');
+    expect(meta.textContent).toContain(`${scriptCode.split('\n').length - 1} lines`);
+    expect(meta.textContent).toContain('script');
+
+    // Copy Python copies Script mode code
+    copyBtn.click();
+    await flushAsync();
+    expect(clipboardWrite).toHaveBeenCalledTimes(2);
+    expect(clipboardWrite.mock.calls[1]?.[0]).toBe(scriptCode);
+
+    // Switch back to Class mode
+    classBtn.click();
+    expect(classBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(area.value).toBe(classCode);
+    expect(hint.textContent).toContain('@rc.rig');
+    expect(meta.textContent).toContain(`${classCode.split('\n').length - 1} lines`);
+
+    copyBtn.click();
+    await flushAsync();
+    expect(clipboardWrite).toHaveBeenCalledTimes(3);
+    expect(clipboardWrite.mock.calls[2]?.[0]).toBe(classCode);
+
+    app.destroy();
+  });
 });

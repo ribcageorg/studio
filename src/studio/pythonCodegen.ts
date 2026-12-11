@@ -8,6 +8,46 @@ const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PY_IMPORT_SYMBOL_RE = /\bimport\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/;
 const ENUM_DRIVER_BACKENDS = new Set(['real', 'mujoco']);
+const PY_KEYWORDS = new Set([
+  'False',
+  'None',
+  'True',
+  'and',
+  'as',
+  'assert',
+  'async',
+  'await',
+  'break',
+  'class',
+  'continue',
+  'def',
+  'del',
+  'elif',
+  'else',
+  'except',
+  'finally',
+  'for',
+  'from',
+  'global',
+  'if',
+  'import',
+  'in',
+  'is',
+  'lambda',
+  'nonlocal',
+  'not',
+  'or',
+  'pass',
+  'raise',
+  'return',
+  'try',
+  'while',
+  'with',
+  'yield',
+]);
+const FALLBACK_TO_CUSTOM_CATEGORIES = new Set(['sensor', 'primitive', 'primitives', 'other']);
+
+export type PythonCodegenMode = 'class' | 'script';
 
 export interface GenerateRigPythonOptions {
   catalog?: readonly Pick<
@@ -22,6 +62,9 @@ export interface GenerateRigPythonOptions {
     | 'accepts_name'
     | 'builtin_mounts'
   >[];
+  mode?: PythonCodegenMode;
+  className?: string;
+  category?: string;
 }
 
 interface ResolvedPresetMeta {
@@ -380,19 +423,214 @@ function resolveCatalogPythonAttr(
   return null;
 }
 
-function emitRigCode(
+type CompiledBaseInfo =
+  | {
+      kind: 'preset';
+      className: string;
+      importLine: string;
+      defaultName: string | null;
+      acceptsName: boolean;
+      kwargsArgs: string[];
+    }
+  | {
+      kind: 'catalog';
+      attr: string;
+      isDefaultName: boolean;
+    }
+  | {
+      kind: 'urdf';
+      path: string;
+      packageDirs?: Record<string, string>;
+      mjcfPath?: string;
+    }
+  | {
+      kind: 'mjcf';
+      path: string;
+    }
+  | {
+      kind: 'primitives';
+      rigArgs: string[];
+    }
+  | {
+      kind: 'fallback';
+      rigArgs: string[];
+    };
+
+interface CompiledMount {
+  mount: RigMount;
+  detachFirst: boolean;
+  child: CompiledRigNode;
+  transformExpr: string | null;
+}
+
+interface CompiledRigNode {
+  spec: RigSpec;
+  ctorExpr: string;
+  baseInfo: CompiledBaseInfo;
+  contractCname: string | null;
+  driverOps: string[];
+  frameOps: string[];
+  removedBuiltinDetaches: string[];
+  mounts: CompiledMount[];
+  boundsExpr: string | null;
+}
+
+function hasNodeMutations(node: CompiledRigNode): boolean {
+  return (
+    node.contractCname !== null ||
+    node.driverOps.length > 0 ||
+    node.frameOps.length > 0 ||
+    node.removedBuiltinDetaches.length > 0 ||
+    node.mounts.length > 0 ||
+    node.boundsExpr !== null
+  );
+}
+
+function hasNodeDetaches(node: CompiledRigNode): boolean {
+  return node.removedBuiltinDetaches.length > 0 || node.mounts.some((m) => m.detachFirst);
+}
+
+function extractImportedSymbols(imports: Iterable<string>): Set<string> {
+  const symbols = new Set<string>();
+  for (const imp of imports) {
+    const trimmed = imp.trim();
+    const fromMatch = trimmed.match(/^from\s+\S+\s+import\s+(.+)$/);
+    if (fromMatch?.[1]) {
+      for (const part of fromMatch[1].split(',')) {
+        const piece = part.trim();
+        const asMatch = piece.match(/^[A-Za-z_][A-Za-z0-9_]*\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+        if (asMatch?.[1]) {
+          symbols.add(asMatch[1]);
+        } else if (PY_IDENT_RE.test(piece)) {
+          symbols.add(piece);
+        }
+      }
+      continue;
+    }
+    const importMatch = trimmed.match(/^import\s+(.+)$/);
+    if (importMatch?.[1]) {
+      for (const part of importMatch[1].split(',')) {
+        const piece = part.trim();
+        const asMatch = piece.match(/^[A-Za-z0-9_.]+\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+        if (asMatch?.[1]) {
+          symbols.add(asMatch[1]);
+        } else {
+          const top = piece.split('.')[0]?.trim();
+          if (top && PY_IDENT_RE.test(top)) {
+            symbols.add(top);
+          }
+        }
+      }
+    }
+  }
+  return symbols;
+}
+
+function allocVarName(rawName: string, usedNames: Set<string>): string {
+  const base = sanitizeIdent(rawName);
+  if (!usedNames.has(base)) {
+    usedNames.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (usedNames.has(`${base}_${suffix}`)) {
+    suffix += 1;
+  }
+  const chosen = `${base}_${suffix}`;
+  usedNames.add(chosen);
+  return chosen;
+}
+
+function toPascalCaseIdent(raw: string): string {
+  const tokens = raw.split(/[^A-Za-z0-9]+/).filter((t) => t.length > 0);
+  if (tokens.length === 0) return 'CustomRig';
+  const joined = tokens.map((t) => t[0]!.toUpperCase() + t.slice(1)).join('');
+  if (/^\d/.test(joined)) {
+    return `Rig${joined}`;
+  }
+  return joined;
+}
+
+function pathFileStem(rawPath: string): string | null {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/[?#].*$/, '');
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1);
+  if (!base) return null;
+  const dotIdx = base.lastIndexOf('.');
+  const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+  return stem || null;
+}
+
+function resolveRigCategory(spec: RigSpec, options?: GenerateRigPythonOptions): string {
+  const explicit = options?.category?.trim();
+  if (explicit) return explicit;
+  if (spec.mounts.length > 0) return 'composed';
+  const specCat = spec.category?.trim();
+  if (specCat && !FALLBACK_TO_CUSTOM_CATEGORIES.has(specCat.toLowerCase())) {
+    return specCat;
+  }
+  return 'custom';
+}
+
+function deriveClassName(
   spec: RigSpec,
-  varName: string,
+  baseInfo: CompiledBaseInfo,
+  reservedSymbols: Set<string>,
+  explicitClassName?: string,
+): string {
+  const baseClassName = baseInfo.kind === 'preset' ? baseInfo.className : null;
+  const defaultName = baseInfo.kind === 'preset' ? baseInfo.defaultName : null;
+
+  let candidate: string;
+  if (explicitClassName?.trim()) {
+    candidate = toPascalCaseIdent(explicitClassName.trim());
+  } else {
+    const fromSpec = toPascalCaseIdent(spec.name);
+    const startsWithDigit = /^\d/.test(spec.name.replace(/^[^A-Za-z0-9]+/, ''));
+    if (
+      baseClassName &&
+      ((defaultName && spec.name === defaultName) ||
+        fromSpec.toLowerCase() === baseClassName.toLowerCase())
+    ) {
+      candidate = baseClassName.endsWith('Rig') ? baseClassName : `${baseClassName}Rig`;
+    } else if (fromSpec.endsWith('Rig') || (startsWithDigit && fromSpec.startsWith('Rig'))) {
+      candidate = fromSpec;
+    } else {
+      candidate = `${fromSpec}Rig`;
+    }
+  }
+
+  const isForbidden = (name: string): boolean =>
+    name === baseClassName || PY_KEYWORDS.has(name) || reservedSymbols.has(name);
+
+  if (isForbidden(candidate)) {
+    const withRig = candidate.endsWith('Rig') ? candidate : `${candidate}Rig`;
+    if (!isForbidden(withRig)) {
+      candidate = withRig;
+    } else {
+      let suffix = 2;
+      while (isForbidden(`${withRig}${suffix}`)) {
+        suffix += 1;
+      }
+      candidate = `${withRig}${suffix}`;
+    }
+  }
+
+  return candidate;
+}
+
+function compileRigNode(
+  spec: RigSpec,
   imports: Set<string>,
-  lines: string[],
-  counter: { value: number },
   options?: GenerateRigPythonOptions,
-): void {
+): CompiledRigNode {
   const base = spec.base;
   const rigName = spec.name;
   let isPreset = false;
   const builtinMountMap = new Map<string, BuiltinMountSpec>();
   const catalogPythonAttr = resolveCatalogPythonAttr(spec, options);
+
+  let ctorExpr = '';
+  let baseInfo: CompiledBaseInfo;
 
   if (base.kind === 'preset') {
     isPreset = true;
@@ -418,6 +656,7 @@ function emitRigCode(
       imports.add(importLine);
 
       const callArgs: string[] = [];
+      const kwargsArgs: string[] = [];
       if (presetMeta.acceptsName && presetMeta.defaultName !== rigName) {
         callArgs.push(`name=${pyStr(rigName)}`);
       }
@@ -425,37 +664,46 @@ function emitRigCode(
         builtinMountMap.set(bm.name, bm);
       }
       for (const [k, v] of Object.entries(base.kwargs ?? {})) {
-        callArgs.push(`${k}=${formatKwargExpr(v, imports, k)}`);
+        const kwArg = `${k}=${formatKwargExpr(v, imports, k)}`;
+        callArgs.push(kwArg);
+        kwargsArgs.push(kwArg);
       }
-      lines.push(`${varName} = ${clsOrFnName}(${callArgs.join(', ')})`);
+      ctorExpr = `${clsOrFnName}(${callArgs.join(', ')})`;
+      baseInfo = {
+        kind: 'preset',
+        className: clsOrFnName,
+        importLine,
+        defaultName: presetMeta.defaultName,
+        acceptsName: presetMeta.acceptsName,
+        kwargsArgs,
+      };
     } else {
       imports.add('import ribcage as rc');
-      lines.push(`${varName} = rc.Rig(${pyStr(rigName)}, root_link=${pyStr(spec.root_link)})`);
+      const rigArgs = [pyStr(rigName), `root_link=${pyStr(spec.root_link)}`];
+      ctorExpr = `rc.Rig(${rigArgs.join(', ')})`;
+      baseInfo = { kind: 'fallback', rigArgs };
     }
   } else if (catalogPythonAttr) {
     imports.add('import ribcage as rc');
     imports.add('from ribcage import robots');
     const defaultRobotName = spec.default_name?.trim();
-    if (
+    const isDefaultName =
       rigName === catalogPythonAttr ||
       rigName === `robot_${catalogPythonAttr}` ||
-      (defaultRobotName && rigName === defaultRobotName)
-    ) {
-      lines.push(`${varName} = rc.Rig.from_urdf(robots.${catalogPythonAttr})`);
-    } else {
-      lines.push(
-        `${varName} = rc.Rig.from_urdf(robots.${catalogPythonAttr}, name=${pyStr(rigName)})`,
-      );
-    }
+      Boolean(defaultRobotName && rigName === defaultRobotName);
+    ctorExpr = isDefaultName
+      ? `rc.Rig.from_urdf(robots.${catalogPythonAttr})`
+      : `rc.Rig.from_urdf(robots.${catalogPythonAttr}, name=${pyStr(rigName)})`;
+    baseInfo = { kind: 'catalog', attr: catalogPythonAttr, isDefaultName };
   } else if (base.kind === 'catalog') {
     const robotId = base.robot;
     imports.add('import ribcage as rc');
     imports.add('from ribcage import robots');
-    if (rigName === robotId || rigName === `robot_${robotId}`) {
-      lines.push(`${varName} = rc.Rig.from_urdf(robots.${robotId})`);
-    } else {
-      lines.push(`${varName} = rc.Rig.from_urdf(robots.${robotId}, name=${pyStr(rigName)})`);
-    }
+    const isDefaultName = rigName === robotId || rigName === `robot_${robotId}`;
+    ctorExpr = isDefaultName
+      ? `rc.Rig.from_urdf(robots.${robotId})`
+      : `rc.Rig.from_urdf(robots.${robotId}, name=${pyStr(rigName)})`;
+    baseInfo = { kind: 'catalog', attr: robotId, isDefaultName };
   } else if (base.kind === 'urdf') {
     imports.add('import ribcage as rc');
     const args: string[] = [pyStr(base.path), `name=${pyStr(rigName)}`];
@@ -463,14 +711,24 @@ function emitRigCode(
       args.push(`package_dirs=${pyLiteral(base.package_dirs)}`);
     }
     if (base.mjcf_path) {
-      args.push(`mjcf_path=${pyStr(base.mjcf_path)}`);
+      args.push(`mjcf=${pyStr(base.mjcf_path)}`);
     }
-    lines.push(`${varName} = rc.Rig.from_urdf(${args.join(', ')})`);
+    ctorExpr = `rc.Rig.from_urdf(${args.join(', ')})`;
+    baseInfo = {
+      kind: 'urdf',
+      path: base.path,
+      packageDirs:
+        base.package_dirs && Object.keys(base.package_dirs).length > 0
+          ? base.package_dirs
+          : undefined,
+      mjcfPath: base.mjcf_path,
+    };
   } else if (base.kind === 'mjcf') {
     imports.add('import ribcage as rc');
     const args: string[] = [pyStr(base.path), `name=${pyStr(rigName)}`];
-    lines.push(`${varName} = rc.Rig.from_mjcf(${args.join(', ')})`);
-  } else if (base.kind === 'primitives') {
+    ctorExpr = `rc.Rig.from_mjcf(${args.join(', ')})`;
+    baseInfo = { kind: 'mjcf', path: base.path };
+  } else {
     imports.add('import ribcage as rc');
     const bodyExprs: string[] = [];
     if (base.bodies.length > 0) {
@@ -558,12 +816,14 @@ function emitRigCode(
       rigArgs.push(`bodies=(${bodyExprs.join(', ')},)`);
     }
     if (base.mjcf_path) {
-      rigArgs.push(`mjcf_path=${pyStr(base.mjcf_path)}`);
+      rigArgs.push(`mjcf=${pyStr(base.mjcf_path)}`);
     }
-    lines.push(`${varName} = rc.Rig(${rigArgs.join(', ')})`);
+    ctorExpr = `rc.Rig(${rigArgs.join(', ')})`;
+    baseInfo = { kind: 'primitives', rigArgs };
   }
 
-  // Emit explicit contract & drivers for non-preset rigs (presets already bind their own defaults)
+  let contractCname: string | null = null;
+  const driverOps: string[] = [];
   if (!isPreset) {
     if (spec.contract?.ref) {
       const colonIdx = spec.contract.ref.indexOf(':');
@@ -571,14 +831,14 @@ function emitRigCode(
         const cmod = spec.contract.ref.slice(0, colonIdx);
         const cname = spec.contract.ref.slice(colonIdx + 1);
         imports.add(`from ${cmod} import ${cname}`);
-        lines.push(`${varName}.contract = ${cname}`);
+        contractCname = cname;
       }
     }
 
     const driverEntries = Object.entries(spec.drivers ?? {});
     if (driverEntries.length > 0) {
       const enumDrivers: string[] = [];
-      const extraDriverLines: string[] = [];
+      const extraDriverOps: string[] = [];
       for (const [worldKey, driverVal] of driverEntries) {
         if (ENUM_DRIVER_BACKENDS.has(worldKey)) {
           enumDrivers.push(`${worldKey}=${formatDriverArg(driverVal, imports)}`);
@@ -588,29 +848,29 @@ function emitRigCode(
             typeof driverVal === 'string'
               ? `rc.DriverSpec(${pyStr(driverVal)})`
               : formatDriverArg(driverVal, imports);
-          extraDriverLines.push(`${varName}._spec_extra_drivers[${pyStr(worldKey)}] = ${extraExpr}`);
+          extraDriverOps.push(`._spec_extra_drivers[${pyStr(worldKey)}] = ${extraExpr}`);
         }
       }
       if (enumDrivers.length > 0) {
-        lines.push(`${varName}.set_drivers(${enumDrivers.join(', ')})`);
+        driverOps.push(`.set_drivers(${enumDrivers.join(', ')})`);
       }
-      lines.push(...extraDriverLines);
+      driverOps.push(...extraDriverOps);
     }
   }
 
-  // Emit custom TF frames
+  const frameOps: string[] = [];
   for (const frame of spec.frames) {
     if (isZeroTranslation(frame.xyz) && isOpticalRotationDeg(frame.rpy_deg)) {
       const opticalPrefix = `${frame.parent}.`;
       if (frame.name === `${opticalPrefix}optical`) {
-        lines.push(`${varName}.frame(${pyStr(frame.parent)}).add_optical_frame()`);
+        frameOps.push(`.frame(${pyStr(frame.parent)}).add_optical_frame()`);
         continue;
       }
       if (frame.name.startsWith(opticalPrefix)) {
         const suffix = frame.name.slice(opticalPrefix.length);
         if (suffix.length > 0 && !suffix.includes('.')) {
-          lines.push(
-            `${varName}.frame(${pyStr(frame.parent)}).add_optical_frame(name=${pyStr(suffix)})`,
+          frameOps.push(
+            `.frame(${pyStr(frame.parent)}).add_optical_frame(name=${pyStr(suffix)})`,
           );
           continue;
         }
@@ -623,42 +883,39 @@ function emitRigCode(
       imports.add('from ribcage.msgs import Transform');
       fArgs.push(`transform=${tfExpr}`);
     }
-    lines.push(`${varName}.add_frame(${fArgs.join(', ')})`);
+    frameOps.push(`.add_frame(${fArgs.join(', ')})`);
   }
 
-  // Emit detaches for any built-in preset mounts that were explicitly removed
+  const removedBuiltinDetaches: string[] = [];
   if (builtinMountMap.size > 0) {
     const presentMountNames = new Set(spec.mounts.map((m) => m.name));
     for (const builtinName of builtinMountMap.keys()) {
       if (!presentMountNames.has(builtinName)) {
-        lines.push(`${varName}.detach(${pyStr(builtinName)})`);
+        removedBuiltinDetaches.push(builtinName);
       }
     }
   }
 
-  // Emit child mounts recursively (skipping unmodified built-in preset mounts)
+  const mounts: CompiledMount[] = [];
   for (const mount of spec.mounts) {
     const builtin = builtinMountMap.get(mount.name);
+    let detachFirst = false;
     if (builtin) {
       if (matchesBuiltinMount(mount, builtin)) {
         continue;
       }
-      lines.push(`${varName}.detach(${pyStr(mount.name)})`);
+      detachFirst = true;
     }
 
-    counter.value += 1;
-    const childVar = `${sanitizeIdent(mount.name)}_${counter.value}`;
-    emitRigCode(mount.rig, childVar, imports, lines, counter, options);
-    const mArgs = [childVar, `parent=${pyStr(mount.parent)}`, `name=${pyStr(mount.name)}`];
-    const tfExpr = formatPythonTransformExpr(mount.xyz, mount.rpy_deg);
-    if (tfExpr) {
+    const child = compileRigNode(mount.rig, imports, options);
+    const transformExpr = formatPythonTransformExpr(mount.xyz, mount.rpy_deg);
+    if (transformExpr) {
       imports.add('from ribcage.msgs import Transform');
-      mArgs.push(`transform=${tfExpr}`);
     }
-    lines.push(`${varName}.attach(${mArgs.join(', ')})`);
+    mounts.push({ mount, detachFirst, child, transformExpr });
   }
 
-  // Emit explicit RigBounds override if present
+  let boundsExpr: string | null = null;
   if (spec.bounds) {
     imports.add('from ribcage.rig import RigBounds');
     const bArgs = [
@@ -671,25 +928,84 @@ function emitRigCode(
       imports.add('from ribcage.msgs import Transform');
       bArgs.push(`origin=${bTf}`);
     }
-    lines.push(`${varName}.bounds = RigBounds(${bArgs.join(', ')})`);
+    boundsExpr = `RigBounds(${bArgs.join(', ')})`;
+  }
+
+  return {
+    spec,
+    ctorExpr,
+    baseInfo,
+    contractCname,
+    driverOps,
+    frameOps,
+    removedBuiltinDetaches,
+    mounts,
+    boundsExpr,
+  };
+}
+
+function emitNodeMutations(
+  node: CompiledRigNode,
+  targetVar: string,
+  lines: string[],
+  usedNames: Set<string>,
+  indent = '',
+): void {
+  if (node.contractCname !== null) {
+    lines.push(`${indent}${targetVar}.contract = ${node.contractCname}`);
+  }
+  for (const op of node.driverOps) {
+    lines.push(`${indent}${targetVar}${op}`);
+  }
+  for (const op of node.frameOps) {
+    lines.push(`${indent}${targetVar}${op}`);
+  }
+  for (const builtinName of node.removedBuiltinDetaches) {
+    lines.push(`${indent}${targetVar}.detach(${pyStr(builtinName)})`);
+  }
+  for (const cm of node.mounts) {
+    if (cm.detachFirst) {
+      lines.push(`${indent}${targetVar}.detach(${pyStr(cm.mount.name)})`);
+    }
+
+    let childExpr: string;
+    if (!hasNodeMutations(cm.child)) {
+      childExpr = cm.child.ctorExpr;
+    } else {
+      const childVar = allocVarName(cm.mount.name, usedNames);
+      lines.push(`${indent}${childVar} = ${cm.child.ctorExpr}`);
+      emitNodeMutations(cm.child, childVar, lines, usedNames, indent);
+      childExpr = childVar;
+    }
+
+    const mArgs = [
+      childExpr,
+      `parent=${pyStr(cm.mount.parent)}`,
+      `name=${pyStr(cm.mount.name)}`,
+    ];
+    if (cm.transformExpr) {
+      mArgs.push(`transform=${cm.transformExpr}`);
+    }
+    lines.push(`${indent}${targetVar}.attach(${mArgs.join(', ')})`);
+  }
+  if (node.boundsExpr !== null) {
+    lines.push(`${indent}${targetVar}.bounds = ${node.boundsExpr}`);
   }
 }
 
-/**
- * Generates clean, deterministic, idiomatic `ribcage` Python code reconstructing a `RigSpec`,
- * mirroring `ribcage`'s `Rig.to_python_code()`.
- */
-export function generateRigPythonCode(
-  spec: RigSpec,
-  varName = 'rig',
-  options?: GenerateRigPythonOptions,
-): string {
-  const imports = new Set<string>();
-  const bodyLines: string[] = [];
-  emitRigCode(spec, varName, imports, bodyLines, { value: 0 }, options);
+function formatPathAttrExpr(rawPath: string, imports: Set<string>): string {
+  if (isUri(rawPath)) {
+    return pyStr(rawPath);
+  }
+  imports.add('from pathlib import Path');
+  return `Path(${pyStr(rawPath)})`;
+}
 
+function formatImportHeader(imports: Set<string>): string {
   const allImports = Array.from(imports);
-  const stdImports = allImports.filter((imp) => imp.startsWith('from pathlib')).sort();
+  const stdImports = allImports
+    .filter((imp) => imp.startsWith('from pathlib') || imp.startsWith('from typing'))
+    .sort();
   const rcImports = allImports
     .filter((imp) => imp.startsWith('import ribcage') || imp.startsWith('from ribcage'))
     .sort();
@@ -701,7 +1017,199 @@ export function generateRigPythonCode(
   for (const grp of [stdImports, rcImports, domainImports]) {
     if (grp.length > 0) sections.push(grp.join('\n'));
   }
-  const header = sections.join('\n\n');
+  return sections.join('\n\n');
+}
+
+function renderClassMode(
+  root: CompiledRigNode,
+  varName: string,
+  imports: Set<string>,
+  options?: GenerateRigPythonOptions,
+): string {
+  imports.add('import ribcage as rc');
+  const category = resolveRigCategory(root.spec, options);
+  const baseInfo = root.baseInfo;
+  const hasMutations = hasNodeMutations(root);
+
+  // Determine structural shape & any class-mode-specific imports before allocating local vars
+  let parentClass = 'rc.Rig';
+  let useInit = false;
+  let initSignature = '';
+  let superInitCall = '';
+  const classAttrs: string[] = [];
+  let putMutationsInInit = false;
+
+  if (baseInfo.kind === 'preset') {
+    parentClass = baseInfo.className;
+    const hasCustomName = baseInfo.acceptsName && baseInfo.defaultName !== root.spec.name;
+    const hasDetaches = hasNodeDetaches(root);
+    const hasPresetKwargs = baseInfo.kwargsArgs.length > 0;
+
+    if (hasDetaches || hasCustomName || hasPresetKwargs) {
+      useInit = true;
+      putMutationsInInit = true;
+      imports.add('from typing import Any');
+      if (baseInfo.acceptsName) {
+        const defaultNameLit = hasCustomName
+          ? pyStr(root.spec.name)
+          : baseInfo.defaultName
+            ? pyStr(baseInfo.defaultName)
+            : 'None';
+        initSignature = `def __init__(self, name: str | None = ${defaultNameLit}, **kwargs: Any) -> None:`;
+        const superArgs = ['name=name', ...baseInfo.kwargsArgs, '**kwargs'];
+        superInitCall = `super().__init__(${superArgs.join(', ')})`;
+      } else {
+        initSignature = 'def __init__(self, **kwargs: Any) -> None:';
+        const superArgs = [...baseInfo.kwargsArgs, '**kwargs'];
+        superInitCall = `super().__init__(${superArgs.join(', ')})`;
+      }
+    }
+  } else if (baseInfo.kind === 'catalog') {
+    classAttrs.push(`urdf = robots.${baseInfo.attr}`);
+    if (!baseInfo.isDefaultName) {
+      useInit = true;
+      imports.add('from typing import Any');
+      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
+      superInitCall = 'super().__init__(name=name, **kwargs)';
+    }
+  } else if (baseInfo.kind === 'urdf') {
+    const urdfExpr = formatPathAttrExpr(baseInfo.path, imports);
+    if (baseInfo.packageDirs) {
+      useInit = true;
+      putMutationsInInit = true;
+      imports.add('from typing import Any');
+      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
+      const superArgs = [
+        'name=name',
+        `urdf=${urdfExpr}`,
+        `package_dirs=${pyLiteral(baseInfo.packageDirs)}`,
+      ];
+      if (baseInfo.mjcfPath) {
+        superArgs.push(`mjcf=${formatPathAttrExpr(baseInfo.mjcfPath, imports)}`);
+      }
+      superArgs.push('**kwargs');
+      superInitCall = `super().__init__(${superArgs.join(', ')})`;
+    } else {
+      classAttrs.push(`urdf = ${urdfExpr}`);
+      if (baseInfo.mjcfPath) {
+        classAttrs.push(`mjcf = ${formatPathAttrExpr(baseInfo.mjcfPath, imports)}`);
+      }
+      const stem = pathFileStem(baseInfo.path);
+      if (root.spec.name && root.spec.name !== stem) {
+        useInit = true;
+        imports.add('from typing import Any');
+        initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
+        superInitCall = 'super().__init__(name=name, **kwargs)';
+      }
+    }
+  } else if (baseInfo.kind === 'mjcf') {
+    const mjcfExpr = formatPathAttrExpr(baseInfo.path, imports);
+    classAttrs.push(`mjcf = ${mjcfExpr}`);
+    const stem = pathFileStem(baseInfo.path);
+    if (root.spec.name && root.spec.name !== stem) {
+      useInit = true;
+      imports.add('from typing import Any');
+      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
+      superInitCall = 'super().__init__(name=name, **kwargs)';
+    }
+  } else {
+    // primitives or fallback rc.Rig(...)
+    useInit = true;
+    putMutationsInInit = true;
+    initSignature = 'def __init__(self) -> None:';
+    superInitCall = `super().__init__(${baseInfo.rigArgs.join(', ')})`;
+  }
+
+  const importedSymbols = extractImportedSymbols(imports);
+  const className = deriveClassName(root.spec, baseInfo, importedSymbols, options?.className);
+
+  const usedNames = new Set<string>([
+    ...PY_KEYWORDS,
+    ...importedSymbols,
+    'self',
+    varName,
+    className,
+  ]);
+  if (useInit && initSignature.includes('**kwargs')) {
+    usedNames.add('kwargs');
+  }
+  if (useInit && initSignature.includes('name:')) {
+    usedNames.add('name');
+  }
+
+  const classLines: string[] = [
+    `@rc.rig(category=${pyStr(category)})`,
+    `class ${className}(${parentClass}):`,
+  ];
+
+  const blocks: string[][] = [];
+  if (classAttrs.length > 0) {
+    blocks.push(classAttrs.map((a) => `    ${a}`));
+  }
+
+  if (useInit) {
+    const initBlock: string[] = [`    ${initSignature}`, `        ${superInitCall}`];
+    if (putMutationsInInit && hasMutations) {
+      emitNodeMutations(root, 'self', initBlock, usedNames, '        ');
+    }
+    blocks.push(initBlock);
+  }
+
+  if (!putMutationsInInit && hasMutations) {
+    const buildBlock: string[] = ['    def build(self) -> None:'];
+    if (baseInfo.kind === 'preset') {
+      buildBlock.push('        super().build()');
+    }
+    emitNodeMutations(root, 'self', buildBlock, usedNames, '        ');
+    blocks.push(buildBlock);
+  }
+
+  if (blocks.length === 0) {
+    classLines.push('    pass');
+  } else {
+    blocks.forEach((block, idx) => {
+      if (idx > 0) classLines.push('');
+      classLines.push(...block);
+    });
+  }
+
+  const header = formatImportHeader(imports);
+  const body = classLines.join('\n');
+  return header ? `${header}\n\n\n${body}\n` : `${body}\n`;
+}
+
+function renderScriptMode(root: CompiledRigNode, varName: string, imports: Set<string>): string {
+  const importedSymbols = extractImportedSymbols(imports);
+  const usedNames = new Set<string>([...PY_KEYWORDS, ...importedSymbols, 'self', varName]);
+
+  const bodyLines: string[] = [`${varName} = ${root.ctorExpr}`];
+  emitNodeMutations(root, varName, bodyLines, usedNames, '');
+
+  const header = formatImportHeader(imports);
   const body = bodyLines.join('\n');
   return header ? `${header}\n\n${body}\n` : `${body}\n`;
+}
+
+/**
+ * Generates clean, deterministic, idiomatic `ribcage` Python code reconstructing a `RigSpec`,
+ * mirroring `ribcage`'s `Rig.to_python_code()`.
+ *
+ * Defaults to `'script'` mode (or `'class'` when `options.className` is explicitly provided)
+ * so existing callers remain backward compatible; Studio's Export Python modal passes
+ * `mode: 'class'` by default.
+ */
+export function generateRigPythonCode(
+  spec: RigSpec,
+  varName = 'rig',
+  options?: GenerateRigPythonOptions,
+): string {
+  const effectiveMode: PythonCodegenMode =
+    options?.mode ?? (options?.className ? 'class' : 'script');
+  const imports = new Set<string>();
+  const root = compileRigNode(spec, imports, options);
+
+  if (effectiveMode === 'class') {
+    return renderClassMode(root, varName, imports, options);
+  }
+  return renderScriptMode(root, varName, imports);
 }

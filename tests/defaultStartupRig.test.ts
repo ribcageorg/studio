@@ -107,12 +107,10 @@ const EXPECTED_STARTUP_PYTHON = [
   'from rigs.go2 import Go2WebRtc',
   '',
   'rig = Go2WebRtc()',
-  'compute_1 = Go2Compute()',
-  'lidar_2 = Mid360()',
-  'compute_1.attach(lidar_2, parent="lidar_mount", name="lidar")',
-  'respeaker_3 = ReSpeaker()',
-  'compute_1.attach(respeaker_3, parent="top_mount", name="respeaker")',
-  'rig.attach(compute_1, parent="base", name="compute")',
+  'compute = Go2Compute()',
+  'compute.attach(Mid360(), parent="lidar_mount", name="lidar")',
+  'compute.attach(ReSpeaker(), parent="top_mount", name="respeaker")',
+  'rig.attach(compute, parent="base", name="compute")',
   '',
 ].join('\n');
 

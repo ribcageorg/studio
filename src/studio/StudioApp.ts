@@ -43,7 +43,7 @@ import {
   StudioHistory,
   type StudioHistorySnapshot,
 } from './history';
-import { generateRigPythonCode } from './pythonCodegen';
+import { generateRigPythonCode, type PythonCodegenMode } from './pythonCodegen';
 import {
   addCustomFrame,
   addCustomFrameAtPath,
@@ -247,6 +247,7 @@ export class RibcageStudioApp {
   private floorGridStyle: FloorGridStyle;
   private cameraProjection: CameraProjectionMode;
   private modalMode: ModalMode = null;
+  private pythonExportMode: PythonCodegenMode = 'class';
   private urdfExportFormat: MeshExportFormat = 'stl';
   private urdfModalSeq = 0;
   private exportMenuOpen = false;
@@ -4126,28 +4127,68 @@ export class RibcageStudioApp {
     } else if (this.modalMode === 'urdf' && this.spec) {
       this.renderUrdfModalContent(body, foot, footRight, this.spec, this.urdfModalSeq);
     } else if (this.modalMode === 'python' && this.spec) {
-      const code = generateRigPythonCode(this.spec, 'rig', {
-        catalog: this.catalog?.entries,
-      });
-      body.appendChild(
-        createEl(
-          'div',
-          'studio-modal-hint',
-          'Deterministic runnable Python code matching `Rig.to_python_code()`. Paste directly into a Ribcage script.',
-        ),
-      );
+      const currentSpec = this.spec;
+      const modeHints: Record<PythonCodegenMode, string> = {
+        class:
+          'Reusable `@rc.rig` subclass definition. Drop into a Ribcage module or register as a custom rig.',
+        script:
+          'Deterministic runnable Python script matching `Rig.to_python_code()`. Paste directly into a Ribcage script.',
+      };
+
+      const topBar = createEl('div', 'studio-python-modal-bar');
+      const hintEl = createEl('div', 'studio-modal-hint');
+      const toggleGroup = createEl('div', 'studio-segmented-toggle');
+      toggleGroup.setAttribute('role', 'group');
+      toggleGroup.setAttribute('aria-label', 'Python export format');
+      toggleGroup.setAttribute('data-python-mode-toggle', 'true');
+
+      const modeButtons = new Map<PythonCodegenMode, HTMLButtonElement>();
       const area = createEl('textarea', 'studio-code-area');
       area.readOnly = true;
-      area.value = code;
-      body.appendChild(area);
+      const metaEl = createEl('span', 'studio-section-meta');
+      let currentCode = '';
 
-      foot.appendChild(
-        createEl('span', 'studio-section-meta', `${code.split('\n').length - 1} lines · ribcage`),
-      );
+      const syncPythonMode = (mode: PythonCodegenMode): void => {
+        this.pythonExportMode = mode;
+        currentCode = generateRigPythonCode(currentSpec, 'rig', {
+          catalog: this.catalog?.entries,
+          mode,
+        });
+        hintEl.textContent = modeHints[mode];
+        area.value = currentCode;
+        const lineCount = currentCode.split('\n').length - 1;
+        metaEl.textContent = `${lineCount} lines · ribcage · ${mode}`;
+        for (const [m, btn] of modeButtons) {
+          const active = m === mode;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        }
+      };
+
+      const modeDefs: ReadonlyArray<{ mode: PythonCodegenMode; label: string }> = [
+        { mode: 'class', label: 'Class' },
+        { mode: 'script', label: 'Script' },
+      ];
+      for (const { mode, label } of modeDefs) {
+        const btn = createEl('button', 'studio-segmented-btn', label);
+        btn.type = 'button';
+        btn.setAttribute('data-python-mode', mode);
+        btn.addEventListener('click', () => syncPythonMode(mode));
+        modeButtons.set(mode, btn);
+        toggleGroup.appendChild(btn);
+      }
+
+      topBar.append(hintEl, toggleGroup);
+      body.append(topBar, area);
+      foot.appendChild(metaEl);
+
+      syncPythonMode(this.pythonExportMode);
+
       const copyBtn = createEl('button', 'st-btn is-accent', 'Copy Python');
       copyBtn.type = 'button';
+      copyBtn.setAttribute('data-action', 'python-copy');
       copyBtn.addEventListener('click', () => {
-        void copyTextToClipboard(code).then(() => {
+        void copyTextToClipboard(currentCode).then(() => {
           copyBtn.textContent = 'COPIED ✓';
           this.showToast('Python code copied to clipboard');
           setTimeout(() => {

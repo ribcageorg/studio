@@ -514,15 +514,14 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
       generateRigPythonCode({ ...syntheticComposite, name: 'ugv_west', accepts_name: false }),
     ).toBe('from acme.robots import FieldUgv\n\nrig = FieldUgv()\n');
 
-    // Editing a built-in mount emits public rig.detach(...) + re-attach
+    // Editing a built-in mount emits public rig.detach(...) + re-attach (inlining leaf child)
     const edited = structuredClone(syntheticComposite);
     edited.mounts[0]!.xyz = [0.35, 0, 0.2];
     const editedCode = generateRigPythonCode(edited);
     expect(editedCode).not.toMatch(/\._\w+\(/);
     expect(editedCode).toContain('rig.detach("front_radar")');
-    expect(editedCode).toContain('front_radar_1 = Radar4D(range_m=80.0)');
     expect(editedCode).toContain(
-      'rig.attach(front_radar_1, parent="bumper", name="front_radar", transform=Transform.from_xyz(x=0.35, z=0.2))',
+      'rig.attach(Radar4D(range_m=80.0), parent="bumper", name="front_radar", transform=Transform.from_xyz(x=0.35, z=0.2))',
     );
 
     // Removing a built-in mount emits public rig.detach(...)
@@ -692,9 +691,8 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(code).toContain(
       'rig.add_frame("lidar_bracket", parent="front_camera", transform=Transform.from_xyz(x=-0.072, z=0.095))',
     );
-    expect(code).toContain('lidar_1 = Mid360()');
     expect(code).toContain(
-      'rig.attach(lidar_1, parent="lidar_bracket", name="lidar", transform=Transform.from_xyz(z=0.015) * Transform.from_rpy(pitch=60.0, degrees=True))',
+      'rig.attach(Mid360(), parent="lidar_bracket", name="lidar", transform=Transform.from_xyz(z=0.015) * Transform.from_rpy(pitch=60.0, degrees=True))',
     );
     // Deterministic across calls
     expect(generateRigPythonCode(composed)).toBe(code);
@@ -714,10 +712,7 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(movedCode).toContain('rig = Go2WebRtcMid360()');
     expect(movedCode).toContain('rig.detach("lidar")');
     expect(movedCode).toContain(
-      'lidar_1 = Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz"))',
-    );
-    expect(movedCode).toContain(
-      'rig.attach(lidar_1, parent="front_camera", name="lidar", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
+      'rig.attach(Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz")), parent="front_camera", name="lidar", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
     );
 
     const detachedGo2Mid = removeMount(go2Mid, 'lidar');
@@ -734,9 +729,8 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(movedRoverCode).toContain('from rigs.rover import Rover');
     expect(movedRoverCode).toContain('rig = Rover()');
     expect(movedRoverCode).toContain('rig.detach("lidar")');
-    expect(movedRoverCode).toContain('lidar_1 = Lidar2D()');
     expect(movedRoverCode).toContain(
-      'rig.attach(lidar_1, parent="base_link", name="lidar", transform=Transform.from_xyz(x=0.1, z=0.2))',
+      'rig.attach(Lidar2D(), parent="base_link", name="lidar", transform=Transform.from_xyz(x=0.1, z=0.2))',
     );
   });
 
@@ -767,7 +761,7 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
       mounts: [],
     };
     const primCode = generateRigPythonCode(primWithMjcf);
-    expect(primCode).toContain('mjcf_path="robots/custom_rover.xml"');
+    expect(primCode).toContain('mjcf="robots/custom_rover.xml"');
 
     const go2Dds = loadCatalogSpecFromDisk('go2_dds.rig.json');
     const rover = loadCatalogSpecFromDisk('rover.rig.json');
@@ -790,13 +784,12 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(nestedCode).toContain('from rigs.rover import Rover');
     expect(nestedCode).toContain('from hardware.mid360.rig import Mid360');
     expect(nestedCode).toContain('rig = Go2Dds()');
-    expect(nestedCode).toContain('payload_1 = Rover()');
-    expect(nestedCode).toContain('top_mid360_2 = Mid360()');
+    expect(nestedCode).toContain('payload = Rover()');
     expect(nestedCode).toContain(
-      'payload_1.attach(top_mid360_2, parent="base_link", name="top_mid360", transform=Transform.from_xyz(z=0.25))',
+      'payload.attach(Mid360(), parent="base_link", name="top_mid360", transform=Transform.from_xyz(z=0.25))',
     );
     expect(nestedCode).toContain(
-      'rig.attach(payload_1, parent="base", name="payload", transform=Transform.from_xyz(z=0.15))',
+      'rig.attach(payload, parent="base", name="payload", transform=Transform.from_xyz(z=0.15))',
     );
   });
 
@@ -855,10 +848,10 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(composedCode).toContain('import ribcage as rc');
     expect(composedCode).toContain('from hardware.mid360.rig import Mid360');
     expect(composedCode).toContain('rig = rc.Rig.from_urdf(robots.spot)');
-    expect(composedCode).toContain('lidar_1 = Mid360()');
-    expect(composedCode).toContain('arm_2 = rc.Rig.from_urdf(robots.piper)');
-    expect(composedCode).toContain('rig.attach(lidar_1, parent="body", name="lidar"');
-    expect(composedCode).toContain('rig.attach(arm_2, parent="body", name="arm"');
+    expect(composedCode).toContain('rig.attach(Mid360(), parent="body", name="lidar"');
+    expect(composedCode).toContain(
+      'rig.attach(rc.Rig.from_urdf(robots.piper), parent="body", name="arm"',
+    );
   });
 
   it('emits idiomatic .add_optical_frame() and Transform.optical() in Python codegen (#468)', () => {
@@ -954,8 +947,9 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     }).spec;
     const nestedOpt = addOpticalFrameAtPath(mounted, ['lidar'], { parent: 'mid360_base' }).spec;
     const nestedCode = generateRigPythonCode(nestedOpt);
-    expect(nestedCode).toContain('lidar_1 = Mid360()');
-    expect(nestedCode).toContain('lidar_1.frame("mid360_base").add_optical_frame()');
+    expect(nestedCode).toContain('lidar = Mid360()');
+    expect(nestedCode).toContain('lidar.frame("mid360_base").add_optical_frame()');
+    expect(nestedCode).toContain('rig.attach(lidar, parent="front_camera", name="lidar")');
     expect(nestedCode).not.toContain('from ribcage.msgs import Transform');
   });
 });

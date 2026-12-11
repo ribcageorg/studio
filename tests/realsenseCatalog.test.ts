@@ -228,8 +228,7 @@ describe('RealSense D435i & D455 catalog entries, Python export, auto-mount, TF 
           'from rigs.go2 import Go2WebRtc',
           '',
           'rig = Go2WebRtc()',
-          `realsense_1 = ${tc.className}()`,
-          'rig.attach(realsense_1, parent="front_camera", name="realsense")',
+          `rig.attach(${tc.className}(), parent="front_camera", name="realsense")`,
           '',
         ].join('\n'),
       );
