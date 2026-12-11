@@ -142,7 +142,7 @@ export function parseWheelZoomMode(raw: string | null | undefined): WheelZoomMod
   return undefined;
 }
 
-export type CameraViewPreset = 'iso' | ViewCubeTargetId;
+export type CameraViewPreset = 'home' | 'iso' | ViewCubeTargetId;
 export interface CameraViewAngles {
   azimuth: number;
   elevation: number;
@@ -806,6 +806,8 @@ export class StudioViewport {
   private orbitRadius = 4.0;
   private homeAzimuth = DEFAULT_AZIMUTH;
   private homeElevation = DEFAULT_ELEVATION;
+  private framedAzimuth = DEFAULT_AZIMUTH;
+  private framedElevation = DEFAULT_ELEVATION;
   private azimuth = DEFAULT_AZIMUTH;
   private elevation = DEFAULT_ELEVATION;
   private cameraAnim: CameraSnapAnimation | null = null;
@@ -816,6 +818,7 @@ export class StudioViewport {
   private collapsedFraming: ProjectedBoxFramingResult | null = null;
   private explodedFraming: ProjectedBoxFramingResult | null = null;
   private inHomeMode = true;
+  private inAutoFramingPose = true;
   private framingBoundsRadius = 0.45;
   private baseOrthoHalfH = 0.64;
   private activeOrthoHalfH = 0.64;
@@ -919,6 +922,8 @@ export class StudioViewport {
     if (initialView) {
       this.homeAzimuth = initialView.azimuth;
       this.homeElevation = initialView.elevation;
+      this.framedAzimuth = initialView.azimuth;
+      this.framedElevation = initialView.elevation;
       this.azimuth = initialView.azimuth;
       this.elevation = initialView.elevation;
     }
@@ -1632,7 +1637,7 @@ export class StudioViewport {
         const pts = Array.from(this.activeTouchPointers.values());
         this.lastPinchDistance = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
         this.cancelCameraAnimation();
-        this.inHomeMode = false;
+        this.exitAutoFramingMode();
         this.pointerMode = 'pinch';
         this.dragPointerId = null;
         this.canvasEl.setPointerCapture?.(e.pointerId);
@@ -1716,7 +1721,7 @@ export class StudioViewport {
             const zoomFactor = dist / this.lastPinchDistance;
             if (Math.abs(zoomFactor - 1) > 1e-4) {
               this.cancelCameraAnimation();
-              this.inHomeMode = false;
+              this.exitAutoFramingMode();
               this.cameraZoom = THREE.MathUtils.clamp(
                 this.cameraZoom * zoomFactor,
                 MIN_ZOOM,
@@ -1779,7 +1784,7 @@ export class StudioViewport {
     } else if (this.pointerMode === 'pan') {
       this.cancelCameraAnimation();
       if (dx !== 0 || dy !== 0) {
-        this.inHomeMode = false;
+        this.exitAutoFramingMode();
       }
       const rect = this.canvasEl.getBoundingClientRect();
       const viewHeight = Math.max(1, rect.height);
@@ -1876,7 +1881,7 @@ export class StudioViewport {
     e.preventDefault();
     this.cancelCameraAnimation();
     if (e.deltaY !== 0) {
-      this.inHomeMode = false;
+      this.exitAutoFramingMode();
     }
     const zoomFactor = Math.exp(-e.deltaY * 0.0014);
     this.cameraZoom = THREE.MathUtils.clamp(this.cameraZoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
@@ -5281,6 +5286,9 @@ export class StudioViewport {
       this.updateOverlayPositions();
     } else {
       this.computeSceneFraming();
+      if (this.inAutoFramingPose) {
+        this.syncHomeFramingForExplode();
+      }
       this.updateOutlineWidths();
       this.updateOverlayPositions();
     }
@@ -5747,16 +5755,16 @@ export class StudioViewport {
     this.collapsedFraming = computeProjectedBoxFraming({
       box: this.collapsedFramingBox,
       aspect: collapsedAspect,
-      azimuth: this.homeAzimuth,
-      elevation: this.homeElevation,
+      azimuth: this.framedAzimuth,
+      elevation: this.framedElevation,
       fovDeg: PERSP_FOV_DEG,
       targetFill: HOME_TARGET_FILL_RATIO,
     });
     this.explodedFraming = computeProjectedBoxFraming({
       box: this.explodedFramingBox,
       aspect: explodedAspect,
-      azimuth: this.homeAzimuth,
-      elevation: this.homeElevation,
+      azimuth: this.framedAzimuth,
+      elevation: this.framedElevation,
       fovDeg: PERSP_FOV_DEG,
       targetFill: HOME_TARGET_FILL_RATIO,
     });
@@ -5769,7 +5777,7 @@ export class StudioViewport {
       return;
     }
     this.syncInterpolatedHomeBaseFraming();
-    if (!this.inHomeMode) {
+    if (!this.inAutoFramingPose) {
       return;
     }
     if (this.cameraAnim) {
@@ -6283,22 +6291,35 @@ export class StudioViewport {
     return this.inHomeMode;
   }
 
+  public isInAutoFramingPose(): boolean {
+    return this.inAutoFramingPose;
+  }
+
+  private exitAutoFramingMode(): void {
+    this.inAutoFramingPose = false;
+    this.inHomeMode = false;
+  }
+
   public snapToView(
     viewId: ViewCubeTargetId,
     options?: { immediate?: boolean },
   ): boolean {
     const resolved = resolveViewCubeAngles(viewId, this.azimuth);
     if (!resolved) return false;
+    this.framedAzimuth = resolved.azimuth;
+    this.framedElevation = resolved.elevation;
+    this.computeSceneFraming();
+    this.inAutoFramingPose = true;
     this.inHomeMode = false;
     this.startCameraAnimation(
       {
         azimuth: resolved.azimuth,
         elevation: resolved.elevation,
         target: this.baseOrbitTarget.clone(),
-        radius: this.orbitRadius,
-        zoom: this.cameraZoom,
-        orthoHalfH: this.activeOrthoHalfH,
-        perspDistance: this.activePerspDistance,
+        radius: this.baseOrbitRadius,
+        zoom: 1.0,
+        orthoHalfH: this.baseOrthoHalfH,
+        perspDistance: this.basePerspDistance,
       },
       options?.immediate ?? false,
     );
@@ -6314,20 +6335,21 @@ export class StudioViewport {
     if (options?.updateHome) {
       this.homeAzimuth = resolved.azimuth;
       this.homeElevation = resolved.elevation;
-      this.computeSceneFraming();
-      this.inHomeMode = true;
-    } else {
-      this.inHomeMode = false;
     }
+    this.framedAzimuth = resolved.azimuth;
+    this.framedElevation = resolved.elevation;
+    this.computeSceneFraming();
+    this.inAutoFramingPose = true;
+    this.inHomeMode = Boolean(options?.updateHome);
     this.startCameraAnimation(
       {
         azimuth: resolved.azimuth,
         elevation: resolved.elevation,
         target: this.baseOrbitTarget.clone(),
-        radius: options?.updateHome ? this.baseOrbitRadius : this.orbitRadius,
-        zoom: options?.updateHome ? 1.0 : this.cameraZoom,
-        orthoHalfH: options?.updateHome ? this.baseOrthoHalfH : this.activeOrthoHalfH,
-        perspDistance: options?.updateHome ? this.basePerspDistance : this.activePerspDistance,
+        radius: this.baseOrbitRadius,
+        zoom: 1.0,
+        orthoHalfH: this.baseOrthoHalfH,
+        perspDistance: this.basePerspDistance,
       },
       options?.immediate ?? false,
     );
@@ -6342,7 +6364,10 @@ export class StudioViewport {
   }
 
   public snapToHome(options?: { immediate?: boolean }): void {
+    this.framedAzimuth = this.homeAzimuth;
+    this.framedElevation = this.homeElevation;
     this.computeSceneFraming();
+    this.inAutoFramingPose = true;
     this.inHomeMode = true;
     this.startCameraAnimation(
       {
@@ -6365,7 +6390,7 @@ export class StudioViewport {
   private applyOrbitDelta(dx: number, dy: number): void {
     this.cancelCameraAnimation();
     if (dx !== 0 || dy !== 0) {
-      this.inHomeMode = false;
+      this.exitAutoFramingMode();
     }
     this.azimuth -= dx * 0.0085;
     this.elevation = THREE.MathUtils.clamp(
@@ -6555,7 +6580,7 @@ export class StudioViewport {
       this.renderer.setSize(width, height, false);
     }
 
-    if (this.recomputeHomeFramings(width, height, aspect) && this.inHomeMode) {
+    if (this.recomputeHomeFramings(width, height, aspect) && this.inAutoFramingPose) {
       if (this.cameraAnim) {
         this.cameraAnim.targetTarget.copy(this.baseOrbitTarget);
         this.cameraAnim.targetOrthoHalfH = this.baseOrthoHalfH;

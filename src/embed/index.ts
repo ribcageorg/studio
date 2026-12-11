@@ -50,6 +50,8 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   const cameraProjection = parsedCamera.projection;
   const cameraView =
     parseCameraView(el.getAttribute('data-camera-view')) ??
+    parseCameraView(el.getAttribute('data-view')) ??
+    parseCameraView(el.getAttribute('data-pose')) ??
     parseCameraView(el.getAttribute('data-camera-angles')) ??
     parsedCamera.view;
   const minimal = parseBoolAttribute(el.getAttribute('data-minimal'));

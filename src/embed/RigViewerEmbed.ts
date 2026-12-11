@@ -104,8 +104,12 @@ export interface RibcageRigViewerOptions {
   cameraProjection?: CameraProjectionMode;
   /** Clean alias supporting projection (`ortho` | `persp`), view preset (`iso`, `front`, ...), or `persp:iso` / `ortho:35,25`. */
   camera?: CameraProjectionMode | string;
-  /** Initial / Home camera view preset (`iso`, `front`, `top`, ...) or `{ azimuth, elevation }` / `"azDeg,elDeg"`. */
+  /** Initial / Home camera view preset (`home`, `iso`, `front`, `right`, `top`, ViewCube edges/corners) or `{ azimuth, elevation }` / `"azDeg,elDeg"`. */
   cameraView?: CameraViewInput;
+  /** Clean alias for `cameraView` (`data-view`). */
+  view?: CameraViewInput;
+  /** Clean alias for `cameraView` (`data-pose`). */
+  pose?: CameraViewInput;
   /** Minimal embed mode: defaults chrome controls (`showToolbar`, `showViewCube`, `showHome`, `showHint`, `showTitle`) off and omits disabled chrome DOM cleanly. */
   minimal?: boolean;
   /** Show bottom control toolbar (`data-toolbar`). Defaults to `!minimal`. */
@@ -385,8 +389,12 @@ export class RibcageRigViewer {
 
     this.cameraView =
       parseCameraView(options.cameraView) ??
+      parseCameraView(options.view) ??
+      parseCameraView(options.pose) ??
       parsedOptCamera.view ??
       parseCameraView(container.getAttribute('data-camera-view')) ??
+      parseCameraView(container.getAttribute('data-view')) ??
+      parseCameraView(container.getAttribute('data-pose')) ??
       parseCameraView(container.getAttribute('data-camera-angles')) ??
       parsedAttrCamera.view;
 

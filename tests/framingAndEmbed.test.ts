@@ -806,7 +806,7 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     viewport.dispose();
   });
 
-  it('exits Home mode on manual orbit, pan, wheel zoom, touch pinch, or ViewCube snap so explode leaves camera untouched until resetView()', async () => {
+  it('exits Home mode on manual orbit, pan, wheel zoom, or touch pinch so explode leaves camera untouched until resetView(), while ViewCube snap stays in auto-framing pose', async () => {
     const spec = makeMountedGo2Mid360Spec();
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -899,15 +899,23 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     );
     assertPoseUnchangedOnExplode();
 
-    // 5. ViewCube snap exits Home mode
+    // 5. ViewCube snap exits Home mode while keeping auto-framing active for that pose
     viewport.resetView();
     expect(viewport.isInHomeMode()).toBe(true);
+    expect(viewport.isInAutoFramingPose()).toBe(true);
     expect(viewport.snapToView('front', { immediate: true })).toBe(true);
-    assertPoseUnchangedOnExplode();
+    expect(viewport.isInHomeMode()).toBe(false);
+    expect(viewport.isInAutoFramingPose()).toBe(true);
+    const frontCollapsed = viewport.getFramingState();
+    viewport.setExploded(true, { immediate: true });
+    expect(viewport.getFramingState().orthoHalfH).toBeGreaterThan(frontCollapsed.orthoHalfH * 1.15);
+    viewport.setExploded(false, { immediate: true });
+    expect(viewport.getFramingState().orthoHalfH).toBeCloseTo(frontCollapsed.orthoHalfH, 5);
 
     // Clicking Home / snapToHome restores Home mode cleanly
     viewport.snapToHome({ immediate: true });
     expect(viewport.isInHomeMode()).toBe(true);
+    expect(viewport.isInAutoFramingPose()).toBe(true);
     viewport.setExploded(true, { immediate: true });
     expect(viewport.getFramingState().orthoHalfH).toBeGreaterThan(homeCollapsed.orthoHalfH * 1.15);
 
