@@ -2,10 +2,16 @@ import { RibcageFlowGraph, type RibcageFlowGraphOptions } from '../flow/FlowGrap
 import { isWidgetMounted } from '../shared/dom';
 import {
   RibcageRigViewer,
+  parseCameraProjectionMode,
+  parseFloorGridStyle,
+  parseTfAttribute,
   parseWheelZoomMode,
+  type CameraProjectionMode,
+  type FloorGridStyle,
   type RibcageRigViewerOptions,
+  type TfVisibilityMode,
   type WheelZoomMode,
-} from '../viewer/RigViewer';
+} from './RigViewerEmbed';
 import { parseRigRenderStyle, type RigRenderStyle } from '../viewer/lineArt';
 import {
   computeFrameTransformsThree,
@@ -29,9 +35,19 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   if (existing instanceof RibcageRigViewer) return existing;
   const wheelZoom = parseWheelZoomMode(el.getAttribute('data-wheel-zoom'));
   const renderStyle = parseRigRenderStyle(el.getAttribute('data-render-style'));
+  const tfMode = parseTfAttribute(el.getAttribute('data-tf'));
+  const floorGridStyle = parseFloorGridStyle(el.getAttribute('data-grid'));
+  const cameraProjection = parseCameraProjectionMode(el.getAttribute('data-camera'));
+  const title = el.getAttribute('data-title')?.trim();
+  const studioUrl = el.getAttribute('data-studio-url')?.trim();
   const opts: RibcageRigViewerOptions = {};
   if (wheelZoom) opts.wheelZoom = wheelZoom;
   if (renderStyle) opts.renderStyle = renderStyle;
+  if (tfMode) opts.tfMode = tfMode;
+  if (floorGridStyle) opts.floorGridStyle = floorGridStyle;
+  if (cameraProjection) opts.cameraProjection = cameraProjection;
+  if (title) opts.title = title;
+  if (studioUrl) opts.studioUrl = studioUrl;
   const instance = new RibcageRigViewer(el, opts);
   mountedInstances.set(el, instance);
   return instance;
@@ -140,7 +156,15 @@ export const RibcageWidgets = {
   },
 };
 
-export type { RibcageRigViewerOptions, RibcageFlowGraphOptions, WheelZoomMode, RigRenderStyle };
+export type {
+  RibcageRigViewerOptions,
+  RibcageFlowGraphOptions,
+  WheelZoomMode,
+  RigRenderStyle,
+  CameraProjectionMode,
+  FloorGridStyle,
+  TfVisibilityMode,
+};
 export { RibcageRigViewer, RibcageFlowGraph };
 
 if (typeof window !== 'undefined') {

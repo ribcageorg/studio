@@ -3,7 +3,8 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mountAll, unmount } from '../src/embed/index';
+import { mountAll, getInstance, unmount } from '../src/embed/index';
+import { RibcageRigViewer } from '../src/embed/RigViewerEmbed';
 import { getThemePalette } from '../src/shared/theme';
 import {
   computeFrameTransformsThree,
@@ -18,7 +19,6 @@ import {
   parseRigRenderStyle,
   RIG_RENDER_STYLES,
 } from '../src/viewer/lineArt';
-import { RibcageRigViewer } from '../src/viewer/RigViewer';
 
 const FIXTURE_RAW = fs.readFileSync(
   path.resolve(__dirname, '../fixtures/go2_mid360.rig.json'),
@@ -46,7 +46,7 @@ describe('RibcageRigViewer wheel-zoom modes & resetView', () => {
     expect(viewer.getWheelZoom()).toBe('modifier');
     expect(el.getAttribute('data-wheel-zoom')).toBe('modifier');
     expect(el.querySelector('.rc-viewer-hint')?.textContent).toBe(
-      'DRAG TO ORBIT · CTRL+SCROLL TO ZOOM · HOVER TO EXPLODE',
+      'DRAG ORBIT · CTRL+SCROLL ZOOM',
     );
 
     const canvas = el.querySelector('canvas')!;
@@ -92,7 +92,7 @@ describe('RibcageRigViewer wheel-zoom modes & resetView', () => {
 
     expect(alwaysViewer.getWheelZoom()).toBe('always');
     expect(alwaysEl.querySelector('.rc-viewer-hint')?.textContent).toBe(
-      'DRAG TO ORBIT · SCROLL TO ZOOM · HOVER TO EXPLODE',
+      'DRAG ORBIT · SCROLL ZOOM',
     );
 
     const alwaysCanvas = alwaysEl.querySelector('canvas')!;
@@ -110,9 +110,7 @@ describe('RibcageRigViewer wheel-zoom modes & resetView', () => {
     await flush();
 
     expect(noneViewer.getWheelZoom()).toBe('none');
-    expect(noneEl.querySelector('.rc-viewer-hint')?.textContent).toBe(
-      'DRAG TO ORBIT · HOVER TO EXPLODE',
-    );
+    expect(noneEl.querySelector('.rc-viewer-hint')?.textContent).toBe('DRAG ORBIT');
 
     const noneCanvas = noneEl.querySelector('canvas')!;
     const ctrlWheel = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true });
@@ -135,12 +133,14 @@ describe('RibcageRigViewer wheel-zoom modes & resetView', () => {
 
     // Drag to change azimuth & elevation
     canvas.dispatchEvent(
-      new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }),
+      new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100, bubbles: true }),
     );
     canvas.dispatchEvent(
-      new MouseEvent('pointermove', { button: 0, clientX: 190, clientY: 150 }),
+      new MouseEvent('pointermove', { button: 0, clientX: 190, clientY: 150, bubbles: true }),
     );
-    canvas.dispatchEvent(new MouseEvent('pointerup', { button: 0, clientX: 190, clientY: 150 }));
+    canvas.dispatchEvent(
+      new MouseEvent('pointerup', { button: 0, clientX: 190, clientY: 150, bubbles: true }),
+    );
 
     // Wheel to change zoom
     canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, cancelable: true }));
@@ -160,12 +160,14 @@ describe('RibcageRigViewer wheel-zoom modes & resetView', () => {
 
     // Drag + zoom again, then call resetView() directly
     canvas.dispatchEvent(
-      new MouseEvent('pointerdown', { button: 0, clientX: 120, clientY: 120 }),
+      new MouseEvent('pointerdown', { button: 0, clientX: 120, clientY: 120, bubbles: true }),
     );
     canvas.dispatchEvent(
-      new MouseEvent('pointermove', { button: 0, clientX: 60, clientY: 80 }),
+      new MouseEvent('pointermove', { button: 0, clientX: 60, clientY: 80, bubbles: true }),
     );
-    canvas.dispatchEvent(new MouseEvent('pointerup', { button: 0, clientX: 60, clientY: 80 }));
+    canvas.dispatchEvent(
+      new MouseEvent('pointerup', { button: 0, clientX: 60, clientY: 80, bubbles: true }),
+    );
     canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, cancelable: true }));
     expect(viewer.getCameraZoom()).toBeLessThan(1.0);
 
@@ -441,7 +443,7 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     visual.dispose();
   });
 
-  it('renders structured { target, kwargs } drivers cleanly in RibcageRigViewer cards', async () => {
+  it('loads specs with structured { target, kwargs } drivers cleanly in unified RibcageRigViewer', async () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -466,10 +468,12 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     const viewer = new RibcageRigViewer(el, { spec, world: 'mujoco' });
     await flush();
 
-    const cardsText = el.textContent ?? '';
-    expect(cardsText).toContain('MujocoGo2WebRtc');
-    expect(cardsText).toContain('MujocoMid360Sensor');
-    expect(cardsText).not.toContain('[object Object]');
+    expect(el.querySelector('.rc-viewer-status.is-error')).toBeNull();
+    expect(viewer.getSpec()?.mounts[0]?.rig.drivers?.mujoco).toEqual({
+      target: 'hardware.mid360.mujoco:MujocoMid360Sensor',
+      kwargs: { hz: 10.0 },
+    });
+    expect(viewer.getViewport()?.getMountedSubRigCount()).toBe(1);
 
     viewer.destroy();
   });
@@ -819,22 +823,18 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     const viewer = new RibcageRigViewer(el, { spec: rootSpec, world: 'mujoco' });
     await flush();
 
-    // 3 cards (root + depth-1 arm + depth-2 wrist_lidar) and 3 leader paths
-    const cards = Array.from(el.querySelectorAll<HTMLElement>('.rc-rig-card'));
-    expect(cards).toHaveLength(3);
-    expect(cards.map((c) => c.getAttribute('data-rig-id'))).toEqual([
-      'root:go2',
-      'mount:arm:arm_rig',
-      'mount:arm/wrist_lidar:wrist_lidar',
-    ]);
-    expect(el.querySelectorAll('.rc-leader-path')).toHaveLength(3);
-    expect(el.querySelector('.rc-viewer-title')?.textContent).toBe('go2 + arm + wrist_lidar');
+    // Explode button is visible because mounted sub-rigs exist
+    const explodeBtn = el.querySelector<HTMLButtonElement>('button[data-action="explode"]')!;
+    expect(explodeBtn).not.toBeNull();
+    expect(explodeBtn.hidden).toBe(false);
 
-    // Inspect internal subRigs for exact assembled world coordinates
+    // Inspect unified StudioViewport internal subRigs for exact assembled world coordinates
+    const viewport = viewer.getViewport()!;
+    expect(viewport).not.toBeNull();
     const subRigs = (
-      viewer as unknown as {
+      viewport as unknown as {
         subRigs: Array<{
-          id: string;
+          mountPath: string[];
           wrapper: THREE.Group;
           baseWorldPosition: THREE.Vector3;
           guideLine: THREE.Line;
@@ -844,8 +844,8 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     ).subRigs;
     expect(subRigs).toHaveLength(2);
 
-    const armSub = subRigs.find((s) => s.id === 'mount:arm:arm_rig')!;
-    const lidarSub = subRigs.find((s) => s.id === 'mount:arm/wrist_lidar:wrist_lidar')!;
+    const armSub = subRigs.find((s) => s.mountPath.join('/') === 'arm')!;
+    const lidarSub = subRigs.find((s) => s.mountPath.join('/') === 'arm/wrist_lidar')!;
     expect(armSub).toBeDefined();
     expect(lidarSub).toBeDefined();
 
@@ -860,14 +860,10 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     expect(lidarSub.wrapper.position.y).toBeCloseTo(0.19, 6);
     expect(lidarSub.wrapper.position.z).toBeCloseTo(-0.3, 6);
 
-    // Hovering grandchild card highlights it and dims root + depth-1 card
-    const grandchildCard = cards[2]!;
-    grandchildCard.dispatchEvent(new MouseEvent('pointerenter'));
-    expect(viewer.getHoveredRigId()).toBe('mount:arm/wrist_lidar:wrist_lidar');
-    expect(grandchildCard.classList.contains('is-highlighted')).toBe(true);
-    expect(cards[0]!.classList.contains('is-dimmed')).toBe(true);
-    expect(cards[1]!.classList.contains('is-dimmed')).toBe(true);
-    grandchildCard.dispatchEvent(new MouseEvent('pointerleave'));
+    // Hovering grandchild updates hovered rig key cleanly on the unified viewport
+    viewport.setHoveredRigKey('arm/wrist_lidar');
+    expect(viewer.getHoveredRigId()).toBe('arm/wrist_lidar');
+    viewport.setHoveredRigKey(null);
     expect(viewer.getHoveredRigId()).toBeNull();
 
     // Exploding moves both sub-rigs outward away from root center with visible dashed 3D guides
@@ -1193,5 +1189,231 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
 
     viewer.destroy();
     el.remove();
+  });
+});
+
+describe('Issue #426: unified StudioViewport read-only embed viewer', () => {
+  const SINGLE_RIG_SPEC: RigSpec = {
+    schema_version: 'rig.spec.v1',
+    name: 'single_demo',
+    root_link: 'base',
+    base: {
+      kind: 'primitives',
+      links: ['base'],
+      bodies: [{ name: 'body', link: 'base', shape: { kind: 'box', size: [0.3, 0.2, 0.1] } }],
+    },
+    frames: [],
+    mounts: [],
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('mounts read-only StudioViewport without TransformControls or Studio editor chrome and preserves ViewCube', async () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const viewer = new RibcageRigViewer(el, { spec: FIXTURE_SPEC });
+    await flush();
+
+    const viewport = viewer.getViewport();
+    expect(viewport).not.toBeNull();
+    expect(viewport!.isReadOnly()).toBe(true);
+
+    // No TransformControls constructed in read-only mode
+    const vpInternal = viewport as unknown as { transformControls: unknown };
+    expect(vpInternal.transformControls).toBeNull();
+
+    // No Studio editor toolbar / HUD / empty hint; ViewCube is mounted
+    expect(el.querySelector('.studio-viewport-bar')).toBeNull();
+    expect(el.querySelector('.studio-viewport-hud')).toBeNull();
+    expect(el.querySelector('[data-view-cube="true"]')).not.toBeNull();
+
+    viewer.destroy();
+  });
+
+  it('supports lazy IntersectionObserver initialization and off-screen RAF pause/resume', async () => {
+    type ObserverRecord = {
+      callback: IntersectionObserverCallback;
+      elements: Set<Element>;
+      disconnected: boolean;
+    };
+    const records: ObserverRecord[] = [];
+
+    class MockIntersectionObserver {
+      private readonly rec: ObserverRecord;
+      constructor(cb: IntersectionObserverCallback) {
+        this.rec = { callback: cb, elements: new Set(), disconnected: false };
+        records.push(this.rec);
+      }
+      observe(el: Element): void {
+        this.rec.elements.add(el);
+      }
+      unobserve(el: Element): void {
+        this.rec.elements.delete(el);
+      }
+      disconnect(): void {
+        this.rec.disconnected = true;
+        this.rec.elements.clear();
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+      readonly root = null;
+      readonly rootMargin = '200px 0px';
+      readonly thresholds = [0];
+    }
+
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const viewer = new RibcageRigViewer(el, { spec: FIXTURE_SPEC });
+    await flush();
+
+    // Off-screen initially: no StudioViewport / canvas created yet
+    expect(records).toHaveLength(1);
+    expect(viewer.isViewportMounted()).toBe(false);
+    expect(el.querySelector('canvas')).toBeNull();
+    expect(viewer.isPaused()).toBe(true);
+
+    // Trigger intersection (enters viewport): mounts StudioViewport and resumes RAF
+    records[0]!.callback(
+      [{ target: el, isIntersecting: true } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await flush();
+
+    expect(viewer.isViewportMounted()).toBe(true);
+    expect(el.querySelector('canvas')).not.toBeNull();
+    expect(viewer.isPaused()).toBe(false);
+    expect(viewer.getViewport()?.getMountedSubRigCount()).toBe(1);
+
+    // Trigger scroll off-screen: pauses RAF without destroying viewport
+    records[0]!.callback(
+      [{ target: el, isIntersecting: false } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    expect(viewer.isViewportMounted()).toBe(true);
+    expect(viewer.isPaused()).toBe(true);
+
+    // Re-enter viewport: resumes RAF
+    records[0]!.callback(
+      [{ target: el, isIntersecting: true } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    expect(viewer.isPaused()).toBe(false);
+
+    // Destroy disconnects observer and disposes viewport
+    viewer.destroy();
+    expect(records[0]!.disconnected).toBe(true);
+    expect(viewer.isViewportMounted()).toBe(false);
+  });
+
+  it('wires sleek toolbar controls and data-* attributes (title, studio-url, render-style, tf, explode, camera, grid)', async () => {
+    const el = document.createElement('div');
+    el.className = 'ribcage-rig-viewer';
+    el.setAttribute('data-title', 'Unitree Go2 + Livox Mid-360');
+    el.setAttribute('data-studio-url', 'https://studio.ribcage.dev/?preset=go2_mid360');
+    el.setAttribute('data-render-style', 'cad');
+    el.setAttribute('data-tf', 'true');
+    el.setAttribute('data-grid', 'dots');
+    el.setAttribute('data-camera', 'persp');
+    el.setAttribute('data-exploded', 'true');
+    el.setAttribute('data-height', '520px');
+
+    const script = document.createElement('script');
+    script.type = 'application/json';
+    script.textContent = FIXTURE_RAW;
+    el.appendChild(script);
+    document.body.appendChild(el);
+
+    const mounted = mountAll(document);
+    expect(mounted).toHaveLength(1);
+    const viewer = getInstance(el) as RibcageRigViewer;
+    expect(viewer).toBeInstanceOf(RibcageRigViewer);
+    await flush();
+
+    // Title & Open in Studio link
+    expect(el.querySelector('[data-embed-title]')?.textContent).toBe('Unitree Go2 + Livox Mid-360');
+    const studioLink = el.querySelector<HTMLAnchorElement>('a[data-action="open-studio"]');
+    expect(studioLink).not.toBeNull();
+    expect(studioLink!.href).toBe('https://studio.ribcage.dev/?preset=go2_mid360');
+    expect(el.style.getPropertyValue('--rc-viewer-height')).toBe('520px');
+
+    // Initial attribute states propagated to StudioViewport
+    const vp = viewer.getViewport()!;
+    expect(viewer.getRenderStyle()).toBe('cad');
+    expect(vp.getRenderStyle()).toBe('cad');
+    expect(viewer.getTfMode()).toBe('all');
+    expect(vp.getTfMode()).toBe('all');
+    expect(viewer.getFloorGridStyle()).toBe('dots');
+    expect(vp.getFloorGridStyle()).toBe('dots');
+    expect(viewer.getCameraProjection()).toBe('persp');
+    expect(vp.getCameraProjection()).toBe('persp');
+    expect(viewer.isExploded()).toBe(true);
+    expect(vp.isExploded()).toBe(true);
+
+    // Click render style pill -> updates viewer & viewport
+    const wireframeBtn = el.querySelector<HTMLButtonElement>(
+      'button[data-action="render-style"][data-render-style="wireframe"]',
+    )!;
+    wireframeBtn.click();
+    expect(viewer.getRenderStyle()).toBe('wireframe');
+    expect(vp.getRenderStyle()).toBe('wireframe');
+    expect(wireframeBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Click TF toggle -> switches all <-> off
+    const tfBtn = el.querySelector<HTMLButtonElement>('button[data-action="tf"]')!;
+    expect(tfBtn.getAttribute('aria-pressed')).toBe('true');
+    tfBtn.click();
+    expect(viewer.getTfMode()).toBe('off');
+    expect(vp.getTfMode()).toBe('off');
+    expect(tfBtn.getAttribute('aria-pressed')).toBe('false');
+    tfBtn.click();
+    expect(viewer.getTfMode()).toBe('all');
+    expect(vp.getTfMode()).toBe('all');
+
+    // Click Ortho/Persp toggle -> switches persp <-> ortho
+    const camBtn = el.querySelector<HTMLButtonElement>('button[data-action="camera"]')!;
+    expect(camBtn.textContent).toBe('PERSP');
+    camBtn.click();
+    expect(viewer.getCameraProjection()).toBe('ortho');
+    expect(vp.getCameraProjection()).toBe('ortho');
+    expect(camBtn.textContent).toBe('ORTHO');
+
+    // Click Explode toggle -> switches true <-> false
+    const explodeBtn = el.querySelector<HTMLButtonElement>('button[data-action="explode"]')!;
+    expect(explodeBtn.hidden).toBe(false);
+    explodeBtn.click();
+    expect(viewer.isExploded()).toBe(false);
+    expect(explodeBtn.getAttribute('aria-pressed')).toBe('false');
+
+    unmount(el);
+  });
+
+  it('hides Explode button, title badge, and Open in Studio link when omitted on single-rig specs', async () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const viewer = new RibcageRigViewer(el, { spec: SINGLE_RIG_SPEC });
+    await flush();
+
+    expect(el.querySelector('[data-embed-title]')).toBeNull();
+    expect(el.querySelector('a[data-action="open-studio"]')).toBeNull();
+    const explodeBtn = el.querySelector<HTMLButtonElement>('button[data-action="explode"]')!;
+    expect(explodeBtn.hidden).toBe(true);
+
+    // Defaults: shaded, tf off, grid cross (+), camera ortho
+    expect(viewer.getRenderStyle()).toBe('shaded');
+    expect(viewer.getTfMode()).toBe('off');
+    expect(viewer.getFloorGridStyle()).toBe('cross');
+    expect(viewer.getCameraProjection()).toBe('ortho');
+
+    viewer.destroy();
   });
 });

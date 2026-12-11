@@ -22,7 +22,7 @@ import {
 import { loadCatalogEntrySpec, type CatalogEntry, type LoadedCatalog } from '../src/studio/catalog';
 import { RibcageStudioApp } from '../src/studio/StudioApp';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
-import { RibcageRigViewer } from '../src/viewer/RigViewer';
+import { RibcageRigViewer } from '../src/embed/RigViewerEmbed';
 
 const REMOTE_A1_SOURCE: CatalogUrdfSource = {
   host: 'github.com',
@@ -527,24 +527,23 @@ describe('Issue #412: strip ephemeral urdf-mem:// on export and re-hydrate on im
     });
     await flushAsync(20);
 
-    const v1Internal = viewer1 as unknown as {
-      spec: RigSpec | null;
+    const v1Viewport = viewer1.getViewport() as unknown as {
       rootVisual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> } | null;
       subRigs: Array<{
         mountName: string;
         visual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> };
       }>;
     };
-    expect(v1Internal.spec?.assets?.glb).toBe('urdf-mem://a1');
-    expect(v1Internal.spec?.mounts[0]?.rig.assets?.glb).toBe('urdf-mem://ability_hand');
+    expect(viewer1.getSpec()?.assets?.glb).toBe('urdf-mem://a1');
+    expect(viewer1.getSpec()?.mounts[0]?.rig.assets?.glb).toBe('urdf-mem://ability_hand');
     expect(getInMemoryRigModel('urdf-mem://a1')).toBeInstanceOf(THREE.Object3D);
     expect(getInMemoryRigModel('urdf-mem://ability_hand')).toBeInstanceOf(THREE.Object3D);
-    expect(v1Internal.rootVisual).not.toBeNull();
-    expect(v1Internal.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(v1Internal.rootVisual!.linkTransforms.has('head_link')).toBe(true);
-    expect(v1Internal.subRigs).toHaveLength(1);
-    expect(v1Internal.subRigs[0]!.visual.pickMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(v1Internal.subRigs[0]!.visual.linkTransforms.has('index_finger')).toBe(true);
+    expect(v1Viewport.rootVisual).not.toBeNull();
+    expect(v1Viewport.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(v1Viewport.rootVisual!.linkTransforms.has('head_link')).toBe(true);
+    expect(v1Viewport.subRigs).toHaveLength(1);
+    expect(v1Viewport.subRigs[0]!.visual.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(v1Viewport.subRigs[0]!.visual.linkTransforms.has('index_finger')).toBe(true);
     expect(el1.querySelector('.rc-viewer-status.is-error')).toBeNull();
     viewer1.destroy();
     el1.remove();
@@ -560,8 +559,7 @@ describe('Issue #412: strip ephemeral urdf-mem:// on export and re-hydrate on im
     });
     await flushAsync(20);
 
-    const v2Internal = viewer2 as unknown as {
-      spec: RigSpec | null;
+    const v2Viewport = viewer2.getViewport() as unknown as {
       rootVisual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> } | null;
       subRigs: Array<{
         visual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> };
@@ -569,8 +567,8 @@ describe('Issue #412: strip ephemeral urdf-mem:// on export and re-hydrate on im
     };
     expect(getInMemoryRigModel('urdf-mem://robot_a1')).toBeInstanceOf(THREE.Object3D);
     expect(getInMemoryRigModel('urdf-mem://robot_ability_hand')).toBeInstanceOf(THREE.Object3D);
-    expect(v2Internal.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(v2Internal.subRigs[0]!.visual.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(v2Viewport.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(v2Viewport.subRigs[0]!.visual.pickMeshes.length).toBeGreaterThanOrEqual(2);
     expect(el2.querySelector('.rc-viewer-status.is-error')).toBeNull();
     viewer2.destroy();
     el2.remove();
@@ -773,15 +771,14 @@ describe('Issue #412: strip ephemeral urdf-mem:// on export and re-hydrate on im
     });
     await flushAsync(20);
 
-    const vInternal = viewer as unknown as {
-      spec: RigSpec | null;
+    const vViewport = viewer.getViewport() as unknown as {
       rootVisual: { pickMeshes: THREE.Mesh[]; linkTransforms: Map<string, THREE.Matrix4> } | null;
     };
     expect(el.querySelector('.rc-viewer-status.is-error')).toBeNull();
-    expect(vInternal.rootVisual).not.toBeNull();
-    expect(vInternal.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(vInternal.rootVisual!.linkTransforms.has('shell_link')).toBe(true);
-    expect(vInternal.spec?.urdf_source?.extra_raw_bases).toEqual({
+    expect(vViewport.rootVisual).not.toBeNull();
+    expect(vViewport.rootVisual!.pickMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(vViewport.rootVisual!.linkTransforms.has('shell_link')).toBe(true);
+    expect(viewer.getSpec()?.urdf_source?.extra_raw_bases).toEqual({
       irobot_create_description: create3Base,
     });
     expect(fetchedUrls).toContain('http://localhost:5173/catalog/urdf/turtlebot4.urdf');

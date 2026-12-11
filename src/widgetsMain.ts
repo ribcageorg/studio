@@ -1,7 +1,7 @@
 import { RibcageFlowGraph } from './flow/FlowGraph';
 import { applyThemeTokens } from './shared/theme';
 import type { ThemeMode, WorldKey } from './spec/types';
-import { RibcageRigViewer } from './viewer/RigViewer';
+import { RibcageRigViewer } from './embed/RigViewerEmbed';
 import './styles/tokens.css';
 import './demo.css';
 

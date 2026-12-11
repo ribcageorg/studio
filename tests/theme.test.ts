@@ -14,7 +14,7 @@ import {
   resolveInitialTheme,
 } from '../src/shared/theme';
 import { parseRigSpecJson } from '../src/spec/loader';
-import { RibcageRigViewer } from '../src/viewer/RigViewer';
+import { RibcageRigViewer } from '../src/embed/RigViewerEmbed';
 
 const FIXTURE_SPEC = parseRigSpecJson(
   fs.readFileSync(path.resolve(__dirname, '../fixtures/go2_mid360.rig.json'), 'utf-8'),
@@ -77,10 +77,8 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
     expect(viewer.getTheme()).toBe('dark');
     expect(flow.getTheme()).toBe('dark');
 
-    // Local button toggle still works independently
-    const themeBtn = viewerEl.querySelector<HTMLButtonElement>('button[data-action="theme"]');
-    expect(themeBtn).not.toBeNull();
-    themeBtn!.click();
+    // Programmatic setTheme() still works independently (e.g. from host page toggle)
+    viewer.setTheme('light');
     expect(viewer.getTheme()).toBe('light');
     expect(viewerEl.getAttribute('data-theme')).toBe('light');
 
