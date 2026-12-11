@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-/** Target viewport fill ratio along the limiting screen dimension for Home framing (~72%, within 68–76%). */
-export const HOME_TARGET_FILL_RATIO = 0.72;
+/** Target viewport fill ratio along the limiting screen dimension for Home framing (~86%, within 84–88%). */
+export const HOME_TARGET_FILL_RATIO = 0.86;
 
 /** Maximum allowed absolute NDC coordinate for any AABB corner in Perspective Home framing. */
-export const HOME_MAX_PERSP_CORNER_NDC = 0.88;
+export const HOME_MAX_PERSP_CORNER_NDC = 0.94;
 
 /** Tiny numerical guard for degenerate zero-volume bounds (replaces legacy 0.32 m floor). */
 export const MIN_FRAMING_HALF_EXTENT = 1e-3;
@@ -91,7 +91,8 @@ export function computeCameraBasis(azimuth: number, elevation: number): CameraBa
  * - Centers directly on `box.getCenter()`.
  * - Projects all 8 AABB corners into the Home view camera basis.
  * - Sizes Orthographic `halfH` and Perspective `perspDistance` (including near-side depth
- *   foreshortening) so the assembly fills `targetFill` (~72%) of the limiting viewport axis.
+ *   foreshortening) so the assembly fills `targetFill` (~86%) of the limiting viewport axis
+ *   without clipping any AABB corner.
  */
 export function computeProjectedBoxFraming(
   input: ProjectedBoxFramingInput,

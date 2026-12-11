@@ -708,8 +708,8 @@ export class RibcageRigViewer {
       baseUrl: this.resolvedBaseUrl,
       fetchImpl: this.options.fetchImpl,
       hoverFocusDim: this.callouts,
-      includeExplodedFraming: this.hoverExplode || this.callouts,
       framingHorizontalInsetPx: this.callouts ? 252 : 0,
+      framingInsetOnExplodeOnly: this.callouts && this.hoverExplode,
       callbacks: this.callouts || this.hoverExplode
         ? {
             onHoverRigChange: (rigKey) => {
