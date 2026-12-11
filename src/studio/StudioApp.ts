@@ -50,7 +50,9 @@ import {
   addOpticalFrameAtPath,
   attachSubRig,
   attachSubRigAtPath,
+  composeDefaultGo2StartupRig,
   createFloorItem,
+  DEFAULT_STARTUP_RIG_ENTRY_IDS,
   getAllConnectionPoints,
   getBaseLinks,
   getMountAtPath,
@@ -690,9 +692,58 @@ export class RibcageStudioApp {
     //    `initialRigId` / `?rig=`, or local `ribcage studio <path>` target rig) take precedence
     //    and never clobber localStorage until the user edits.
     // 2. Otherwise restore the last persisted build from localStorage (with remote URDF re-hydration).
-    // 3. Fall back to the default starter rig (`go2_webrtc_mid360` -> first catalog entry).
+    // 3. Fall back to the composed Go2 + Go2Compute + Mid360 + ReSpeaker startup rig
+    //    (or `go2_webrtc_mid360` -> first catalog entry when the catalog lacks any component).
     const loadDefaultStartupRig = async (): Promise<void> => {
       if (!this.catalog || this.destroyed) return;
+      const go2Entry = this.catalog.entries.find(
+        (e) => e.id === DEFAULT_STARTUP_RIG_ENTRY_IDS.base,
+      );
+      const computeEntry = this.catalog.entries.find(
+        (e) => e.id === DEFAULT_STARTUP_RIG_ENTRY_IDS.compute,
+      );
+      const lidarEntry = this.catalog.entries.find(
+        (e) => e.id === DEFAULT_STARTUP_RIG_ENTRY_IDS.lidar,
+      );
+      const respeakerEntry = this.catalog.entries.find(
+        (e) => e.id === DEFAULT_STARTUP_RIG_ENTRY_IDS.respeaker,
+      );
+
+      if (go2Entry && computeEntry && lidarEntry && respeakerEntry) {
+        const seq = ++this.baseLoadSeq;
+        try {
+          const [go2, compute, lidar, respeaker] = await Promise.all([
+            this.catalogLoader.load(this.catalog, go2Entry),
+            this.catalogLoader.load(this.catalog, computeEntry),
+            this.catalogLoader.load(this.catalog, lidarEntry),
+            this.catalogLoader.load(this.catalog, respeakerEntry),
+          ]);
+          if (seq !== this.baseLoadSeq || this.destroyed) {
+            return;
+          }
+          this.spec = composeDefaultGo2StartupRig({ go2, compute, lidar, respeaker });
+          this.inspectorError = null;
+          this.selection = null;
+          this.updateRigBadge();
+          await this.viewport.setSpec(this.spec, {
+            selection: this.selection,
+            resetCamera: true,
+          });
+          if (seq !== this.baseLoadSeq || this.destroyed) {
+            return;
+          }
+          this.renderLeftPane();
+          this.renderRightPane();
+          this.syncToolbarButtons();
+          return;
+        } catch {
+          if (seq !== this.baseLoadSeq || this.destroyed) {
+            return;
+          }
+          // Fall back cleanly if any component spec fails to load
+        }
+      }
+
       const defaultEntry =
         this.catalog.entries.find((e) => e.id === 'go2_webrtc_mid360') ??
         this.catalog.entries.find((e) => e.python_attr === 'go2_webrtc_mid360') ??

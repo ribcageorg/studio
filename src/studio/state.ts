@@ -1009,3 +1009,43 @@ export function reparentMount(
     mountPath: [...targetRigPath, movedMount.name],
   };
 }
+
+export const DEFAULT_STARTUP_RIG_ENTRY_IDS = {
+  base: 'go2_webrtc',
+  compute: 'go2_compute',
+  lidar: 'mid360',
+  respeaker: 'respeaker',
+} as const;
+
+export interface DefaultComposedGo2Parts {
+  go2: RigSpec;
+  compute: RigSpec;
+  lidar: RigSpec;
+  respeaker: RigSpec;
+}
+
+/**
+ * Composes the default Studio startup assembly from existing catalog entries:
+ * Go2 (`go2_webrtc`) -> `compute` (`go2_compute` on `base`) ->
+ * `lidar` (`mid360` on `lidar_mount`) and `respeaker` (`respeaker` on `top_mount`).
+ */
+export function composeDefaultGo2StartupRig(parts: DefaultComposedGo2Parts): RigSpec {
+  const computeWithLidar = attachSubRig(parts.compute, parts.lidar, {
+    name: 'lidar',
+    parent: 'lidar_mount',
+    xyz: [0, 0, 0],
+    rpy_deg: [0, 0, 0],
+  }).spec;
+  const computeComplete = attachSubRig(computeWithLidar, parts.respeaker, {
+    name: 'respeaker',
+    parent: 'top_mount',
+    xyz: [0, 0, 0],
+    rpy_deg: [0, 0, 0],
+  }).spec;
+  return attachSubRig(parts.go2, computeComplete, {
+    name: 'compute',
+    parent: 'base',
+    xyz: [0, 0, 0],
+    rpy_deg: [0, 0, 0],
+  }).spec;
+}
