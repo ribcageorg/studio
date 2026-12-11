@@ -34,6 +34,7 @@ import {
   removeCustomFrame,
   removeMount,
   resolveActiveMountForSelection,
+  resolveMountPlacement,
   updateCustomFrame,
   wouldCreateFrameCycle,
 } from '../src/studio/state';
@@ -382,6 +383,10 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
       base: { kind: 'preset', ref: 'hardware.go2.rig:Go2Base', catalog_id: 'go2' },
       frames: [],
       mounts: [],
+      default_name: 'go2',
+      accepts_name: true,
+      python_preset: 'hardware.go2.rig:Go2Base',
+      python_import: 'from hardware.go2.rig import Go2Base',
     };
     expect(generateRigPythonCode(go2BaseSpec)).toBe(
       'from hardware.go2.rig import Go2Base\n\nrig = Go2Base()\n',
@@ -389,6 +394,219 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(generateRigPythonCode({ ...go2BaseSpec, name: 'dog_alpha' })).toBe(
       'from hardware.go2.rig import Go2Base\n\nrig = Go2Base(name="dog_alpha")\n',
     );
+  });
+
+  it('generates Python declaratively for custom synthetic presets without hardcoded tables and falls back to base.ref', () => {
+    const syntheticChild: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'radar',
+      root_link: 'radar_base',
+      base: { kind: 'preset', ref: 'acme.sensors:Radar4D', kwargs: { range_m: 80 } },
+      frames: [],
+      mounts: [],
+      default_name: 'radar',
+      accepts_name: true,
+      python_preset: 'acme.sensors:Radar4D',
+      python_import: 'from acme.sensors import Radar4D',
+    };
+    const syntheticComposite: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'ugv',
+      root_link: 'chassis',
+      base: { kind: 'preset', ref: 'acme.robots:FieldUgv' },
+      frames: [],
+      mounts: [
+        {
+          name: 'front_radar',
+          parent: 'bumper',
+          xyz: [0.3, 0, 0.15],
+          rpy_deg: [0, 0, 0],
+          rig: syntheticChild,
+        },
+      ],
+      default_name: 'ugv',
+      accepts_name: true,
+      python_preset: 'acme.robots:FieldUgv',
+      python_import: 'from acme.robots import FieldUgv',
+      builtin_mounts: [
+        {
+          name: 'front_radar',
+          parent: 'bumper',
+          xyz: [0.3, 0, 0.15],
+          rpy_deg: [0, 0, 0],
+          child_name: 'radar',
+          child_ref: 'acme.sensors:Radar4D',
+          child_kwargs: { range_m: 80 },
+        },
+      ],
+    };
+
+    // Unmodified composite skips re-attaching built-in mount and omits default name
+    expect(generateRigPythonCode(syntheticComposite)).toBe(
+      'from acme.robots import FieldUgv\n\nrig = FieldUgv()\n',
+    );
+
+    // Renamed composite emits name=... when accepts_name is true
+    expect(generateRigPythonCode({ ...syntheticComposite, name: 'ugv_west' })).toBe(
+      'from acme.robots import FieldUgv\n\nrig = FieldUgv(name="ugv_west")\n',
+    );
+
+    // accepts_name: false omits name=... even when renamed
+    expect(
+      generateRigPythonCode({ ...syntheticComposite, name: 'ugv_west', accepts_name: false }),
+    ).toBe('from acme.robots import FieldUgv\n\nrig = FieldUgv()\n');
+
+    // Editing a built-in mount emits public rig.detach(...) + re-attach
+    const edited = structuredClone(syntheticComposite);
+    edited.mounts[0]!.xyz = [0.35, 0, 0.2];
+    const editedCode = generateRigPythonCode(edited);
+    expect(editedCode).not.toMatch(/\._\w+\(/);
+    expect(editedCode).toContain('rig.detach("front_radar")');
+    expect(editedCode).toContain('front_radar_1 = Radar4D(range_m=80.0)');
+    expect(editedCode).toContain(
+      'rig.attach(front_radar_1, parent="bumper", name="front_radar", transform=Transform.from_xyz(x=0.35, z=0.2))',
+    );
+
+    // Removing a built-in mount emits public rig.detach(...)
+    const removed = removeMount(syntheticComposite, 'front_radar');
+    expect(generateRigPythonCode(removed)).toBe(
+      'from acme.robots import FieldUgv\n\nrig = FieldUgv()\nrig.detach("front_radar")\n',
+    );
+
+    // Generic fallback when python_preset / python_import / accepts_name are absent (uses base.ref)
+    const barePreset: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'plain_bot',
+      root_link: 'base',
+      base: { kind: 'preset', ref: 'custom.pkg:PlainBot' },
+      frames: [],
+      mounts: [],
+    };
+    expect(generateRigPythonCode(barePreset)).toBe(
+      'from custom.pkg import PlainBot\n\nrig = PlainBot()\n',
+    );
+
+    // Catalog-backed declarative metadata fallback when spec itself omits metadata fields
+    const bareRenamed: RigSpec = { ...barePreset, name: 'plain_alpha' };
+    expect(
+      generateRigPythonCode(bareRenamed, 'rig', {
+        catalog: [
+          {
+            id: 'plain_bot',
+            python_preset: 'custom.pkg:PlainBot',
+            python_import: 'from custom.pkg import PlainBot',
+            default_name: 'plain_bot',
+            accepts_name: true,
+          },
+        ],
+      }),
+    ).toBe('from custom.pkg import PlainBot\n\nrig = PlainBot(name="plain_alpha")\n');
+  });
+
+  it('resolves mount_hints and default_mount_name declaratively without hardcoded robot offsets', () => {
+    const go2 = loadCatalogSpecFromDisk('go2_webrtc.rig.json');
+    const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+    const go2Compute = loadCatalogSpecFromDisk('go2_compute.rig.json');
+    const respeaker = loadCatalogSpecFromDisk('respeaker.rig.json');
+    const rover = loadCatalogSpecFromDisk('rover.rig.json');
+    const lidar2d = loadCatalogSpecFromDisk('lidar_2d.rig.json');
+
+    // Synced Mid-360 onto root Go2 matches front_camera hint with root_only: true
+    const midOnGo2 = resolveMountPlacement(go2, mid360, { isRootTarget: true });
+    expect(midOnGo2.parent).toBe('front_camera');
+    expect(midOnGo2.xyz).toEqual([-0.072, 0, 0.095]);
+    expect(midOnGo2.rpy_deg).toEqual([0, 60, 0]);
+    expect(midOnGo2.mountName).toBe('lidar');
+
+    // root_only: true hint does NOT trigger when target is a non-root sub-rig
+    const midOnNestedFrontCam = resolveMountPlacement(go2, mid360, {
+      preferredParent: 'front_camera',
+      isRootTarget: false,
+    });
+    expect(midOnNestedFrontCam.parent).toBe('front_camera');
+    expect(midOnNestedFrontCam.xyz).toEqual([0, 0, 0]);
+    expect(midOnNestedFrontCam.rpy_deg).toEqual([0, 0, 0]);
+    expect(midOnNestedFrontCam.matchedHint).toBeNull();
+    expect(midOnNestedFrontCam.mountName).toBe('lidar');
+
+    // Mid-360 onto Go2 Compute matches lidar_mount flush [0, 0, 0]
+    const midOnCompute = resolveMountPlacement(go2Compute, mid360, { isRootTarget: false });
+    expect(midOnCompute.parent).toBe('lidar_mount');
+    expect(midOnCompute.xyz).toEqual([0, 0, 0]);
+    expect(midOnCompute.rpy_deg).toEqual([0, 0, 0]);
+    expect(midOnCompute.mountName).toBe('lidar');
+
+    // ReSpeaker onto Go2 Compute matches respeaker_mount flush [0, 0, 0]
+    const respeakerOnCompute = resolveMountPlacement(go2Compute, respeaker, { isRootTarget: false });
+    expect(respeakerOnCompute.parent).toBe('respeaker_mount');
+    expect(respeakerOnCompute.xyz).toEqual([0, 0, 0]);
+    expect(respeakerOnCompute.mountName).toBe('respeaker');
+
+    // Go2 Compute onto Go2 matches base flush [0, 0, 0] with mount_name 'compute'
+    const computeOnGo2 = resolveMountPlacement(go2, go2Compute, { isRootTarget: true });
+    expect(computeOnGo2.parent).toBe('base');
+    expect(computeOnGo2.xyz).toEqual([0, 0, 0]);
+    expect(computeOnGo2.mountName).toBe('compute');
+
+    // Lidar2D onto Rover matches base_link with [0.08, 0, 0.175]
+    const lidarOnRover = resolveMountPlacement(rover, lidar2d, { isRootTarget: true });
+    expect(lidarOnRover.parent).toBe('base_link');
+    expect(lidarOnRover.xyz).toEqual([0.08, 0, 0.175]);
+    expect(lidarOnRover.mountName).toBe('lidar');
+
+    // Custom synthetic sensor + custom parent rig (zero hardcoded robot names)
+    const customParent: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'skid_steer',
+      root_link: 'hull',
+      base: { kind: 'primitives', bodies: [], links: ['hull', 'mast_top'] },
+      frames: [],
+      mounts: [],
+      links: ['hull', 'mast_top'],
+    };
+    const customSensor: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'thermal_pod',
+      root_link: 'pod_base',
+      base: { kind: 'primitives', bodies: [], links: ['pod_base'] },
+      frames: [],
+      mounts: [],
+      default_mount_name: 'thermal',
+      mount_hints: [
+        {
+          parent: 'mast_top',
+          xyz: [0.04, 0, 0.12],
+          rpy_deg: [0, -10, 0],
+          mount_name: 'mast_thermal',
+        },
+      ],
+    };
+    const matched = resolveMountPlacement(customParent, customSensor, { isRootTarget: true });
+    expect(matched.parent).toBe('mast_top');
+    expect(matched.xyz).toEqual([0.04, 0, 0.12]);
+    expect(matched.rpy_deg).toEqual([0, -10, 0]);
+    expect(matched.mountName).toBe('mast_thermal');
+
+    // Generic fallback when no mount_hints match any parent frame
+    const unmatchedParent: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'arm_bot',
+      root_link: 'base_pedestal',
+      base: { kind: 'primitives', bodies: [], links: ['base_pedestal'] },
+      frames: [],
+      mounts: [],
+      links: ['base_pedestal'],
+    };
+    const fallback = resolveMountPlacement(unmatchedParent, customSensor, { isRootTarget: true });
+    expect(fallback.parent).toBe('base_pedestal');
+    expect(fallback.xyz).toEqual([0, 0, 0]);
+    expect(fallback.rpy_deg).toEqual([0, 0, 0]);
+    expect(fallback.mountName).toBe('thermal');
+    expect(fallback.matchedHint).toBeNull();
+
+    // attachSubRig uses declarative default_mount_name when options.name is omitted
+    const attached = attachSubRig(unmatchedParent, customSensor, { parent: 'base_pedestal' });
+    expect(attached.mount.name).toBe('thermal');
   });
 
   it('emits clean idiomatic Ribcage Python for composed Go2WebRtc + custom TF frame + Mid360', () => {
@@ -429,12 +647,13 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     movedGo2Mid.mounts[0]!.xyz = [-0.05, 0, 0.12];
 
     const movedCode = generateRigPythonCode(movedGo2Mid);
+    expect(movedCode).not.toMatch(/\._\w+\(/);
     expect(movedCode).toContain('from pathlib import Path');
     expect(movedCode).toContain('from ribcage.msgs import Transform');
     expect(movedCode).toContain('from hardware.mid360.rig import Mid360');
     expect(movedCode).toContain('from rigs.go2_mid360 import Go2WebRtcMid360');
     expect(movedCode).toContain('rig = Go2WebRtcMid360()');
-    expect(movedCode).toContain('rig._detach_mount("lidar")');
+    expect(movedCode).toContain('rig.detach("lidar")');
     expect(movedCode).toContain(
       'lidar_1 = Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz"))',
     );
@@ -444,17 +663,18 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
 
     const detachedGo2Mid = removeMount(go2Mid, 'lidar');
     expect(generateRigPythonCode(detachedGo2Mid)).toBe(
-      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\nrig._detach_mount("lidar")\n',
+      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\nrig.detach("lidar")\n',
     );
 
     const rover = loadCatalogSpecFromDisk('rover.rig.json');
     const movedRover: RigSpec = structuredClone(rover);
     movedRover.mounts[0]!.xyz = [0.1, 0, 0.2];
     const movedRoverCode = generateRigPythonCode(movedRover);
+    expect(movedRoverCode).not.toMatch(/\._\w+\(/);
     expect(movedRoverCode).toContain('from rigs.rover import Lidar2D');
     expect(movedRoverCode).toContain('from rigs.rover import Rover');
     expect(movedRoverCode).toContain('rig = Rover()');
-    expect(movedRoverCode).toContain('rig._detach_mount("lidar")');
+    expect(movedRoverCode).toContain('rig.detach("lidar")');
     expect(movedRoverCode).toContain('lidar_1 = Lidar2D()');
     expect(movedRoverCode).toContain(
       'rig.attach(lidar_1, parent="base_link", name="lidar", transform=Transform.from_xyz(x=0.1, z=0.2))',

@@ -38,7 +38,11 @@
         "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
         "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
-      }
+      },
+      "default_name": "go2",
+      "accepts_name": true,
+      "python_preset": "rigs.go2:Go2WebRtc",
+      "python_import": "from rigs.go2 import Go2WebRtc"
     },
     {
       "id": "go2_dds",
@@ -77,7 +81,11 @@
         "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
         "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
-      }
+      },
+      "default_name": "go2",
+      "accepts_name": true,
+      "python_preset": "rigs.go2:Go2Dds",
+      "python_import": "from rigs.go2 import Go2Dds"
     },
     {
       "id": "mid360",
@@ -101,7 +109,43 @@
       "urdf": "urdf/mid360.urdf",
       "urdf_meshes": {
         "meshes/mid360.glb": "urdf_meshes/mid360/meshes/mid360.glb"
-      }
+      },
+      "default_name": "mid360",
+      "accepts_name": true,
+      "default_mount_name": "lidar",
+      "mount_hints": [
+        {
+          "parent": "lidar_mount",
+          "mount_name": "lidar",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "front_camera",
+          "mount_name": "lidar",
+          "root_only": true,
+          "xyz": [
+            -0.072,
+            0.0,
+            0.095
+          ],
+          "rpy_deg": [
+            0.0,
+            60.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.mid360.rig:Mid360",
+      "python_import": "from hardware.mid360.rig import Mid360"
     },
     {
       "id": "go2_webrtc_mid360",
@@ -141,7 +185,32 @@
         "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
         "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
-      }
+      },
+      "default_name": "go2",
+      "accepts_name": true,
+      "builtin_mounts": [
+        {
+          "name": "lidar",
+          "parent": "front_camera",
+          "child_name": "mid360",
+          "child_ref": "hardware.mid360.rig:Mid360",
+          "xyz": [
+            -0.072703,
+            0.0,
+            0.0965
+          ],
+          "rpy_deg": [
+            0.0,
+            60.0,
+            0.0
+          ],
+          "child_kwargs": {
+            "occlusion_path": "rigs/data/go2_mid360_occlusion.npz"
+          }
+        }
+      ],
+      "python_preset": "rigs.go2_mid360:Go2WebRtcMid360",
+      "python_import": "from rigs.go2_mid360 import Go2WebRtcMid360"
     },
     {
       "id": "piper",
@@ -182,7 +251,8 @@
         "urdf_path": "src/piper_description/urdf/piper_description.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc",
         "urdf_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/urdf/piper_description.urdf"
-      }
+      },
+      "default_name": "piper"
     },
     {
       "id": "panda",
@@ -232,7 +302,8 @@
         "urdf_path": "robots/panda_description/urdf/panda.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
         "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/urdf/panda.urdf"
-      }
+      },
+      "default_name": "panda"
     },
     {
       "id": "rover",
@@ -252,7 +323,29 @@
         "wheeled",
         "rover"
       ],
-      "attachable": false
+      "attachable": false,
+      "default_name": "rover",
+      "accepts_name": false,
+      "builtin_mounts": [
+        {
+          "name": "lidar",
+          "parent": "base_link",
+          "child_name": "lidar",
+          "child_ref": "rigs.rover:Lidar2D",
+          "xyz": [
+            0.08,
+            0.0,
+            0.175
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "rigs.rover:Rover",
+      "python_import": "from rigs.rover import Rover"
     },
     {
       "id": "z1",
@@ -290,7 +383,8 @@
         "urdf_path": "robots/z1_description/xacro/z1.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
         "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/xacro/z1.urdf"
-      }
+      },
+      "default_name": "z1"
     },
     {
       "id": "robotiq_2f85",
@@ -333,7 +427,8 @@
         "urdf_path": "robots/robotiq_arg85_description.URDF",
         "raw_base_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625",
         "urdf_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/robots/robotiq_arg85_description.URDF"
-      }
+      },
+      "default_name": "robotiq_2f85"
     },
     {
       "id": "g1",
@@ -400,7 +495,8 @@
         "urdf_path": "robots/g1_description/g1_29dof.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
         "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/g1_29dof.urdf"
-      }
+      },
+      "default_name": "g1"
     },
     {
       "id": "so_arm100",
@@ -444,7 +540,8 @@
         "urdf_path": "Simulation/SO100/so100.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7",
         "urdf_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/so100.urdf"
-      }
+      },
+      "default_name": "so_arm100"
     },
     {
       "id": "cf2",
@@ -477,7 +574,8 @@
         "urdf_path": "gym_pybullet_drones/assets/cf2p.urdf",
         "raw_base_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f",
         "urdf_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2p.urdf"
-      }
+      },
+      "default_name": "cf2"
     },
     {
       "id": "lidar_2d",
@@ -497,7 +595,28 @@
         "lidar",
         "2d_lidar"
       ],
-      "attachable": true
+      "attachable": true,
+      "default_name": "lidar",
+      "accepts_name": false,
+      "default_mount_name": "lidar",
+      "mount_hints": [
+        {
+          "parent": "base_link",
+          "mount_name": "lidar",
+          "xyz": [
+            0.08,
+            0.0,
+            0.175
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "rigs.rover:Lidar2D",
+      "python_import": "from rigs.rover import Lidar2D"
     },
     {
       "id": "camera",
@@ -517,7 +636,12 @@
         "camera",
         "rgb"
       ],
-      "attachable": true
+      "attachable": true,
+      "default_name": "camera",
+      "accepts_name": false,
+      "default_mount_name": "camera",
+      "python_preset": "rigs.rover:Camera",
+      "python_import": "from rigs.rover import Camera"
     },
     {
       "id": "go2_compute",
@@ -543,7 +667,28 @@
       "urdf": "urdf/go2_compute.urdf",
       "urdf_meshes": {
         "meshes/go2_compute.glb": "urdf_meshes/go2_compute/meshes/go2_compute.glb"
-      }
+      },
+      "default_name": "go2_compute",
+      "accepts_name": true,
+      "default_mount_name": "compute",
+      "mount_hints": [
+        {
+          "parent": "base",
+          "mount_name": "compute",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.go2_compute.rig:Go2Compute",
+      "python_import": "from hardware.go2_compute.rig import Go2Compute"
     },
     {
       "id": "respeaker",
@@ -568,7 +713,28 @@
       "urdf": "urdf/respeaker.urdf",
       "urdf_meshes": {
         "meshes/respeaker.glb": "urdf_meshes/respeaker/meshes/respeaker.glb"
-      }
+      },
+      "default_name": "respeaker",
+      "accepts_name": true,
+      "default_mount_name": "respeaker",
+      "mount_hints": [
+        {
+          "parent": "respeaker_mount",
+          "mount_name": "respeaker",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.respeaker.rig:ReSpeaker",
+      "python_import": "from hardware.respeaker.rig import ReSpeaker"
     },
     {
       "id": "robot_a1",
@@ -590,6 +756,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "a1",
+      "default_name": "a1",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/a1_description/urdf/a1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -621,6 +788,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ability_hand",
+      "default_name": "ability_hand",
       "urdf": "https://raw.githubusercontent.com/psyonicinc/ability-hand-api/89407424edfc22faceaedcd7c3ea2b7947cbbb2c/URDF/ability_hand_left_large.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -652,6 +820,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "aero_hand_open",
+      "default_name": "aero_hand_open",
       "urdf": "https://raw.githubusercontent.com/TetherIA/aero-hand-open/ad7d4fc4078ceedfeefbf27aa5f058b622e18521/ros2/src/aero_hand_open_description/urdf/aero_hand_open_left.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -683,6 +852,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "aliengo",
+      "default_name": "aliengo",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/aliengo_description/urdf/aliengo.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -714,6 +884,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "allegro_hand",
+      "default_name": "allegro_hand",
       "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/allegro_hand_description/urdf/allegro_hand_description_left.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -745,6 +916,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "anymal_b",
+      "default_name": "anymal_b",
       "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_b_simple_description/988b5df22b84761bdf08111b1c2ccc883793f456/urdf/anymal.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -776,6 +948,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "anymal_c",
+      "default_name": "anymal_c",
       "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_c_simple_description/f160b8f7fed840c47a6febe8e2bc78b32bf43a68/urdf/anymal.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -807,6 +980,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "anymal_d",
+      "default_name": "anymal_d",
       "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_d_simple_description/6adc14720aab583613975e5a9d6d4fa3cfcdd081/urdf/anymal.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -838,6 +1012,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "atlas_drc",
+      "default_name": "atlas_drc",
       "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/examples/atlas/urdf/atlas_convex_hull.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -869,6 +1044,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "atlas_v4",
+      "default_name": "atlas_v4",
       "urdf": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/atlas_description/urdf/atlas_v4_with_multisense.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -900,6 +1076,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "b1",
+      "default_name": "b1",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b1_description/xacro/b1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -931,6 +1108,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "b2",
+      "default_name": "b2",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b2_description/urdf/b2_description.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -963,6 +1141,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "b2w",
+      "default_name": "b2w",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/9f64f72886f224f1b9fb040aac9fa80c68864c99/robots/b2w_description/urdf/b2w_description.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -994,6 +1173,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "bambot",
+      "default_name": "bambot",
       "urdf": "https://raw.githubusercontent.com/timqian/bambot/04d902653794f9f72eeabb09ec90a9af8e397c5b/website/public/URDF/bambot_v0.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1025,6 +1205,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "barrett_hand",
+      "default_name": "barrett_hand",
       "urdf": "https://raw.githubusercontent.com/jhu-lcsr-attic/bhand_model/937f4186d6458bd682a7dae825fb6f4efe56ec69/robots/bhand_model.URDF",
       "urdf_source": {
         "host": "github.com",
@@ -1056,6 +1237,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "baxter",
+      "default_name": "baxter",
       "urdf": "https://raw.githubusercontent.com/RethinkRobotics/baxter_common/6c4b0f375fe4e356a3b12df26ef7c0d5e58df86e/baxter_description/urdf/baxter.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1087,6 +1269,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "berkeley_humanoid",
+      "default_name": "berkeley_humanoid",
       "urdf": "https://raw.githubusercontent.com/HybridRobotics/berkeley_humanoid_description/d0d13d3f81d795480e25ed1910eaf83d5f0a1d0b/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1118,6 +1301,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "berkeley_humanoid_lite",
+      "default_name": "berkeley_humanoid_lite",
       "urdf": "https://raw.githubusercontent.com/HybridRobotics/berkeley-humanoid-lite-assets/fc90fedd008b1e56a22e3c5221548d6b24f49707/data/robots/berkeley_humanoid/berkeley_humanoid_lite/urdf/berkeley_humanoid_lite.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1149,6 +1333,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "big_yam",
+      "default_name": "big_yam",
       "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/big_yam/v1/big_yam.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1180,6 +1365,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "bolt",
+      "default_name": "bolt",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/bolt_description/robots/bolt.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1211,6 +1397,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "booster_k1",
+      "default_name": "booster_k1",
       "urdf": "https://raw.githubusercontent.com/BoosterRobotics/booster_assets/12a97516f57469078707afb587a5f84c1cb110d1/robots/K1/K1_22dof.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1242,6 +1429,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "booster_t1",
+      "default_name": "booster_t1",
       "urdf": "https://raw.githubusercontent.com/BoosterRobotics/booster_gym/687a33d08b08875fe45dc8d91b54db83766df8b9/resources/T1/T1_serial.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1273,6 +1461,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "booster_t2",
+      "default_name": "booster_t2",
       "urdf": "https://raw.githubusercontent.com/BoosterRobotics/booster_assets/12a97516f57469078707afb587a5f84c1cb110d1/robots/T2/T2_31dof/T2_31dof.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1304,6 +1493,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "cassie",
+      "default_name": "cassie",
       "urdf": "https://raw.githubusercontent.com/robot-descriptions/cassie_description/81a2d8bbd77201cc974afb127adda4e2857a6dbf/urdf/cassie_v4.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1336,6 +1526,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "cookie",
+      "default_name": "cookie",
       "urdf": "https://codeberg.org/upkie/cookie_description/raw/commit/564352e35a0aba0d5e239d4341b851231175dbdc/urdf/cookie.urdf",
       "urdf_source": {
         "host": "codeberg.org",
@@ -1367,6 +1558,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "double_pendulum",
+      "default_name": "double_pendulum",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/double_pendulum_description/urdf/double_pendulum.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1398,6 +1590,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "draco3",
+      "default_name": "draco3",
       "urdf": "https://raw.githubusercontent.com/shbang91/draco3_description/5afd19733d7b3e9f1135ba93e0aad90ed1a24cc7/urdf/draco3.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1429,6 +1622,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "edo",
+      "default_name": "edo",
       "urdf": "https://raw.githubusercontent.com/ianathompson/eDO_description/17b3f92f834746106d6a4befaab8eeab3ac248e6/robots/edo_sim.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1460,6 +1654,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "elf2",
+      "default_name": "elf2",
       "urdf": "https://raw.githubusercontent.com/bxirobotics/robot_models/eabe24ce937f8e633077a163b883e92e8996c36e/elf2_dof25/urdf/elf2_dof25.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1491,6 +1686,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ergocub",
+      "default_name": "ergocub",
       "urdf": "https://raw.githubusercontent.com/icub-tech-iit/ergocub-software/v0.7.7/urdf/ergoCub/robots/ergoCubSN002/model.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1522,6 +1718,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "eve_r3",
+      "default_name": "eve_r3",
       "urdf": "https://raw.githubusercontent.com/robot-descriptions/halodi-robot-models/5d1d5eb3c15c9979f94b9611142158b9d80127ba/eve_r3_description/urdf/eve_r3.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1553,6 +1750,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "fanuc_m710ic",
+      "default_name": "fanuc_m710ic",
       "urdf": "https://raw.githubusercontent.com/robot-descriptions/fanuc_m710ic_description/d12af44559cd7e46f7afd513237f159f82f8402e/urdf/m710ic70.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1584,6 +1782,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "fetch",
+      "default_name": "fetch",
       "urdf": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/fetch_description/robots/fetch.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1615,6 +1814,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "finger_edu",
+      "default_name": "finger_edu",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/finger_edu_description/robots/finger_edu.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1646,6 +1846,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "fr3",
+      "default_name": "fr3",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/oems/xacro_generated/franka_emika/franka_description/robots/fr3/fr3.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1677,6 +1878,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "gen2",
+      "default_name": "gen2",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/kinova_description/robots/kinova.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1708,6 +1910,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "gen3",
+      "default_name": "gen3",
       "urdf": "https://raw.githubusercontent.com/Kinovarobotics/ros_kortex/c3280d8a6a6b5d96590d51538e3f265710a6c77d/kortex_description/arms/gen3/7dof/urdf/GEN3-7DOF-VISION_ARM_URDF_V12.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1739,6 +1942,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "gen3_lite",
+      "default_name": "gen3_lite",
       "urdf": "https://raw.githubusercontent.com/Kinovarobotics/ros2_kortex/b2aa46b29ae8fadd5b293c57e3500925c61eb8e8/kortex_description/robots/gen3_lite.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1770,6 +1974,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "gene01",
+      "default_name": "gene01",
       "urdf": "https://raw.githubusercontent.com/gbionics/gb-robot-models/ae990f38968c2ae29caee88851f9153168630b8f/share/gb_robot_models/robots/gene01_0/model.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1801,6 +2006,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ginger",
+      "default_name": "ginger",
       "urdf": "https://raw.githubusercontent.com/Rayckey/GingerURDF/6a1307cd0ee2b77c82f8839cdce3a2e2eed2bd8f/urdf/gingerurdf.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1832,6 +2038,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "go1",
+      "default_name": "go1",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go1_description/urdf/go1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1864,6 +2071,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "go2w",
+      "default_name": "go2w",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/9f64f72886f224f1b9fb040aac9fa80c68864c99/robots/go2w_description/urdf/go2w_description.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1895,6 +2103,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "gr1",
+      "default_name": "gr1",
       "urdf": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/351245ac8fa4bf6f4b0c41556e1e6976a438bcef/GRX/GR1/GR1T1/urdf/GR1T1_nohand.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1926,6 +2135,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "h1",
+      "default_name": "h1",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_description/urdf/h1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1957,6 +2167,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "h1_2",
+      "default_name": "h1_2",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_2_description/h1_2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -1988,6 +2199,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "husky",
+      "default_name": "husky",
       "urdf": "./catalog/urdf/husky.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2019,6 +2231,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "hyq",
+      "default_name": "hyq",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/hyq_description/robots/hyq_no_sensors.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2050,6 +2263,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "icub",
+      "default_name": "icub",
       "urdf": "https://raw.githubusercontent.com/robotology/icub-models/v1.25.0/iCub/robots/iCubGazeboV2_5/model.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2081,6 +2295,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "iiwa14",
+      "default_name": "iiwa14",
       "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/iiwa_description/urdf/iiwa14_primitive_collision.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2112,6 +2327,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "iiwa7",
+      "default_name": "iiwa7",
       "urdf": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/kuka_iiwa/urdf/iiwa7.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2143,6 +2359,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "jackal",
+      "default_name": "jackal",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/oems/xacro_generated/jackal_clearpath_robotics/jackal_description/urdf/jackal.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2174,6 +2391,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "jaxon",
+      "default_name": "jaxon",
       "urdf": "https://raw.githubusercontent.com/robot-descriptions/jaxon_description/4a0cb7a4a737864312f8d6e3f89823a741539bfc/urdf/jaxon_jvrc.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2205,6 +2423,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "jvrc",
+      "default_name": "jvrc",
       "urdf": "https://raw.githubusercontent.com/jrl-umi3218/jvrc_description/9ff8efbc7043459a8f0892662bd030d8020fb682/urdf/jvrc1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2236,6 +2455,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "koch_v1_1",
+      "default_name": "koch_v1_1",
       "urdf": "./catalog/urdf/koch_v1_1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2267,6 +2487,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "laikago",
+      "default_name": "laikago",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_mujoco/f3300ff1bf0ab9efbea0162717353480d9b05d73/data/laikago/urdf/laikago.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2298,6 +2519,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "leap_hand_v1",
+      "default_name": "leap_hand_v1",
       "urdf": "https://raw.githubusercontent.com/leap-hand/LEAP_Hand_Sim/150bc3d4b61fd6619193ba5a8ef209f3609ced89/assets/leap_hand/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2330,6 +2552,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "lekiwi",
+      "default_name": "lekiwi",
       "urdf": "https://raw.githubusercontent.com/SIGRobotics-UIUC/LeKiwi/efa608d7ee5a495a4803b1d28cd0c955b4f1e033/URDF/LeKiwi.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2361,6 +2584,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "lite6",
+      "default_name": "lite6",
       "urdf": "./catalog/urdf/lite6.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2392,6 +2616,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "luna",
+      "default_name": "luna",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/luna-description/21608d34151fdedfd3c2b6fc03d1e2ba22e503a1/HU_L04_description/urdf/HU_L04_01.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2423,6 +2648,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "microduck",
+      "default_name": "microduck",
       "urdf": "https://raw.githubusercontent.com/adityakamath/microduck_description/4d378791e561912cfbb363b075c44b5d3a922d22/urdf/microduck.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2454,6 +2680,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "mini_cheetah",
+      "default_name": "mini_cheetah",
       "urdf": "https://raw.githubusercontent.com/Derek-TH-Wang/mini_cheetah_urdf/1988bceb26e81f28594a16e7d5e6abe5cbb27ace/urdf/mini_cheetah.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2485,6 +2712,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "minitaur",
+      "default_name": "minitaur",
       "urdf": "https://raw.githubusercontent.com/bulletphysics/bullet3/7dee3436e747958e7088dfdcea0e4ae031ce619e/data/quadruped/minitaur.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2517,6 +2745,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "mobile_ai",
+      "default_name": "mobile_ai",
       "urdf": "https://raw.githubusercontent.com/TrossenRobotics/trossen_arm_description/1f36d47d104ad9370eb9a30ac255f682c42449c5/urdf/generated/mobile_ai.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2548,6 +2777,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "n1",
+      "default_name": "n1",
       "urdf": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/f8e683f00d1d99deb882deb9dfce6030095b466a/N1/urdf/N1_raw.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2579,6 +2809,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "nextage",
+      "default_name": "nextage",
       "urdf": "https://raw.githubusercontent.com/tork-a/rtmros_nextage/ac270fb969fa54abeb6863f9b388a9e20c1f14e0/nextage_description/urdf/NextageOpen.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2610,6 +2841,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "oli",
+      "default_name": "oli",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/humanoid-description/97b2174054103f9f7085ec1e3533972e4d0f2a50/HU_D04_description/urdf/HU_D04_01.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2641,6 +2873,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "omx_f",
+      "default_name": "omx_f",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_f/omx_f.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2672,6 +2905,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "omx_l",
+      "default_name": "omx_l",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_l/omx_l.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2703,6 +2937,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "omy_3m",
+      "default_name": "omy_3m",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_3m/omy_3m.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2734,6 +2969,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "omy_f3m",
+      "default_name": "omy_f3m",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_f3m/omy_f3m.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2765,6 +3001,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "omy_l100",
+      "default_name": "omy_l100",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_l100/omy_l100.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2796,6 +3033,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "open_duck_mini_v2",
+      "default_name": "open_duck_mini_v2",
       "urdf": "https://raw.githubusercontent.com/apirrone/Open_Duck_Mini/b23317a485b3cec7d8417f352478778b3475173c/mini_bdx/robots/open_duck_mini_v2/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2827,6 +3065,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "open_manipulator_x",
+      "default_name": "open_manipulator_x",
       "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/open_manipulator_x/open_manipulator_x.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2858,6 +3097,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "openarm_v1",
+      "default_name": "openarm_v1",
       "urdf": "https://raw.githubusercontent.com/enactic/openarm_description/1717c4fa8948cb8156fb1eea48307f5634a269e2/assets/robot/openarm_v1.0/urdf/example/v1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2889,6 +3129,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "openarm_v2",
+      "default_name": "openarm_v2",
       "urdf": "./catalog/urdf/openarm_v2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2920,6 +3161,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "pepper",
+      "default_name": "pepper",
       "urdf": "https://raw.githubusercontent.com/jrl-umi3218/pepper_description/cd9715bb5df7ad57445d953db7b1924255305944/urdf/pepper.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2951,6 +3193,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "poppy_ergo_jr",
+      "default_name": "poppy_ergo_jr",
       "urdf": "https://raw.githubusercontent.com/poppy-project/poppy_ergo_jr_description/7eb32bd385afa11dea5e6a6b6a4a86a0243aaa2b/urdf/poppy_ergo_jr.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -2982,6 +3225,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "poppy_torso",
+      "default_name": "poppy_torso",
       "urdf": "https://raw.githubusercontent.com/poppy-project/poppy_torso_description/6beeec3d76fb72b7548cce7c73aad722f8884522/urdf/Poppy_Torso.URDF",
       "urdf_source": {
         "host": "github.com",
@@ -3014,6 +3258,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "pr2",
+      "default_name": "pr2",
       "urdf": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/pr2/pr2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3046,6 +3291,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "r1_pro",
+      "default_name": "r1_pro",
       "urdf": "https://raw.githubusercontent.com/OpenGalaxea/GalaxeaManipSim/abe7f5161eeaa150e6eaffdf443af5df7f23f356/galaxea_sim/assets/r1_pro/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3077,6 +3323,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "r2",
+      "default_name": "r2",
       "urdf": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/r2_description/robots/r2c_sim_full_control.urdf.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3108,6 +3355,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "rby1",
+      "default_name": "rby1",
       "urdf": "https://raw.githubusercontent.com/uynitsuj/rby1_description/e4c07203aa0a0d1b6b3b39da105cb00a77e2bc72/models/rby1a/urdf/model.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3139,6 +3387,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "reachy",
+      "default_name": "reachy",
       "urdf": "https://raw.githubusercontent.com/aubrune/reachy_description/release-1.0.0/reachy.URDF",
       "urdf_source": {
         "host": "github.com",
@@ -3172,6 +3421,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "reachy2",
+      "default_name": "reachy2",
       "urdf": "./catalog/urdf/reachy2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3207,6 +3457,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "reachy_mini",
+      "default_name": "reachy_mini",
       "urdf": "https://raw.githubusercontent.com/pollen-robotics/reachy_mini/0c9b92ff47c10445f4a6c7fa011aede1cba7505d/src/reachy_mini/descriptions/reachy_mini/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3238,6 +3489,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "rhea",
+      "default_name": "rhea",
       "urdf": "https://raw.githubusercontent.com/G-Levine/rhea_description/1dc0f1abcf51b5d8a8f7ff8a548399ff0df1414f/urdf/rhea.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3269,6 +3521,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "rm65",
+      "default_name": "rm65",
       "urdf": "https://raw.githubusercontent.com/RealManRobot/rm_robot/62869d45c2c66b8a0ee6265612ebb812a0f2ad5f/rm_description/urdf/RM65/rm_65.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3300,6 +3553,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "rm75",
+      "default_name": "rm75",
       "urdf": "https://raw.githubusercontent.com/RealManRobot/rm_robot/62869d45c2c66b8a0ee6265612ebb812a0f2ad5f/rm_description/urdf/RM75/rm_75.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3331,6 +3585,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "romeo",
+      "default_name": "romeo",
       "urdf": "https://raw.githubusercontent.com/ros-aldebaran/romeo_robot/0.1.5/romeo_description/urdf/romeo_generated_urdf/romeo.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3362,6 +3617,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "rsk",
+      "default_name": "rsk",
       "urdf": "https://raw.githubusercontent.com/Rhoban/onshape-to-robot-examples/911abb069c781e4c717c10643b975f55f7a64fe8/rsk_urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3393,6 +3649,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "sigmaban",
+      "default_name": "sigmaban",
       "urdf": "https://raw.githubusercontent.com/Rhoban/sigmaban_urdf/d5d023fd35800d00d7647000bce8602617a4960d/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3425,6 +3682,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "simple_humanoid",
+      "default_name": "simple_humanoid",
       "urdf": "https://raw.githubusercontent.com/laas/simple_humanoid_description/4e859aed7df3c29954c9cca2a1ecb94069f7cfce/urdf/simple_humanoid.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3456,6 +3714,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "skydio_x2",
+      "default_name": "skydio_x2",
       "urdf": "https://raw.githubusercontent.com/lvjonok/skydio_x2_description/9a6a057a055babaf47119fac42c361fffc189128/urdf/skydio_x2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3487,6 +3746,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "so_arm101",
+      "default_name": "so_arm101",
       "urdf": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO101/so101_new_calib.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3518,6 +3778,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "so_arm102",
+      "default_name": "so_arm102",
       "urdf": "https://raw.githubusercontent.com/roboninecom/SO-ARM-102/a62866a6d65efa4be7fd421e318ce8e649ac806a/simulation/urdf/so_arm_102.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3549,6 +3810,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "solo",
+      "default_name": "solo",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/solo_description/robots/solo12.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3580,6 +3842,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "spryped",
+      "default_name": "spryped",
       "urdf": "https://raw.githubusercontent.com/bbokser/spryped/f360a6b78667a4d97c86cad465ef8f4c9512462b/spryped_urdf_rev06/urdf/spryped_urdf_rev06.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3611,6 +3874,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "stationary_ai",
+      "default_name": "stationary_ai",
       "urdf": "https://raw.githubusercontent.com/TrossenRobotics/trossen_arm_description/1f36d47d104ad9370eb9a30ac255f682c42449c5/urdf/generated/stationary_ai.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3642,6 +3906,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "stretch",
+      "default_name": "stretch",
       "urdf": "https://raw.githubusercontent.com/robot-descriptions/stretch_description/4b838429fe4c5d9f2937efe698444bd68968f376/urdf/stretch.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3673,6 +3938,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "stretch_se3",
+      "default_name": "stretch_se3",
       "urdf": "https://raw.githubusercontent.com/hello-robot/stretch_urdf/c8c6e27e1f87db126118049f22611399253cbe2b/stretch_urdf/SE3/stretch_description_SE3_eoa_wrist_dw3_tool_sg3.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3704,6 +3970,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "talos",
+      "default_name": "talos",
       "urdf": "https://raw.githubusercontent.com/stack-of-tasks/talos-data/77169405d6a48a5d3f3f75eb014209f375ff23b6/urdf/talos_full.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3735,6 +4002,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tiago",
+      "default_name": "tiago",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/tiago_description/robots/tiago.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3766,6 +4034,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "toddlerbot",
+      "default_name": "toddlerbot",
       "urdf": "https://raw.githubusercontent.com/hshi74/toddlerbot/067f9dc4f50143e36334877b9395b9c5c29ee30c/toddlerbot/descriptions/toddlerbot_2xc/toddlerbot_2xc.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3797,6 +4066,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "trifinger_edu",
+      "default_name": "trifinger_edu",
       "urdf": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/trifinger_edu_description/trifinger_edu.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3828,6 +4098,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_pf_tron1a",
+      "default_name": "tron1_pf_tron1a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3859,6 +4130,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_pf_tron1b",
+      "default_name": "tron1_pf_tron1b",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1B/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3890,6 +4162,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_sf_tron1a",
+      "default_name": "tron1_sf_tron1a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3921,6 +4194,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_sf_tron1b",
+      "default_name": "tron1_sf_tron1b",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1B/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3953,6 +4227,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_wf_tron1a",
+      "default_name": "tron1_wf_tron1a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -3985,6 +4260,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron1_wf_tron1b",
+      "default_name": "tron1_wf_tron1b",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1B/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4016,6 +4292,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron2_dach_tron2a",
+      "default_name": "tron2_dach_tron2a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/DACH_TRON2A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4047,6 +4324,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron2_sf_tron2a",
+      "default_name": "tron2_sf_tron2a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SF_TRON2A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4078,6 +4356,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron2_sfyg_tron2a",
+      "default_name": "tron2_sfyg_tron2a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SFYG_TRON2A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4110,6 +4389,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron2_wf_tron2a",
+      "default_name": "tron2_wf_tron2a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WF_TRON2A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4142,6 +4422,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "tron2_wfyg_tron2a",
+      "default_name": "tron2_wfyg_tron2a",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WFYG_TRON2A/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4174,6 +4455,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "turtlebot3_burger",
+      "default_name": "turtlebot3_burger",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/oems/xacro_generated/turtlebot3_robotis/turtlebot3_description/urdf/turtlebot3_burger.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4206,6 +4488,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "turtlebot3_waffle",
+      "default_name": "turtlebot3_waffle",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/oems/xacro_generated/turtlebot3_robotis/turtlebot3_description/urdf/turtlebot3_waffle.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4238,6 +4521,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "turtlebot3_waffle_pi",
+      "default_name": "turtlebot3_waffle_pi",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/oems/xacro_generated/turtlebot3_robotis/turtlebot3_description/urdf/turtlebot3_waffle_pi.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4270,6 +4554,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "turtlebot4",
+      "default_name": "turtlebot4",
       "urdf": "./catalog/urdf/turtlebot4.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4304,6 +4589,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "unitree_h2",
+      "default_name": "unitree_h2",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/9f64f72886f224f1b9fb040aac9fa80c68864c99/robots/h2_description/H2.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4335,6 +4621,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "unitree_r1",
+      "default_name": "unitree_r1",
       "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/9f64f72886f224f1b9fb040aac9fa80c68864c99/robots/r1_description/R1.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4367,6 +4654,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "upkie",
+      "default_name": "upkie",
       "urdf": "https://raw.githubusercontent.com/upkie/upkie_description/19a91ce69cab6742c613cab104986e3f8a18d6a5/urdf/upkie.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4398,6 +4686,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur10",
+      "default_name": "ur10",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/8f5f4206ef32a3604d3c8f615e11e0c5554fc2dd/robots/ur_description/urdf/ur10_robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4429,6 +4718,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur10e",
+      "default_name": "ur10e",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/ros-industrial/xacro_generated/universal_robots/ur_description/urdf/ur10e.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4460,6 +4750,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur3",
+      "default_name": "ur3",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/8f5f4206ef32a3604d3c8f615e11e0c5554fc2dd/robots/ur_description/urdf/ur3_robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4491,6 +4782,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur3e",
+      "default_name": "ur3e",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/ros-industrial/xacro_generated/universal_robots/ur_description/urdf/ur3e.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4522,6 +4814,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur5",
+      "default_name": "ur5",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/8f5f4206ef32a3604d3c8f615e11e0c5554fc2dd/robots/ur_description/urdf/ur5_robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4553,6 +4846,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "ur5e",
+      "default_name": "ur5e",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/ros-industrial/xacro_generated/universal_robots/ur_description/urdf/ur5e.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4584,6 +4878,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "valkyrie",
+      "default_name": "valkyrie",
       "urdf": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/val_description/model/robots/valkyrie_sim.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4615,6 +4910,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "vx300s",
+      "default_name": "vx300s",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/robotics-toolbox/xacro_generated/interbotix_descriptions/urdf/vx300s.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4647,6 +4943,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "wl_p311d",
+      "default_name": "wl_p311d",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311D/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4679,6 +4976,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "wl_p311e",
+      "default_name": "wl_p311e",
       "urdf": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311E/urdf/robot.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4710,6 +5008,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "wx250s",
+      "default_name": "wx250s",
       "urdf": "https://raw.githubusercontent.com/Daniella1/urdf_files_dataset/81f4cdac42c3a51ba88833180db5bf3697988c87/urdf_files/robotics-toolbox/xacro_generated/interbotix_descriptions/urdf/wx250s.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4741,6 +5040,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "wxai_follower",
+      "default_name": "wxai_follower",
       "urdf": "https://raw.githubusercontent.com/TrossenRobotics/trossen_arm_description/1f36d47d104ad9370eb9a30ac255f682c42449c5/urdf/generated/wxai/wxai_follower.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4772,6 +5072,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "xarm6",
+      "default_name": "xarm6",
       "urdf": "./catalog/urdf/xarm6.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4803,6 +5104,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "xarm7",
+      "default_name": "xarm7",
       "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/8f5f4206ef32a3604d3c8f615e11e0c5554fc2dd/robots/xarm_description/urdf/xarm7.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4834,6 +5136,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "yam",
+      "default_name": "yam",
       "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam/v1/yam.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4865,6 +5168,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "yam_pro",
+      "default_name": "yam_pro",
       "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_pro/v1/yam_pro.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4896,6 +5200,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "yam_ultra_v1",
+      "default_name": "yam_ultra_v1",
       "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v1/yam_ultra.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4927,6 +5232,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "yam_ultra_v2",
+      "default_name": "yam_ultra_v2",
       "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v2/yam_ultra.urdf",
       "urdf_source": {
         "host": "github.com",
@@ -4958,6 +5264,7 @@
       "lazy": true,
       "cached": false,
       "python_attr": "yumi",
+      "default_name": "yumi",
       "urdf": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/yumi/yumi.urdf",
       "urdf_source": {
         "host": "github.com",

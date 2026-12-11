@@ -14,6 +14,28 @@
     "respeaker_base",
     "respeaker_mic_array"
   ],
+  "category": "sensor",
+  "default_name": "respeaker",
+  "accepts_name": true,
+  "default_mount_name": "respeaker",
+  "mount_hints": [
+    {
+      "parent": "respeaker_mount",
+      "mount_name": "respeaker",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.respeaker.rig:ReSpeaker",
+  "python_import": "from hardware.respeaker.rig import ReSpeaker",
   "assets": {
     "glb": "respeaker.glb",
     "coordinate_system": "gltf_y_up",

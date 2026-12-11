@@ -22,6 +22,8 @@
     "link7",
     "link8"
   ],
+  "category": "arm",
+  "default_name": "piper",
   "assets": {
     "glb": "piper.glb",
     "coordinate_system": "gltf_y_up",

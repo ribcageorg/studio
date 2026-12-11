@@ -60,6 +60,43 @@
             }
           ]
         },
+        "category": "sensor",
+        "default_name": "mid360",
+        "accepts_name": true,
+        "default_mount_name": "lidar",
+        "mount_hints": [
+          {
+            "parent": "lidar_mount",
+            "mount_name": "lidar",
+            "xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rpy_deg": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "parent": "front_camera",
+            "mount_name": "lidar",
+            "root_only": true,
+            "xyz": [
+              -0.072,
+              0.0,
+              0.095
+            ],
+            "rpy_deg": [
+              0.0,
+              60.0,
+              0.0
+            ]
+          }
+        ],
+        "python_preset": "hardware.mid360.rig:Mid360",
+        "python_import": "from hardware.mid360.rig import Mid360",
         "assets": {
           "glb": "go2_webrtc_mid360_lidar.glb",
           "coordinate_system": "gltf_y_up",
@@ -182,6 +219,32 @@
     "RR_thigh_joint": 0.9,
     "RR_calf_joint": -1.8
   },
+  "category": "composed",
+  "default_name": "go2",
+  "accepts_name": true,
+  "builtin_mounts": [
+    {
+      "name": "lidar",
+      "parent": "front_camera",
+      "child_name": "mid360",
+      "child_ref": "hardware.mid360.rig:Mid360",
+      "xyz": [
+        -0.072703,
+        0.0,
+        0.0965
+      ],
+      "rpy_deg": [
+        0.0,
+        60.0,
+        0.0
+      ],
+      "child_kwargs": {
+        "occlusion_path": "rigs/data/go2_mid360_occlusion.npz"
+      }
+    }
+  ],
+  "python_preset": "rigs.go2_mid360:Go2WebRtcMid360",
+  "python_import": "from rigs.go2_mid360 import Go2WebRtcMid360",
   "assets": {
     "glb": "go2_webrtc_mid360.glb",
     "coordinate_system": "gltf_y_up",

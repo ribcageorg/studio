@@ -125,6 +125,84 @@
         }
       ],
       "description": "Optional pinned immutable upstream URDF source coordinates for remote catalog/browser loading."
+    },
+    "category": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional explicit catalog/UI category declared via `@rc.rig(category=...)` or robot metadata (e.g. `quadruped`, `sensor`, `composed`, `mobile`, `arm`, `other`)."
+    },
+    "default_name": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional default logical instance name for a preset rig class or factory (e.g. `go2`, `mid360`, `rover`), allowing code generators to omit redundant `name=...`."
+    },
+    "accepts_name": {
+      "type": "boolean",
+      "description": "Optional flag indicating whether a preset constructor accepts a `name=...` keyword argument."
+    },
+    "builtin_mounts": {
+      "type": "array",
+      "description": "Optional declarative list of built-in emitted mounts constructed by a preset class/factory so code generators skip re-attaching unmodified built-ins and emit `rig.detach(...)` on edits or removals.",
+      "items": {
+        "$ref": "#/$defs/builtinMountSpec"
+      }
+    },
+    "default_mount_name": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional preferred mount instance name when attaching this rig onto a parent rig (e.g. `lidar`, `compute`, `respeaker`)."
+    },
+    "mount_hints": {
+      "type": "array",
+      "description": "Optional declarative default drop-mount poses when attaching this rig onto matching parent link/frame names.",
+      "items": {
+        "$ref": "#/$defs/mountHintSpec"
+      }
+    },
+    "python_preset": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional importable `module.path:ClassName` preset reference matching `base.ref` when `base.kind == \"preset\"`."
+    },
+    "python_import": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional idiomatic Python import statement for constructing this rig preset (e.g. `from rigs.go2 import Go2WebRtc`)."
     }
   },
   "$defs": {
@@ -586,6 +664,76 @@
             "minLength": 1
           },
           "description": "Optional mapping from secondary ROS package name to pinned raw-file base URL for multi-repo URDFs."
+        }
+      }
+    },
+    "builtinMountSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parent", "xyz", "rpy_deg", "child_name"],
+      "description": "Declarative summary of a built-in mount constructed by a preset rig.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Built-in mount instance name on the preset (e.g. `lidar`)."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Parent link/frame name on the preset (e.g. `front_camera`, `base_link`)."
+        },
+        "xyz": {
+          "$ref": "#/$defs/vec3",
+          "description": "Built-in mount translation [x, y, z] in meters (ROS Z-up)."
+        },
+        "rpy_deg": {
+          "$ref": "#/$defs/vec3",
+          "description": "Built-in mount rotation [roll, pitch, yaw] in degrees (URDF extrinsic XYZ)."
+        },
+        "child_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Default logical name of the mounted child rig (e.g. `mid360`, `lidar`)."
+        },
+        "child_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Optional preset `module.path:ClassName` reference for the built-in child rig."
+        },
+        "child_kwargs": {
+          "type": "object",
+          "description": "Optional serialized keyword arguments passed when constructing the built-in child preset."
+        }
+      }
+    },
+    "mountHintSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent", "xyz", "rpy_deg"],
+      "description": "Declarative default drop-mount pose when attaching this rig onto a matching parent frame/link.",
+      "properties": {
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target parent link or frame name (e.g. `base`, `lidar_mount`, `front_camera`, `respeaker_mount`)."
+        },
+        "xyz": {
+          "$ref": "#/$defs/vec3",
+          "description": "Default mount translation [x, y, z] in meters (ROS Z-up)."
+        },
+        "rpy_deg": {
+          "$ref": "#/$defs/vec3",
+          "description": "Default mount rotation [roll, pitch, yaw] in degrees (URDF extrinsic XYZ)."
+        },
+        "mount_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional preferred mount instance name when mounted on this parent."
+        },
+        "root_only": {
+          "type": "boolean",
+          "description": "When true, this hint applies only when attaching directly onto the root rig."
         }
       }
     }

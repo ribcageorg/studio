@@ -17,6 +17,8 @@
     "prop3_link",
     "center_of_mass_link"
   ],
+  "category": "drone",
+  "default_name": "cf2",
   "assets": {
     "glb": "cf2.glb",
     "coordinate_system": "gltf_y_up",

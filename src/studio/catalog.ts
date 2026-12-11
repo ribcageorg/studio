@@ -5,7 +5,7 @@ import {
   registerResolvedAssetOriginalPath,
   resolveAssetUrl,
 } from '../spec/loader';
-import type { CatalogUrdfSource, RigSpec } from '../spec/types';
+import type { BuiltinMountSpec, CatalogUrdfSource, MountHintSpec, RigSpec } from '../spec/types';
 import { cloneUrdfSource, resolveUrdfUrl } from '../spec/urdfUrlUtils';
 
 export type { CatalogUrdfSource };
@@ -23,7 +23,6 @@ export interface CatalogEntry {
   category: string;
   description: string;
   spec: string;
-  specUrl?: string;
   glb: string;
   glb_bytes: number;
   source_hash: string;
@@ -41,22 +40,26 @@ export interface CatalogEntry {
   python_attr?: string;
   urdf_source?: CatalogUrdfSource;
   is_target?: boolean;
+  default_name?: string | null;
+  accepts_name?: boolean;
+  builtin_mounts?: BuiltinMountSpec[];
+  default_mount_name?: string | null;
+  mount_hints?: MountHintSpec[];
+  python_preset?: string | null;
+  python_import?: string | null;
 }
 
 export interface CatalogDocument {
   schema_version: string;
   entries: CatalogEntry[];
   target_rig?: string | null;
-  targetRigId?: string | null;
-  default_rig?: string | null;
-  defaultRigId?: string | null;
 }
 
 export interface LoadedCatalog {
   source: 'api' | 'remote' | 'static';
   baseUrl: string;
   entries: CatalogEntry[];
-  targetRigId?: string | null;
+  target_rig?: string | null;
 }
 
 export type CoreCatalogCategory =
@@ -126,19 +129,16 @@ function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
         e !== null &&
         typeof e.id === 'string' &&
         (typeof e.spec === 'string' ||
-          typeof e.specUrl === 'string' ||
           (typeof e.urdf_source === 'object' && e.urdf_source !== null)),
     )
   );
 }
 
 /**
- * Resolves the relative or absolute spec path for a catalog entry, supporting
- * both canonical `spec` and defensive `specUrl` aliases.
+ * Resolves the canonical relative or absolute `spec` path for a catalog entry.
  */
-export function resolveCatalogEntrySpecPath(entry: Pick<CatalogEntry, 'spec' | 'specUrl'>): string {
-  const path = (entry.spec || entry.specUrl || '').trim();
-  return path;
+export function resolveCatalogEntrySpecPath(entry: Pick<CatalogEntry, 'spec'>): string {
+  return (entry.spec || '').trim();
 }
 
 /**
@@ -304,17 +304,17 @@ export async function fetchStudioCatalog(options?: {
       if (isValidCatalogDoc(data) && data.entries.length > 0) {
         const base = apiRes.url || apiUrl;
         const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-        const targetRigId =
-          [data.target_rig, data.targetRigId, data.default_rig, data.defaultRigId].find(
-            (v): v is string => typeof v === 'string' && v.trim().length > 0,
-          ) ?? null;
+        const target_rig =
+          typeof data.target_rig === 'string' && data.target_rig.trim().length > 0
+            ? data.target_rig.trim()
+            : null;
         return {
           source: 'api',
           baseUrl: normalizedBase,
           entries: data.entries.map((entry) =>
             resolveCatalogEntryUrdfAssets(entry, normalizedBase),
           ),
-          ...(targetRigId ? { targetRigId } : {}),
+          ...(target_rig ? { target_rig } : {}),
         };
       }
     }
@@ -381,7 +381,7 @@ function synthesizeUrdfSourceFromUrl(urdfUrl: string): CatalogUrdfSource {
  * rather than an on-demand library robot. Remains stable after an on-demand robot is cached.
  */
 export function isBundledCatalogEntry(
-  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'glb' | 'glb_bytes' | 'lazy'>,
+  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy'>,
 ): boolean {
   if (entry.lazy) return false;
   if (entry.glb_bytes > 0) return true;
@@ -400,7 +400,7 @@ export function isBundledCatalogEntry(
  */
 export function isRemoteUrdfCatalogEntry(
   catalog: Pick<LoadedCatalog, 'source'>,
-  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'lazy' | 'urdf_source' | 'urdf'>,
+  entry: Pick<CatalogEntry, 'spec' | 'lazy' | 'urdf_source' | 'urdf'>,
 ): boolean {
   const hasRemoteSource = Boolean(entry.urdf_source || entry.urdf?.trim());
   if (!hasRemoteSource) return false;
@@ -412,6 +412,33 @@ export function isRemoteUrdfCatalogEntry(
     return true;
   }
   return Boolean(entry.lazy && (catalog.source === 'static' || catalog.source === 'remote'));
+}
+
+function mergeDeclarativeCatalogMetadata(spec: RigSpec, entry: CatalogEntry): void {
+  if (!spec.category && entry.category) {
+    spec.category = entry.category;
+  }
+  if (!spec.default_name && entry.default_name) {
+    spec.default_name = entry.default_name;
+  }
+  if (spec.accepts_name === undefined && entry.accepts_name !== undefined) {
+    spec.accepts_name = entry.accepts_name;
+  }
+  if ((!spec.builtin_mounts || spec.builtin_mounts.length === 0) && entry.builtin_mounts?.length) {
+    spec.builtin_mounts = structuredClone(entry.builtin_mounts);
+  }
+  if (!spec.default_mount_name && entry.default_mount_name) {
+    spec.default_mount_name = entry.default_mount_name;
+  }
+  if ((!spec.mount_hints || spec.mount_hints.length === 0) && entry.mount_hints?.length) {
+    spec.mount_hints = structuredClone(entry.mount_hints);
+  }
+  if (!spec.python_preset && entry.python_preset) {
+    spec.python_preset = entry.python_preset;
+  }
+  if (!spec.python_import && entry.python_import) {
+    spec.python_import = entry.python_import;
+  }
 }
 
 export async function loadCatalogEntrySpec(
@@ -435,6 +462,7 @@ export async function loadCatalogEntrySpec(
       fetchImpl: options?.fetchImpl,
       onProgress: options?.onProgress,
     });
+    mergeDeclarativeCatalogMetadata(result.spec, resolvedEntry);
     return result.spec;
   }
 
@@ -442,9 +470,9 @@ export async function loadCatalogEntrySpec(
   if (!specPath) {
     throw new Error(`Catalog entry "${entry.id}" is missing a spec URL`);
   }
-  const specUrl = resolveAssetUrl(specPath, catalog.baseUrl);
-  const { spec } = await loadRigSpec(specUrl, {
-    baseUrl: specUrl,
+  const resolvedSpecUrl = resolveAssetUrl(specPath, catalog.baseUrl);
+  const { spec } = await loadRigSpec(resolvedSpecUrl, {
+    baseUrl: resolvedSpecUrl,
     fetchImpl: options?.fetchImpl,
   });
 
@@ -477,6 +505,7 @@ export async function loadCatalogEntrySpec(
   if (!spec.urdf_source && resolvedEntry.urdf_source) {
     spec.urdf_source = cloneUrdfSource(resolvedEntry.urdf_source);
   }
+  mergeDeclarativeCatalogMetadata(spec, resolvedEntry);
 
   return spec;
 }
@@ -824,7 +853,7 @@ export function formatCatalogMakerDof(entry: Pick<CatalogEntry, 'maker' | 'dof'>
  * - `CACHED` once an on-demand library robot has been fetched and cached in-session
  */
 export function formatCatalogEntryTierBadge(
-  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'glb' | 'glb_bytes' | 'lazy' | 'cached'>,
+  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'cached'>,
 ): CatalogEntryTierBadge {
   if (isBundledCatalogEntry(entry)) {
     return { label: 'BUNDLED', kind: 'bundled' };

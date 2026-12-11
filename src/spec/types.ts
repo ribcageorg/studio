@@ -180,6 +180,24 @@ export interface RigAssets {
   urdf_source?: CatalogUrdfSource | null;
 }
 
+export interface BuiltinMountSpec {
+  name: string;
+  parent: string;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+  child_name: string;
+  child_ref?: string;
+  child_kwargs?: Record<string, unknown>;
+}
+
+export interface MountHintSpec {
+  parent: string;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+  mount_name?: string;
+  root_only?: boolean;
+}
+
 export interface RigSpec {
   schema_version: 'rig.spec.v1';
   name: string;
@@ -195,6 +213,14 @@ export interface RigSpec {
   assets?: RigAssets | null;
   python_attr?: string | null;
   urdf_source?: CatalogUrdfSource | null;
+  category?: string | null;
+  default_name?: string | null;
+  accepts_name?: boolean;
+  builtin_mounts?: BuiltinMountSpec[];
+  default_mount_name?: string | null;
+  mount_hints?: MountHintSpec[];
+  python_preset?: string | null;
+  python_import?: string | null;
 }
 
 export type WorldKey = 'mujoco' | 'real' | 'replay' | (string & {});

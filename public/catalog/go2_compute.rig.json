@@ -15,6 +15,28 @@
     "lidar_mount",
     "respeaker_mount"
   ],
+  "category": "other",
+  "default_name": "go2_compute",
+  "accepts_name": true,
+  "default_mount_name": "compute",
+  "mount_hints": [
+    {
+      "parent": "base",
+      "mount_name": "compute",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.go2_compute.rig:Go2Compute",
+  "python_import": "from hardware.go2_compute.rig import Go2Compute",
   "assets": {
     "glb": "go2_compute.glb",
     "coordinate_system": "gltf_y_up",

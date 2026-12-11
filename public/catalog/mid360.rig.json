@@ -32,6 +32,43 @@
       }
     ]
   },
+  "category": "sensor",
+  "default_name": "mid360",
+  "accepts_name": true,
+  "default_mount_name": "lidar",
+  "mount_hints": [
+    {
+      "parent": "lidar_mount",
+      "mount_name": "lidar",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "front_camera",
+      "mount_name": "lidar",
+      "root_only": true,
+      "xyz": [
+        -0.072,
+        0.0,
+        0.095
+      ],
+      "rpy_deg": [
+        0.0,
+        60.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.mid360.rig:Mid360",
+  "python_import": "from hardware.mid360.rig import Mid360",
   "assets": {
     "glb": "mid360.glb",
     "coordinate_system": "gltf_y_up",

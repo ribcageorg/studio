@@ -63,6 +63,7 @@ import {
   removeMountAtPath,
   reparentMount,
   resolveActiveMountForSelection,
+  resolveMountPlacement,
   rigPathKey,
   selectionsEqual,
   updateCustomFrameAtPath,
@@ -1077,18 +1078,24 @@ export class RibcageStudioApp {
       this.catalogLoader.load(this.catalog, midEntry),
     ]);
 
+    const placement = resolveMountPlacement(go2Spec, midSpec, {
+      isRootTarget: true,
+      catalogMountHints: midEntry.mount_hints,
+      catalogDefaultMountName: midEntry.default_mount_name,
+    });
+
     const withFrame = addCustomFrame(go2Spec, {
       name: 'lidar_bracket',
-      parent: 'front_camera',
-      xyz: [-0.072, 0.0, 0.095],
+      parent: placement.parent,
+      xyz: placement.xyz,
       rpy_deg: [0, 0, 0],
     });
 
     const withLidar = attachSubRig(withFrame.spec, midSpec, {
-      name: 'lidar',
+      name: placement.mountName,
       parent: withFrame.frame.name,
       xyz: [0.0, 0.0, 0.015],
-      rpy_deg: [0, 60, 0],
+      rpy_deg: placement.rpy_deg,
     });
 
     this.spec = withLidar.spec;
@@ -1173,37 +1180,30 @@ export class RibcageStudioApp {
           ? [...(this.selection.rigPath ?? [])]
           : []);
       const targetRig = getRigSpecAtPath(this.spec, targetRigPath) ?? this.spec;
-      const targetParent =
+      const explicitParent =
         parentFrame ||
         (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
           ? this.selection.name
-          : targetRig.root_link);
+          : undefined);
 
-      const isFlushKnownMount =
-        (entry.id === 'go2_compute' && targetParent === 'base') ||
-        (entry.id === 'mid360' && targetParent === 'lidar_mount') ||
-        (entry.id === 'respeaker' && targetParent === 'respeaker_mount');
-      const defaultXyz: Vec3 =
-        dropOptions?.xyz ??
-        (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
-          ? [-0.072, 0, 0.095]
-          : isFlushKnownMount
-            ? [0, 0, 0]
-            : [0, 0, 0.02]);
-      const defaultRpy: Vec3 =
-        dropOptions?.rpy_deg ??
-        (entry.id === 'mid360' && targetParent === 'front_camera' && targetRigPath.length === 0
-          ? [0, 60, 0]
-          : [0, 0, 0]);
+      const placement = resolveMountPlacement(targetRig, childSpec, {
+        preferredParent: explicitParent,
+        isRootTarget: targetRigPath.length === 0,
+        catalogMountHints: entry.mount_hints,
+        catalogDefaultMountName: entry.default_mount_name,
+        xyzOverride: dropOptions?.xyz,
+        rpyOverride: dropOptions?.rpy_deg,
+      });
 
       const { spec: nextSpec, mount, mountPath } = attachSubRigAtPath(
         this.spec,
         targetRigPath,
         childSpec,
         {
-          parent: targetParent,
-          xyz: defaultXyz,
-          rpy_deg: defaultRpy,
+          name: placement.mountName,
+          parent: placement.parent,
+          xyz: placement.xyz,
+          rpy_deg: placement.rpy_deg,
         },
       );
 
@@ -2987,13 +2987,18 @@ export class RibcageStudioApp {
       );
       actions.appendChild(addTfBtn);
 
-      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
-        const attachMidBtn = createEl('button', 'st-btn is-accent', '+ Attach Mid-360');
-        attachMidBtn.type = 'button';
-        attachMidBtn.addEventListener('click', () => {
-          void this.attachCatalogEntryById('mid360', this.spec!.root_link, { targetRigPath: [] });
+      const quickEntry = this.findQuickAttachEntry(this.spec!, undefined, true);
+      if (quickEntry) {
+        const attachQuickBtn = createEl(
+          'button',
+          'st-btn is-accent',
+          `+ Attach ${quickEntry.title}`,
+        );
+        attachQuickBtn.type = 'button';
+        attachQuickBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById(quickEntry.id, undefined, { targetRigPath: [] });
         });
-        actions.appendChild(attachMidBtn);
+        actions.appendChild(attachQuickBtn);
       }
 
       card.appendChild(actions);
@@ -3214,13 +3219,19 @@ export class RibcageStudioApp {
         actions.appendChild(wireBtn);
       }
 
-      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
-        const attachMidBtn = createEl('button', 'st-btn is-accent', '+ Attach Mid-360');
-        attachMidBtn.type = 'button';
-        attachMidBtn.addEventListener('click', () => {
-          void this.attachCatalogEntryById('mid360', sel.name, { targetRigPath: rigPath });
+      const targetRig = getRigSpecAtPath(this.spec!, rigPath) ?? this.spec!;
+      const quickEntry = this.findQuickAttachEntry(targetRig, sel.name, rigPath.length === 0);
+      if (quickEntry) {
+        const attachQuickBtn = createEl(
+          'button',
+          'st-btn is-accent',
+          `+ Attach ${quickEntry.title}`,
+        );
+        attachQuickBtn.type = 'button';
+        attachQuickBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById(quickEntry.id, sel.name, { targetRigPath: rigPath });
         });
-        actions.appendChild(attachMidBtn);
+        actions.appendChild(attachQuickBtn);
       }
 
       card.appendChild(actions);
@@ -3518,13 +3529,15 @@ export class RibcageStudioApp {
         hostActions.appendChild(wireBtn);
       }
 
-      if (this.catalog?.entries.some((e) => e.id === 'mid360')) {
-        const attachMidBtn = createEl('button', 'st-btn', '+ Attach Mid-360');
-        attachMidBtn.type = 'button';
-        attachMidBtn.addEventListener('click', () => {
-          void this.attachCatalogEntryById('mid360', sel.name, { targetRigPath: hostRigPath });
+      const hostRig = getRigSpecAtPath(this.spec!, hostRigPath) ?? this.spec!;
+      const quickEntry = this.findQuickAttachEntry(hostRig, sel.name, hostRigPath.length === 0);
+      if (quickEntry) {
+        const attachQuickBtn = createEl('button', 'st-btn', `+ Attach ${quickEntry.title}`);
+        attachQuickBtn.type = 'button';
+        attachQuickBtn.addEventListener('click', () => {
+          void this.attachCatalogEntryById(quickEntry.id, sel.name, { targetRigPath: hostRigPath });
         });
-        hostActions.appendChild(attachMidBtn);
+        hostActions.appendChild(attachQuickBtn);
       }
 
       hostStrip.appendChild(hostActions);
@@ -3532,6 +3545,32 @@ export class RibcageStudioApp {
     }
 
     return card;
+  }
+
+  private findQuickAttachEntry(
+    targetRig: RigSpec,
+    parentFrame: string | undefined,
+    isRootTarget: boolean,
+  ): CatalogEntry | null {
+    const entries = this.catalog?.entries;
+    if (!entries || entries.length === 0) return null;
+    const attachable = entries.filter((e) => isAttachableCatalogEntry(e));
+    if (attachable.length === 0) return null;
+
+    if (parentFrame) {
+      const matched = attachable.find((e) =>
+        e.mount_hints?.some((h) => h.parent === parentFrame && (!h.root_only || isRootTarget)),
+      );
+      if (matched) return matched;
+    } else {
+      const validParents = new Set(getAllConnectionPoints(targetRig));
+      const matched = attachable.find((e) =>
+        e.mount_hints?.some((h) => validParents.has(h.parent) && (!h.root_only || isRootTarget)),
+      );
+      if (matched) return matched;
+    }
+
+    return attachable[0] ?? null;
   }
 
   private buildReadOnlyVec3Row(label: string, values: Vec3, decimals: number): HTMLElement {

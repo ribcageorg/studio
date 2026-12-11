@@ -51,6 +51,8 @@
     "right_wrist_yaw_link",
     "right_rubber_hand"
   ],
+  "category": "humanoid",
+  "default_name": "g1",
   "assets": {
     "glb": "g1.glb",
     "coordinate_system": "gltf_y_up",

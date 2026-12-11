@@ -20,6 +20,8 @@
     "right_outer_knuckle",
     "right_outer_finger"
   ],
+  "category": "hand",
+  "default_name": "robotiq_2f85",
   "assets": {
     "glb": "robotiq_2f85.glb",
     "coordinate_system": "gltf_y_up",

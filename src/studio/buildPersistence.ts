@@ -396,7 +396,7 @@ export function resolveApiTargetEntry(catalog: LoadedCatalog): CatalogEntry | nu
     return null;
   }
 
-  const explicitTargetId = catalog.targetRigId?.trim();
+  const explicitTargetId = catalog.target_rig?.trim();
   if (explicitTargetId) {
     const match =
       catalog.entries.find((e) => e.id === explicitTargetId) ??

@@ -1,105 +1,70 @@
-import type { DriverSpec, RigMount, RigSpec, Vec3 } from '../spec/types';
+import type { BuiltinMountSpec, DriverSpec, RigMount, RigSpec, Vec3 } from '../spec/types';
 import type { CatalogEntry } from './catalog';
 
 const ZERO_EPS = 1e-6;
 const RPY_EPS = 1e-4;
 const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PY_IMPORT_SYMBOL_RE = /\bimport\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/;
 const ENUM_DRIVER_BACKENDS = new Set(['real', 'mujoco']);
 
 export interface GenerateRigPythonOptions {
-  catalog?: readonly Pick<CatalogEntry, 'id' | 'python_attr' | 'urdf' | 'urdf_source'>[];
+  catalog?: readonly Pick<
+    CatalogEntry,
+    | 'id'
+    | 'python_attr'
+    | 'urdf'
+    | 'urdf_source'
+    | 'python_preset'
+    | 'python_import'
+    | 'default_name'
+    | 'accepts_name'
+    | 'builtin_mounts'
+  >[];
 }
 
-interface PresetBuiltinMount {
-  name: string;
-  parent: string;
-  xyz: Vec3;
-  rpy_deg: Vec3;
-  childRef: string;
-  childName: string;
-  childKwargs?: Record<string, unknown>;
-}
-
-interface KnownPresetMeta {
-  defaultName: string;
+interface ResolvedPresetMeta {
+  presetRef: string;
+  pythonImport: string | null;
+  defaultName: string | null;
   acceptsName: boolean;
-  builtinMounts?: readonly PresetBuiltinMount[];
+  builtinMounts: readonly BuiltinMountSpec[];
 }
 
-const GO2_MID360_BUILTIN_MOUNT: PresetBuiltinMount = {
-  name: 'lidar',
-  parent: 'front_camera',
-  xyz: [-0.072703, 0, 0.0965],
-  rpy_deg: [0, 60, 0],
-  childRef: 'hardware.mid360.rig:Mid360',
-  childName: 'mid360',
-  childKwargs: { occlusion_path: 'rigs/data/go2_mid360_occlusion.npz' },
-};
-
-const ROVER_LIDAR_BUILTIN_MOUNT: PresetBuiltinMount = {
-  name: 'lidar',
-  parent: 'base_link',
-  xyz: [0.08, 0, 0.175],
-  rpy_deg: [0, 0, 0],
-  childRef: 'rigs.rover:Lidar2D',
-  childName: 'lidar',
-};
-
-/**
- * Known starter preset classes (plus legacy factory aliases) so generated Python:
- * - omits redundant `name=...` when it matches the preset's default,
- * - skips re-attaching built-in composite mounts unless edited in Studio,
- * - emits `_detach_mount(...)` when a built-in composite mount is edited or removed.
- */
-const KNOWN_PRESETS: Record<string, KnownPresetMeta> = {
-  // Class-based presets (#350)
-  'hardware.go2.rig:Go2Base': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2:Go2Base': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2:Go2WebRtc': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2:Go2Dds': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2_mid360:Go2Mid360': {
-    defaultName: 'go2',
-    acceptsName: true,
-    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
-  },
-  'rigs.go2_mid360:Go2DdsMid360': {
-    defaultName: 'go2',
-    acceptsName: true,
-    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
-  },
-  'rigs.go2_mid360:Go2WebRtcMid360': {
-    defaultName: 'go2',
-    acceptsName: true,
-    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
-  },
-  'hardware.mid360.rig:Mid360': { defaultName: 'mid360', acceptsName: true },
-  'hardware.go2_compute.rig:Go2Compute': { defaultName: 'go2_compute', acceptsName: true },
-  'hardware.respeaker.rig:ReSpeaker': { defaultName: 'respeaker', acceptsName: true },
-  'rigs.rover:Rover': {
-    defaultName: 'rover',
-    acceptsName: false,
-    builtinMounts: [ROVER_LIDAR_BUILTIN_MOUNT],
-  },
-  'rigs.rover:RoverBase': { defaultName: 'rover', acceptsName: false },
-  'rigs.rover:RoverBody': { defaultName: 'rover', acceptsName: false },
-  'rigs.rover:Lidar2D': { defaultName: 'lidar', acceptsName: false },
-  'rigs.rover:Camera': { defaultName: 'camera', acceptsName: false },
-  // Legacy function-factory aliases
-  'rigs.go2:go2_webrtc': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2:go2_dds': { defaultName: 'go2', acceptsName: true },
-  'rigs.go2_mid360:go2_webrtc_mid360_rig': {
-    defaultName: 'go2',
-    acceptsName: true,
-    builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
-  },
-  'hardware.mid360.rig:mid360_rig': { defaultName: 'mid360', acceptsName: true },
-  'rigs.rover:make_rover': {
-    defaultName: 'rover',
-    acceptsName: false,
-    builtinMounts: [ROVER_LIDAR_BUILTIN_MOUNT],
-  },
-};
+function resolvePresetDeclarativeMeta(
+  spec: RigSpec,
+  baseRef: string,
+  catalogId: string | undefined,
+  options?: GenerateRigPythonOptions,
+): ResolvedPresetMeta {
+  const specPresetRef = spec.python_preset?.trim() || baseRef.trim();
+  const matchedEntry = options?.catalog?.find(
+    (entry) =>
+      (entry.python_preset && entry.python_preset.trim() === specPresetRef) ||
+      (catalogId && entry.id === catalogId),
+  );
+  const presetRef =
+    spec.python_preset?.trim() || matchedEntry?.python_preset?.trim() || baseRef.trim();
+  const pythonImport = spec.python_import?.trim() || matchedEntry?.python_import?.trim() || null;
+  const defaultName = spec.default_name?.trim() || matchedEntry?.default_name?.trim() || null;
+  const acceptsName =
+    spec.accepts_name !== undefined
+      ? spec.accepts_name
+      : matchedEntry?.accepts_name !== undefined
+        ? matchedEntry.accepts_name
+        : false;
+  const builtinMounts =
+    spec.builtin_mounts && spec.builtin_mounts.length > 0
+      ? spec.builtin_mounts
+      : (matchedEntry?.builtin_mounts ?? []);
+  return {
+    presetRef,
+    pythonImport,
+    defaultName,
+    acceptsName,
+    builtinMounts,
+  };
+}
 
 function isPathKey(key: string | undefined): boolean {
   if (!key) return false;
@@ -134,7 +99,7 @@ function shallowEqualRecords(
   return true;
 }
 
-function matchesBuiltinMount(mount: RigMount, builtin: PresetBuiltinMount): boolean {
+function matchesBuiltinMount(mount: RigMount, builtin: BuiltinMountSpec): boolean {
   if (mount.name !== builtin.name || mount.parent !== builtin.parent) {
     return false;
   }
@@ -145,13 +110,19 @@ function matchesBuiltinMount(mount: RigMount, builtin: PresetBuiltinMount): bool
     return false;
   }
   const child = mount.rig;
-  if (child.name !== builtin.childName) {
+  if (child.name !== builtin.child_name) {
     return false;
   }
-  if (child.base.kind !== 'preset' || child.base.ref !== builtin.childRef) {
-    return false;
+  if (builtin.child_ref) {
+    if (child.base.kind !== 'preset') {
+      return false;
+    }
+    const childRef = child.python_preset?.trim() || child.base.ref.trim();
+    if (childRef !== builtin.child_ref) {
+      return false;
+    }
   }
-  if (!shallowEqualRecords(child.base.kwargs, builtin.childKwargs)) {
+  if (child.base.kind === 'preset' && !shallowEqualRecords(child.base.kwargs, builtin.child_kwargs)) {
     return false;
   }
   if (child.frames.length > 0 || child.mounts.length > 0 || child.bounds != null) {
@@ -357,27 +328,38 @@ function emitRigCode(
   const base = spec.base;
   const rigName = spec.name;
   let isPreset = false;
-  const builtinMountMap = new Map<string, PresetBuiltinMount>();
+  const builtinMountMap = new Map<string, BuiltinMountSpec>();
   const catalogPythonAttr = resolveCatalogPythonAttr(spec, options);
 
   if (base.kind === 'preset') {
     isPreset = true;
-    const ref = base.ref;
+    const presetMeta = resolvePresetDeclarativeMeta(spec, base.ref, base.catalog_id, options);
+    const ref = presetMeta.presetRef;
     const colonIdx = ref.indexOf(':');
+    let clsOrFnName: string | null = null;
+    let importLine: string | null = null;
+
     if (colonIdx > 0) {
       const modPath = ref.slice(0, colonIdx);
-      const clsOrFnName = ref.slice(colonIdx + 1);
-      imports.add(`from ${modPath} import ${clsOrFnName}`);
+      clsOrFnName = ref.slice(colonIdx + 1);
+      importLine = presetMeta.pythonImport ?? `from ${modPath} import ${clsOrFnName}`;
+    } else if (presetMeta.pythonImport) {
+      const symMatch = presetMeta.pythonImport.match(PY_IMPORT_SYMBOL_RE);
+      if (symMatch?.[1]) {
+        clsOrFnName = symMatch[1];
+        importLine = presetMeta.pythonImport;
+      }
+    }
+
+    if (clsOrFnName && importLine) {
+      imports.add(importLine);
 
       const callArgs: string[] = [];
-      const presetMeta = KNOWN_PRESETS[ref];
-      if (presetMeta?.acceptsName && presetMeta.defaultName !== rigName) {
+      if (presetMeta.acceptsName && presetMeta.defaultName !== rigName) {
         callArgs.push(`name=${pyStr(rigName)}`);
       }
-      if (presetMeta?.builtinMounts) {
-        for (const bm of presetMeta.builtinMounts) {
-          builtinMountMap.set(bm.name, bm);
-        }
+      for (const bm of presetMeta.builtinMounts) {
+        builtinMountMap.set(bm.name, bm);
       }
       for (const [k, v] of Object.entries(base.kwargs ?? {})) {
         callArgs.push(`${k}=${formatKwargExpr(v, imports, k)}`);
@@ -390,7 +372,12 @@ function emitRigCode(
   } else if (catalogPythonAttr) {
     imports.add('import ribcage as rc');
     imports.add('from ribcage import robots');
-    if (rigName === catalogPythonAttr || rigName === `robot_${catalogPythonAttr}`) {
+    const defaultRobotName = spec.default_name?.trim();
+    if (
+      rigName === catalogPythonAttr ||
+      rigName === `robot_${catalogPythonAttr}` ||
+      (defaultRobotName && rigName === defaultRobotName)
+    ) {
       lines.push(`${varName} = rc.Rig.from_urdf(robots.${catalogPythonAttr})`);
     } else {
       lines.push(
@@ -564,7 +551,7 @@ function emitRigCode(
     const presentMountNames = new Set(spec.mounts.map((m) => m.name));
     for (const builtinName of builtinMountMap.keys()) {
       if (!presentMountNames.has(builtinName)) {
-        lines.push(`${varName}._detach_mount(${pyStr(builtinName)})`);
+        lines.push(`${varName}.detach(${pyStr(builtinName)})`);
       }
     }
   }
@@ -576,7 +563,7 @@ function emitRigCode(
       if (matchesBuiltinMount(mount, builtin)) {
         continue;
       }
-      lines.push(`${varName}._detach_mount(${pyStr(mount.name)})`);
+      lines.push(`${varName}.detach(${pyStr(mount.name)})`);
     }
 
     counter.value += 1;

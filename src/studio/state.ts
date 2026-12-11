@@ -1,5 +1,5 @@
 import { collectRigLinks } from '../spec/loader';
-import type { RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
+import type { MountHintSpec, RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
 
 export interface FloorItem {
   id: string;
@@ -294,6 +294,83 @@ export function removeCustomFrame(spec: RigSpec, frameName: string): RigSpec {
   return next;
 }
 
+export interface ResolvedMountPlacement {
+  parent: string;
+  xyz: Vec3;
+  rpy_deg: Vec3;
+  mountName: string;
+  matchedHint: MountHintSpec | null;
+}
+
+export interface ResolveMountPlacementOptions {
+  /** Explicit parent frame requested (e.g. drop target or selected link/frame). */
+  preferredParent?: string | null;
+  /** Whether the target rig is the root rig (required by `root_only: true` hints). */
+  isRootTarget?: boolean;
+  /** Optional fallback mount hints from catalog metadata if `childRig.mount_hints` is absent. */
+  catalogMountHints?: readonly MountHintSpec[] | null;
+  /** Optional fallback default mount name from catalog metadata if `childRig.default_mount_name` is absent. */
+  catalogDefaultMountName?: string | null;
+  /** Explicit translation override (e.g. from drag-and-drop placement). */
+  xyzOverride?: Vec3;
+  /** Explicit rotation override (e.g. from drag-and-drop placement). */
+  rpyOverride?: Vec3;
+}
+
+/**
+ * Resolves declarative default mount parent, pose, and mount name from `mount_hints`
+ * and `default_mount_name` on the child rig (with optional catalog metadata fallback),
+ * matched against the target rig's actual TF frames.
+ */
+export function resolveMountPlacement(
+  targetRig: RigSpec,
+  childRig: RigSpec,
+  options?: ResolveMountPlacementOptions,
+): ResolvedMountPlacement {
+  const validParents = new Set(getAllConnectionPoints(targetRig));
+  const isRootTarget = options?.isRootTarget ?? true;
+  const hints =
+    childRig.mount_hints && childRig.mount_hints.length > 0
+      ? childRig.mount_hints
+      : (options?.catalogMountHints ?? []);
+  const baseDefaultMountName =
+    childRig.default_mount_name?.trim() ||
+    options?.catalogDefaultMountName?.trim() ||
+    childRig.name;
+
+  const explicitParent = options?.preferredParent?.trim() || null;
+
+  if (explicitParent) {
+    const resolvedParent = validParents.has(explicitParent)
+      ? explicitParent
+      : targetRig.root_link;
+    const matchedHint =
+      hints.find(
+        (h) => h.parent === resolvedParent && (!h.root_only || isRootTarget),
+      ) ?? null;
+    return {
+      parent: resolvedParent,
+      xyz: cleanVec3(options?.xyzOverride ?? matchedHint?.xyz ?? [0, 0, 0]),
+      rpy_deg: cleanVec3(options?.rpyOverride ?? matchedHint?.rpy_deg ?? [0, 0, 0]),
+      mountName: matchedHint?.mount_name?.trim() || baseDefaultMountName,
+      matchedHint,
+    };
+  }
+
+  const matchedHint =
+    hints.find(
+      (h) => validParents.has(h.parent) && (!h.root_only || isRootTarget),
+    ) ?? null;
+
+  return {
+    parent: matchedHint?.parent ?? targetRig.root_link,
+    xyz: cleanVec3(options?.xyzOverride ?? matchedHint?.xyz ?? [0, 0, 0]),
+    rpy_deg: cleanVec3(options?.rpyOverride ?? matchedHint?.rpy_deg ?? [0, 0, 0]),
+    mountName: matchedHint?.mount_name?.trim() || baseDefaultMountName,
+    matchedHint,
+  };
+}
+
 export function attachSubRig(
   spec: RigSpec,
   childRig: RigSpec,
@@ -310,7 +387,7 @@ export function attachSubRig(
 
   const defaultName =
     options.name ??
-    (childRig.name === 'mid360' ? 'lidar' : childRig.name);
+    (childRig.default_mount_name?.trim() || childRig.name);
   const name = generateUniqueMountName(next, defaultName);
 
   const mount: RigMount = {

@@ -2,11 +2,13 @@ import { isEphemeralInMemoryGlbUri } from './inMemoryRigRegistry';
 import { cloneUrdfSource, resolveUrdfUrl } from './urdfUrlUtils';
 import type {
   AssetCoordinateSystem,
+  BuiltinMountSpec,
   CatalogUrdfSource,
   ContractPort,
   DriverSpec,
   JointSpec,
   JointType,
+  MountHintSpec,
   PrimitiveBodySpec,
   PrimitiveShapeSpec,
   Rgba,
@@ -627,6 +629,73 @@ export function resolveAssetUrl(assetPath: string, baseUrl?: string): string {
   }
 }
 
+function parseBuiltinMounts(raw: unknown, path: string): BuiltinMountSpec[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new RigSpecError(`${path} must be an array`);
+  }
+  return raw.map((item, i) => {
+    const ip = `${path}[${i}]`;
+    if (!isRecord(item)) {
+      throw new RigSpecError(`${ip} must be an object`);
+    }
+    const name = parseNonEmptyString(item.name, `${ip}.name`);
+    const parent = parseNonEmptyString(item.parent, `${ip}.parent`);
+    const xyz = parseVec3(item.xyz, `${ip}.xyz`);
+    const rpy_deg = parseVec3(item.rpy_deg, `${ip}.rpy_deg`);
+    const child_name = parseNonEmptyString(item.child_name, `${ip}.child_name`);
+    const child_ref =
+      item.child_ref !== undefined && item.child_ref !== null
+        ? parseNonEmptyString(item.child_ref, `${ip}.child_ref`)
+        : undefined;
+    let child_kwargs: Record<string, unknown> | undefined;
+    if (item.child_kwargs !== undefined && item.child_kwargs !== null) {
+      if (!isRecord(item.child_kwargs)) {
+        throw new RigSpecError(`${ip}.child_kwargs must be an object`);
+      }
+      child_kwargs = structuredClone(item.child_kwargs);
+    }
+    return {
+      name,
+      parent,
+      xyz,
+      rpy_deg,
+      child_name,
+      ...(child_ref ? { child_ref } : {}),
+      ...(child_kwargs ? { child_kwargs } : {}),
+    };
+  });
+}
+
+function parseMountHints(raw: unknown, path: string): MountHintSpec[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new RigSpecError(`${path} must be an array`);
+  }
+  return raw.map((item, i) => {
+    const ip = `${path}[${i}]`;
+    if (!isRecord(item)) {
+      throw new RigSpecError(`${ip} must be an object`);
+    }
+    const parent = parseNonEmptyString(item.parent, `${ip}.parent`);
+    const xyz = parseVec3(item.xyz, `${ip}.xyz`);
+    const rpy_deg = parseVec3(item.rpy_deg, `${ip}.rpy_deg`);
+    const mount_name =
+      item.mount_name !== undefined && item.mount_name !== null
+        ? parseNonEmptyString(item.mount_name, `${ip}.mount_name`)
+        : undefined;
+    const root_only =
+      item.root_only !== undefined ? parseBoolean(item.root_only, `${ip}.root_only`) : undefined;
+    return {
+      parent,
+      xyz,
+      rpy_deg,
+      ...(mount_name ? { mount_name } : {}),
+      ...(root_only !== undefined ? { root_only } : {}),
+    };
+  });
+}
+
 export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): RigSpec {
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be a JSON object`);
@@ -685,6 +754,32 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
       ? parseNonEmptyString(raw.python_attr, `${path}.python_attr`)
       : undefined;
   const urdf_source = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`, baseUrl);
+  const category =
+    raw.category !== undefined && raw.category !== null
+      ? parseNonEmptyString(raw.category, `${path}.category`)
+      : undefined;
+  const default_name =
+    raw.default_name !== undefined && raw.default_name !== null
+      ? parseNonEmptyString(raw.default_name, `${path}.default_name`)
+      : undefined;
+  const accepts_name =
+    raw.accepts_name !== undefined
+      ? parseBoolean(raw.accepts_name, `${path}.accepts_name`)
+      : undefined;
+  const builtin_mounts = parseBuiltinMounts(raw.builtin_mounts, `${path}.builtin_mounts`);
+  const default_mount_name =
+    raw.default_mount_name !== undefined && raw.default_mount_name !== null
+      ? parseNonEmptyString(raw.default_mount_name, `${path}.default_mount_name`)
+      : undefined;
+  const mount_hints = parseMountHints(raw.mount_hints, `${path}.mount_hints`);
+  const python_preset =
+    raw.python_preset !== undefined && raw.python_preset !== null
+      ? parseNonEmptyString(raw.python_preset, `${path}.python_preset`)
+      : undefined;
+  const python_import =
+    raw.python_import !== undefined && raw.python_import !== null
+      ? parseNonEmptyString(raw.python_import, `${path}.python_import`)
+      : undefined;
 
   return {
     schema_version: 'rig.spec.v1',
@@ -701,6 +796,14 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     ...(assets ? { assets } : {}),
     ...(python_attr ? { python_attr } : {}),
     ...(urdf_source ? { urdf_source } : {}),
+    ...(category ? { category } : {}),
+    ...(default_name ? { default_name } : {}),
+    ...(accepts_name !== undefined ? { accepts_name } : {}),
+    ...(builtin_mounts && builtin_mounts.length > 0 ? { builtin_mounts } : {}),
+    ...(default_mount_name ? { default_mount_name } : {}),
+    ...(mount_hints && mount_hints.length > 0 ? { mount_hints } : {}),
+    ...(python_preset ? { python_preset } : {}),
+    ...(python_import ? { python_import } : {}),
   };
 }
 
@@ -995,6 +1098,44 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
   }
   if (spec.urdf_source) {
     exported.urdf_source = restorePortableUrdfSource(spec.urdf_source);
+  }
+  if (spec.category) {
+    exported.category = spec.category;
+  }
+  if (spec.default_name) {
+    exported.default_name = spec.default_name;
+  }
+  if (spec.accepts_name !== undefined) {
+    exported.accepts_name = spec.accepts_name;
+  }
+  if (spec.builtin_mounts && spec.builtin_mounts.length > 0) {
+    exported.builtin_mounts = spec.builtin_mounts.map((bm) => ({
+      name: bm.name,
+      parent: bm.parent,
+      xyz: cleanExportVec3(bm.xyz),
+      rpy_deg: cleanExportVec3(bm.rpy_deg),
+      child_name: bm.child_name,
+      ...(bm.child_ref ? { child_ref: bm.child_ref } : {}),
+      ...(bm.child_kwargs ? { child_kwargs: structuredClone(bm.child_kwargs) } : {}),
+    }));
+  }
+  if (spec.default_mount_name) {
+    exported.default_mount_name = spec.default_mount_name;
+  }
+  if (spec.mount_hints && spec.mount_hints.length > 0) {
+    exported.mount_hints = spec.mount_hints.map((mh) => ({
+      parent: mh.parent,
+      xyz: cleanExportVec3(mh.xyz),
+      rpy_deg: cleanExportVec3(mh.rpy_deg),
+      ...(mh.mount_name ? { mount_name: mh.mount_name } : {}),
+      ...(mh.root_only ? { root_only: true } : {}),
+    }));
+  }
+  if (spec.python_preset) {
+    exported.python_preset = spec.python_preset;
+  }
+  if (spec.python_import) {
+    exported.python_import = spec.python_import;
   }
 
   return exported;

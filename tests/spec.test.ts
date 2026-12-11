@@ -18,6 +18,7 @@ import {
   loadRigSpec,
   parseRigSpecJson,
   RigSpecError,
+  serializeRigSpecJson,
   shortDriverName,
   validateRigSpec,
 } from '../src/spec/loader';
@@ -739,5 +740,72 @@ describe('ROS Z-up <-> Three.js Y-up coordinate transforms', () => {
     expect(mountPos.x).toBeCloseTo(0.28, 6);
     expect(mountPos.y).toBeCloseTo(0.14, 6);
     expect(mountPos.z).toBeCloseTo(0, 6);
+  });
+
+  it('validates and round-trip preserves declarative rig.spec.v1 metadata fields (#433)', () => {
+    const raw = {
+      schema_version: 'rig.spec.v1',
+      name: 'custom_drone',
+      root_link: 'body',
+      base: { kind: 'preset', ref: 'acme.drones:HexaDrone' },
+      frames: [],
+      mounts: [],
+      category: 'composed',
+      default_name: 'hexa',
+      accepts_name: true,
+      default_mount_name: 'payload',
+      python_preset: 'acme.drones:HexaDrone',
+      python_import: 'from acme.drones import HexaDrone',
+      builtin_mounts: [
+        {
+          name: 'gimbal',
+          parent: 'belly_plate',
+          xyz: [0.05, 0, -0.08],
+          rpy_deg: [0, 15, 0],
+          child_name: 'cam_gimbal',
+          child_ref: 'acme.sensors:GimbalCam',
+          child_kwargs: { fps: 60 },
+        },
+      ],
+      mount_hints: [
+        {
+          parent: 'top_deck',
+          xyz: [0.1, 0, 0.04],
+          rpy_deg: [0, 0, 90],
+          mount_name: 'drone_dock',
+          root_only: true,
+        },
+      ],
+    };
+
+    const validated = validateRigSpec(raw);
+    expect(validated.category).toBe('composed');
+    expect(validated.default_name).toBe('hexa');
+    expect(validated.accepts_name).toBe(true);
+    expect(validated.default_mount_name).toBe('payload');
+    expect(validated.python_preset).toBe('acme.drones:HexaDrone');
+    expect(validated.python_import).toBe('from acme.drones import HexaDrone');
+    expect(validated.builtin_mounts).toEqual(raw.builtin_mounts);
+    expect(validated.mount_hints).toEqual(raw.mount_hints);
+
+    // Round-trip through serializeRigSpecJson -> parseRigSpecJson
+    const exportedJson = serializeRigSpecJson(validated);
+    const reparsed = parseRigSpecJson(exportedJson);
+    expect(reparsed.category).toBe('composed');
+    expect(reparsed.default_name).toBe('hexa');
+    expect(reparsed.accepts_name).toBe(true);
+    expect(reparsed.default_mount_name).toBe('payload');
+    expect(reparsed.python_preset).toBe('acme.drones:HexaDrone');
+    expect(reparsed.python_import).toBe('from acme.drones import HexaDrone');
+    expect(reparsed.builtin_mounts).toEqual(raw.builtin_mounts);
+    expect(reparsed.mount_hints).toEqual(raw.mount_hints);
+
+    // Rejects invalid builtin_mounts / mount_hints
+    expect(() =>
+      validateRigSpec({ ...raw, builtin_mounts: [{ name: 'bad', parent: 'body' }] }),
+    ).toThrow(RigSpecError);
+    expect(() =>
+      validateRigSpec({ ...raw, mount_hints: [{ parent: '', xyz: [0, 0, 0], rpy_deg: [0, 0, 0] }] }),
+    ).toThrow(RigSpecError);
   });
 });

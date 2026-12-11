@@ -189,6 +189,16 @@ function makeMockCatalogData() {
         link_count: 1,
         mount_count: 0,
         attachable: true,
+        default_mount_name: 'lidar',
+        mount_hints: [
+          {
+            parent: 'front_camera',
+            mount_name: 'lidar',
+            root_only: true,
+            xyz: [-0.072, 0, 0.095] as [number, number, number],
+            rpy_deg: [0, 60, 0] as [number, number, number],
+          },
+        ],
         urdf: 'urdf/mid360.urdf',
       },
       {
@@ -623,7 +633,7 @@ describe('buildPersistence helpers, storage resilience, and URL portability (#40
     const explicitTargetCatalog: LoadedCatalog = {
       source: 'api',
       baseUrl: 'http://localhost:8765/api/catalog/',
-      targetRigId: 'mid360',
+      target_rig: 'mid360',
       entries: data.catalog.entries,
     };
     expect(resolveApiTargetEntry(explicitTargetCatalog)?.id).toBe('mid360');

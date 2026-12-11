@@ -104,6 +104,11 @@
     "RR_thigh_joint": 0.9,
     "RR_calf_joint": -1.8
   },
+  "category": "quadruped",
+  "default_name": "go2",
+  "accepts_name": true,
+  "python_preset": "rigs.go2:Go2Dds",
+  "python_import": "from rigs.go2 import Go2Dds",
   "assets": {
     "glb": "go2_dds.glb",
     "coordinate_system": "gltf_y_up",

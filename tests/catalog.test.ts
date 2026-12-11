@@ -273,7 +273,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
 });
 
 describe('CatalogSpecLoader lazy fetch, deduplication, caching & error extraction', () => {
-  it('deduplicates concurrent in-flight loads, caches client-side, marks ready, and supports specUrl alias', async () => {
+  it('deduplicates concurrent in-flight loads, caches client-side, marks ready, and uses canonical spec', async () => {
     const spotSpec = makeMinimalRigSpec('spot', 'body', 19);
     let resolveFetch!: (res: Response) => void;
     const fetchMock = vi.fn(
@@ -288,8 +288,7 @@ describe('CatalogSpecLoader lazy fetch, deduplication, caching & error extractio
       title: 'Boston Dynamics Spot',
       category: 'quadruped',
       description: 'Spot quadruped',
-      spec: '',
-      specUrl: '/api/specs/spot.rig.json',
+      spec: '/api/specs/spot.rig.json',
       glb: '',
       glb_bytes: 0,
       source_hash: '',
@@ -299,6 +298,10 @@ describe('CatalogSpecLoader lazy fetch, deduplication, caching & error extractio
       dof: 12,
       lazy: true,
       cached: false,
+      default_name: 'spot',
+      accepts_name: true,
+      python_preset: 'robots.spot:Spot',
+      python_import: 'from robots.spot import Spot',
     };
 
     const catalog: LoadedCatalog = {
@@ -1505,5 +1508,178 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     expect(app.getSpec()?.name).toBe('ur5'); // existing scene preserved!
 
     app.destroy();
+  });
+});
+
+describe('Canonical catalog schema & synced #432 declarative metadata integrity', () => {
+  it('parses only canonical target_rig and spec (ignoring legacy aliases) in fetchStudioCatalog', async () => {
+    // 1. Canonical target_rig is parsed cleanly
+    const canonicalFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/catalog')) {
+        return new Response(
+          JSON.stringify({
+            schema_version: 'ribcage.studio.catalog.v1',
+            target_rig: 'custom_bot',
+            entries: [
+              {
+                id: 'custom_bot',
+                title: 'Custom Bot',
+                category: 'custom',
+                description: 'Local target rig',
+                spec: '/api/specs/custom_bot.rig.json',
+                glb: '',
+                glb_bytes: 0,
+                source_hash: '',
+                link_count: 2,
+                mount_count: 0,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const loaded = await fetchStudioCatalog({
+      fetchImpl: canonicalFetch as unknown as typeof fetch,
+      apiUrl: 'http://localhost:8765/api/catalog',
+    });
+    expect(loaded.source).toBe('api');
+    expect(loaded.target_rig).toBe('custom_bot');
+
+    // 2. Legacy targetRigId / default_rig / defaultRigId aliases are ignored
+    const aliasOnlyFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/catalog')) {
+        return new Response(
+          JSON.stringify({
+            schema_version: 'ribcage.studio.catalog.v1',
+            targetRigId: 'custom_bot',
+            default_rig: 'custom_bot',
+            defaultRigId: 'custom_bot',
+            entries: [
+              {
+                id: 'custom_bot',
+                title: 'Custom Bot',
+                category: 'custom',
+                description: 'Local target rig',
+                spec: '/api/specs/custom_bot.rig.json',
+                glb: '',
+                glb_bytes: 0,
+                source_hash: '',
+                link_count: 2,
+                mount_count: 0,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const loadedAliasOnly = await fetchStudioCatalog({
+      fetchImpl: aliasOnlyFetch as unknown as typeof fetch,
+      apiUrl: 'http://localhost:8765/api/catalog',
+    });
+    expect(loadedAliasOnly.source).toBe('api');
+    expect(loadedAliasOnly.target_rig).toBeUndefined();
+
+    // 3. Entry missing canonical `spec` and `urdf_source` (only legacy `specUrl`) is rejected
+    const legacySpecUrlFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          schema_version: 'ribcage.studio.catalog.v1',
+          entries: [
+            {
+              id: 'legacy_only',
+              title: 'Legacy Entry',
+              category: 'other',
+              description: 'Missing canonical spec',
+              specUrl: '/api/specs/legacy.rig.json',
+              glb: '',
+              glb_bytes: 0,
+              source_hash: '',
+              link_count: 1,
+              mount_count: 0,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await expect(
+      fetchStudioCatalog({
+        fetchImpl: legacySpecUrlFetch as unknown as typeof fetch,
+        catalogUrl: 'https://cdn.example.com/catalog/catalog.json',
+      }),
+    ).rejects.toThrow(/Invalid catalog format/i);
+  });
+
+  it('verifies synced catalog declarative metadata, deduplicated piper/panda, categories, and lightweight baked URDFs', () => {
+    const rawCatalog = JSON.parse(
+      fs.readFileSync(path.join(CATALOG_DIR, 'catalog.json'), 'utf-8'),
+    ) as { entries: CatalogEntry[] };
+    const entries = rawCatalog.entries;
+
+    // Deduplicated piper & panda: each exists exactly once (no robot_piper / robot_panda duplicates)
+    expect(entries.filter((e) => e.id === 'piper' || e.id === 'robot_piper')).toHaveLength(1);
+    expect(entries.filter((e) => e.id === 'panda' || e.id === 'robot_panda')).toHaveLength(1);
+    expect(entries.find((e) => e.id === 'piper')?.python_attr).toBe('piper');
+    expect(entries.find((e) => e.id === 'panda')?.python_attr).toBe('panda');
+
+    // go2_compute: category 'other', default_mount_name 'compute', declarative mount_hints on 'base'
+    const go2Compute = entries.find((e) => e.id === 'go2_compute')!;
+    expect(go2Compute.category).toBe('other');
+    expect(go2Compute.default_name).toBe('go2_compute');
+    expect(go2Compute.accepts_name).toBe(true);
+    expect(go2Compute.default_mount_name).toBe('compute');
+    expect(go2Compute.python_preset).toBe('hardware.go2_compute.rig:Go2Compute');
+    expect(go2Compute.python_import).toBe('from hardware.go2_compute.rig import Go2Compute');
+    expect(go2Compute.mount_hints).toEqual([
+      { parent: 'base', mount_name: 'compute', xyz: [0, 0, 0], rpy_deg: [0, 0, 0] },
+    ]);
+
+    // go2_webrtc_mid360: category 'composed', declarative builtin_mounts & preset metadata
+    const go2Mid = entries.find((e) => e.id === 'go2_webrtc_mid360')!;
+    expect(go2Mid.category).toBe('composed');
+    expect(go2Mid.default_name).toBe('go2');
+    expect(go2Mid.accepts_name).toBe(true);
+    expect(go2Mid.python_preset).toBe('rigs.go2_mid360:Go2WebRtcMid360');
+    expect(go2Mid.python_import).toBe('from rigs.go2_mid360 import Go2WebRtcMid360');
+    expect(go2Mid.builtin_mounts).toHaveLength(1);
+    expect(go2Mid.builtin_mounts![0]).toMatchObject({
+      name: 'lidar',
+      parent: 'front_camera',
+      child_name: 'mid360',
+      child_ref: 'hardware.mid360.rig:Mid360',
+    });
+
+    // mid360, respeaker, lidar_2d, rover declarative metadata
+    const mid360 = entries.find((e) => e.id === 'mid360')!;
+    expect(mid360.default_mount_name).toBe('lidar');
+    expect(mid360.mount_hints?.map((h) => h.parent)).toEqual(['lidar_mount', 'front_camera']);
+    expect(mid360.mount_hints?.[1]?.root_only).toBe(true);
+
+    const respeaker = entries.find((e) => e.id === 'respeaker')!;
+    expect(respeaker.default_mount_name).toBe('respeaker');
+    expect(respeaker.mount_hints?.[0]?.parent).toBe('respeaker_mount');
+
+    const rover = entries.find((e) => e.id === 'rover')!;
+    expect(rover.accepts_name).toBe(false);
+    expect(rover.builtin_mounts?.[0]?.name).toBe('lidar');
+
+    // Baked URDFs remain intact and lightweight (< 2 MiB total for urdf/)
+    const urdfDir = path.join(CATALOG_DIR, 'urdf');
+    expect(fs.existsSync(urdfDir)).toBe(true);
+    const urdfFiles = fs.readdirSync(urdfDir).filter((f) => f.endsWith('.urdf'));
+    expect(urdfFiles.length).toBeGreaterThanOrEqual(10);
+    const totalUrdfBytes = urdfFiles.reduce(
+      (sum, f) => sum + fs.statSync(path.join(urdfDir, f)).size,
+      0,
+    );
+    expect(totalUrdfBytes).toBeLessThan(2 * 1024 * 1024);
   });
 });

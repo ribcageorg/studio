@@ -18,6 +18,8 @@
     "gripper",
     "jaw"
   ],
+  "category": "arm",
+  "default_name": "so_arm100",
   "assets": {
     "glb": "so_arm100.glb",
     "coordinate_system": "gltf_y_up",

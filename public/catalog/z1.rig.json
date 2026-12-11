@@ -19,6 +19,8 @@
     "link05",
     "link06"
   ],
+  "category": "arm",
+  "default_name": "z1",
   "assets": {
     "glb": "z1.glb",
     "coordinate_system": "gltf_y_up",

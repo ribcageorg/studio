@@ -55,6 +55,28 @@
             }
           ]
         },
+        "category": "sensor",
+        "default_name": "lidar",
+        "accepts_name": false,
+        "default_mount_name": "lidar",
+        "mount_hints": [
+          {
+            "parent": "base_link",
+            "mount_name": "lidar",
+            "xyz": [
+              0.08,
+              0.0,
+              0.175
+            ],
+            "rpy_deg": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "python_preset": "rigs.rover:Lidar2D",
+        "python_import": "from rigs.rover import Lidar2D",
         "assets": {
           "glb": "rover_lidar.glb",
           "coordinate_system": "gltf_y_up",
@@ -116,6 +138,29 @@
       }
     ]
   },
+  "category": "mobile",
+  "default_name": "rover",
+  "accepts_name": false,
+  "builtin_mounts": [
+    {
+      "name": "lidar",
+      "parent": "base_link",
+      "child_name": "lidar",
+      "child_ref": "rigs.rover:Lidar2D",
+      "xyz": [
+        0.08,
+        0.0,
+        0.175
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "rigs.rover:Rover",
+  "python_import": "from rigs.rover import Rover",
   "assets": {
     "glb": "rover.glb",
     "coordinate_system": "gltf_y_up",

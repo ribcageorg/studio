@@ -26,6 +26,12 @@
   "links": [
     "optical"
   ],
+  "category": "sensor",
+  "default_name": "camera",
+  "accepts_name": false,
+  "default_mount_name": "camera",
+  "python_preset": "rigs.rover:Camera",
+  "python_import": "from rigs.rover import Camera",
   "assets": {
     "glb": "camera.glb",
     "coordinate_system": "gltf_y_up",
