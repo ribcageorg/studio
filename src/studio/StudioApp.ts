@@ -38,6 +38,7 @@ import {
   type LoadedCatalog,
 } from './catalog';
 import { aggregateComposedContract } from './contract';
+import { GraphWorkspace, type GraphSourceState } from './GraphWorkspace';
 import {
   cloneHistorySnapshot,
   StudioHistory,
@@ -107,9 +108,30 @@ import {
 
 type LeftTab = 'catalog' | 'hierarchy';
 type ModalMode = 'import' | 'export' | 'urdf' | 'python' | 'widget' | null;
+export type StudioViewMode = 'rig' | 'graph';
+
+export function parseStudioViewMode(params: URLSearchParams): StudioViewMode {
+  const rawView = params.get('view')?.trim().toLowerCase();
+  if (rawView === 'graph' || rawView === 'graphs' || rawView === 'graph-viewer') {
+    return 'graph';
+  }
+  if (rawView === 'rig' || rawView === 'rigs' || rawView === 'builder') {
+    return 'rig';
+  }
+  const hasGraphParam = Boolean(
+    params.get('graph')?.trim() ||
+      params.get('graphUrl')?.trim() ||
+      params.get('graph_url')?.trim(),
+  );
+  return hasGraphParam ? 'graph' : 'rig';
+}
 
 export interface StudioAppOptions {
   initialTheme?: ThemeMode;
+  initialView?: StudioViewMode;
+  initialGraphSampleId?: string | null;
+  initialGraphUrl?: string | null;
+  syncUrl?: boolean;
   initialSpec?: RigSpec | null;
   initialRigUrl?: string | null;
   initialPreset?: string | null;
@@ -238,6 +260,9 @@ export class RibcageStudioApp {
   private readonly options: StudioAppOptions;
 
   private theme: ThemeMode;
+  private activeView: StudioViewMode;
+  private rigBootstrapped = false;
+  private graphWorkspace: GraphWorkspace | null = null;
   private leftTab: LeftTab;
   private activeWorld: WorldKey = 'mujoco';
   private gizmoMode: GizmoMode;
@@ -284,7 +309,15 @@ export class RibcageStudioApp {
 
   // DOM refs
   private toolbarEl!: HTMLElement;
+  private rigViewTabBtnEl!: HTMLButtonElement;
+  private graphViewTabBtnEl!: HTMLButtonElement;
   private rigBadgeEl!: HTMLElement;
+  private graphBadgeEl!: HTMLElement;
+  private rigCenterControlsEl!: HTMLElement;
+  private graphCenterControlsEl!: HTMLElement;
+  private graphCopyBtnEl!: HTMLButtonElement;
+  private graphDownloadBtnEl!: HTMLButtonElement;
+  private rigRightControlsEl!: HTMLElement;
   private undoBtnEl!: HTMLButtonElement;
   private redoBtnEl!: HTMLButtonElement;
   private translateBtnEl!: HTMLButtonElement;
@@ -297,6 +330,8 @@ export class RibcageStudioApp {
   private exportJsonBtnEl!: HTMLButtonElement;
   private exportWidgetBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
+  private rigWorkspaceEl!: HTMLElement;
+  private graphWorkspaceEl!: HTMLElement;
   private catalogTabBtnEl!: HTMLButtonElement;
   private hierarchyTabBtnEl!: HTMLButtonElement;
   private leftBodyEl!: HTMLElement;
@@ -330,6 +365,9 @@ export class RibcageStudioApp {
     this.root = root;
     this.options = options;
     this.theme = options.initialTheme ?? 'dark';
+    this.activeView =
+      options.initialView ??
+      (options.initialGraphSampleId?.trim() || options.initialGraphUrl?.trim() ? 'graph' : 'rig');
     this.leftTab = options.initialTab ?? 'catalog';
     this.gizmoMode = options.initialGizmo ?? 'translate';
     this.exploded = Boolean(options.initialExploded);
@@ -351,7 +389,7 @@ export class RibcageStudioApp {
     this.applyTheme(this.theme);
     this.buildShell();
     this.bindGlobalShortcuts();
-    void this.bootstrap();
+    this.applyWorkspaceViewState({ syncUrl: false });
   }
 
   private buildShell(): void {
@@ -367,10 +405,36 @@ export class RibcageStudioApp {
       createEl('span', 'studio-brand-mark'),
       createEl('span', 'studio-brand-name', 'RIBCAGE STUDIO'),
     );
+
+    const viewSwitcher = createEl('div', 'studio-workspace-switcher');
+    viewSwitcher.setAttribute('role', 'tablist');
+    viewSwitcher.setAttribute('aria-label', 'Studio workspace');
+    viewSwitcher.setAttribute('data-workspace-switcher', 'true');
+
+    this.rigViewTabBtnEl = createEl('button', 'studio-workspace-tab', 'Rig Builder');
+    this.rigViewTabBtnEl.type = 'button';
+    this.rigViewTabBtnEl.setAttribute('role', 'tab');
+    this.rigViewTabBtnEl.setAttribute('data-workspace-view', 'rig');
+    this.rigViewTabBtnEl.addEventListener('click', () => this.setView('rig'));
+
+    this.graphViewTabBtnEl = createEl('button', 'studio-workspace-tab', 'Graph Viewer');
+    this.graphViewTabBtnEl.type = 'button';
+    this.graphViewTabBtnEl.setAttribute('role', 'tab');
+    this.graphViewTabBtnEl.setAttribute('data-workspace-view', 'graph');
+    this.graphViewTabBtnEl.addEventListener('click', () => this.setView('graph'));
+
+    viewSwitcher.append(this.rigViewTabBtnEl, this.graphViewTabBtnEl);
+
     this.rigBadgeEl = createEl('span', 'studio-rig-badge', 'LOADING…');
-    leftGroup.append(brand, this.rigBadgeEl);
+    this.graphBadgeEl = createEl('span', 'studio-rig-badge', 'GRAPH VIEWER');
+    this.graphBadgeEl.setAttribute('data-graph-badge', 'true');
+    this.graphBadgeEl.hidden = true;
+    leftGroup.append(brand, viewSwitcher, this.rigBadgeEl, this.graphBadgeEl);
 
     const centerGroup = createEl('div', 'studio-toolbar-center');
+    this.rigCenterControlsEl = createEl('div', 'studio-toolbar-mode-group');
+    this.rigCenterControlsEl.setAttribute('data-toolbar-mode', 'rig');
+
     const historyGroup = createEl('div', 'studio-tool-group');
     this.undoBtnEl = createEl('button', 'st-btn', 'UNDO');
     this.undoBtnEl.type = 'button';
@@ -409,7 +473,7 @@ export class RibcageStudioApp {
     resetBtn.type = 'button';
     resetBtn.addEventListener('click', () => this.viewport.resetView());
 
-    centerGroup.append(
+    this.rigCenterControlsEl.append(
       historyGroup,
       createEl('span', 'studio-divider'),
       gizmoGroup,
@@ -418,7 +482,56 @@ export class RibcageStudioApp {
       resetBtn,
     );
 
+    this.graphCenterControlsEl = createEl('div', 'studio-toolbar-mode-group');
+    this.graphCenterControlsEl.setAttribute('data-toolbar-mode', 'graph');
+    this.graphCenterControlsEl.hidden = true;
+
+    const graphOpenBtn = createEl('button', 'st-btn', 'Open JSON');
+    graphOpenBtn.type = 'button';
+    graphOpenBtn.setAttribute('data-action', 'graph-open-file');
+    graphOpenBtn.title = 'Open a GraphSpec v1 .json file from disk';
+    graphOpenBtn.addEventListener('click', () => {
+      this.ensureGraphWorkspaceMounted().triggerOpenFile();
+    });
+
+    const graphPasteBtn = createEl('button', 'st-btn is-accent', 'Paste JSON');
+    graphPasteBtn.type = 'button';
+    graphPasteBtn.setAttribute('data-action', 'graph-paste-json');
+    graphPasteBtn.title = 'Paste GraphSpec v1 JSON from g.export_ir_json()';
+    graphPasteBtn.addEventListener('click', () => {
+      this.ensureGraphWorkspaceMounted().openPasteModal();
+    });
+
+    this.graphCopyBtnEl = createEl('button', 'st-btn', 'Copy JSON');
+    this.graphCopyBtnEl.type = 'button';
+    this.graphCopyBtnEl.setAttribute('data-action', 'graph-copy-json');
+    this.graphCopyBtnEl.title = 'Copy currently loaded GraphSpec v1 JSON';
+    this.graphCopyBtnEl.addEventListener('click', () => {
+      void this.ensureGraphWorkspaceMounted().copyCurrentJson();
+    });
+
+    this.graphDownloadBtnEl = createEl('button', 'st-btn', 'Download JSON');
+    this.graphDownloadBtnEl.type = 'button';
+    this.graphDownloadBtnEl.setAttribute('data-action', 'graph-download-json');
+    this.graphDownloadBtnEl.title = 'Download currently loaded GraphSpec v1 JSON';
+    this.graphDownloadBtnEl.addEventListener('click', () => {
+      this.ensureGraphWorkspaceMounted().downloadCurrentJson();
+    });
+
+    this.graphCenterControlsEl.append(
+      graphOpenBtn,
+      graphPasteBtn,
+      createEl('span', 'studio-divider'),
+      this.graphCopyBtnEl,
+      this.graphDownloadBtnEl,
+    );
+
+    centerGroup.append(this.rigCenterControlsEl, this.graphCenterControlsEl);
+
     const rightGroup = createEl('div', 'studio-toolbar-right');
+    this.rigRightControlsEl = createEl('div', 'studio-toolbar-mode-group');
+    this.rigRightControlsEl.setAttribute('data-toolbar-mode', 'rig');
+
     const importBtn = createEl('button', 'st-btn', 'Import .rig.json');
     importBtn.type = 'button';
     importBtn.setAttribute('data-action', 'import-rig');
@@ -500,18 +613,19 @@ export class RibcageStudioApp {
       this.exportWidgetBtnEl,
     );
 
-    this.themeBtnEl = createEl('button', 'st-btn');
-    this.themeBtnEl.type = 'button';
-    this.themeBtnEl.addEventListener('click', () =>
-      this.applyTheme(this.theme === 'dark' ? 'light' : 'dark'),
-    );
-
-    rightGroup.append(
+    this.rigRightControlsEl.append(
       importBtn,
       this.exportMenuBtnEl,
       createEl('span', 'studio-divider'),
-      this.themeBtnEl,
     );
+
+    this.themeBtnEl = createEl('button', 'st-btn');
+    this.themeBtnEl.type = 'button';
+    this.themeBtnEl.addEventListener('click', () =>
+      this.setTheme(this.theme === 'dark' ? 'light' : 'dark', { syncUrl: true }),
+    );
+
+    rightGroup.append(this.rigRightControlsEl, this.themeBtnEl);
 
     toolbar.append(leftGroup, centerGroup, rightGroup);
 
@@ -555,6 +669,7 @@ export class RibcageStudioApp {
       fetchImpl: this.options.fetchImpl,
       floorGridStyle: this.floorGridStyle,
       cameraProjection: this.cameraProjection,
+      workspaceHidden: this.activeView !== 'rig',
       callbacks: {
         onSelect: (sel) => this.select(sel),
         onRenderStyleChange: (style) => {
@@ -637,12 +752,23 @@ export class RibcageStudioApp {
     rightPane.append(rightHead, this.rightBodyEl);
 
     workspace.append(leftPane, viewportWrap, rightPane);
+    this.rigWorkspaceEl = workspace;
+
+    this.graphWorkspaceEl = createEl('div', 'studio-graph-workspace');
+    this.graphWorkspaceEl.hidden = true;
 
     // Modal & Toast containers
     this.modalRootEl = createEl('div');
     this.toastEl = createEl('div', 'studio-toast');
 
-    this.root.append(toolbar, this.exportMenuEl, workspace, this.modalRootEl, this.toastEl);
+    this.root.append(
+      toolbar,
+      this.exportMenuEl,
+      this.rigWorkspaceEl,
+      this.graphWorkspaceEl,
+      this.modalRootEl,
+      this.toastEl,
+    );
     this.syncToolbarButtons();
     getBlankDragImage();
   }
@@ -699,6 +825,12 @@ export class RibcageStudioApp {
       );
 
       if (e.key === 'Escape') {
+        if (this.activeView === 'graph') {
+          if (this.graphWorkspace?.handleEscape()) {
+            e.preventDefault();
+          }
+          return;
+        }
         if (this.modalMode !== null) {
           e.preventDefault();
           this.closeModal();
@@ -731,7 +863,7 @@ export class RibcageStudioApp {
         return;
       }
 
-      if (isTextInput || this.modalMode !== null) return;
+      if (isTextInput || this.modalMode !== null || this.activeView !== 'rig') return;
 
       const lower = e.key.toLowerCase();
 
@@ -2062,6 +2194,153 @@ export class RibcageStudioApp {
     }
     this.viewport?.setTheme(theme);
     this.activeWidgetModal?.setTheme(theme);
+    this.graphWorkspace?.setTheme(theme);
+  }
+
+  public setTheme(theme: ThemeMode, opts?: { syncUrl?: boolean }): void {
+    this.applyTheme(theme);
+    if (opts?.syncUrl) {
+      this.syncUrlQueryParams({ includeTheme: true });
+    }
+  }
+
+  public getTheme(): ThemeMode {
+    return this.theme;
+  }
+
+  public getView(): StudioViewMode {
+    return this.activeView;
+  }
+
+  public getGraphWorkspace(): GraphWorkspace | null {
+    return this.graphWorkspace;
+  }
+
+  public setView(view: StudioViewMode, opts?: { syncUrl?: boolean }): void {
+    if (this.destroyed) return;
+    const prev = this.activeView;
+    if (prev !== view) {
+      if (prev === 'rig') {
+        this.closeExportMenu();
+        if (this.modalMode !== null) {
+          this.closeModal();
+        }
+      } else if (prev === 'graph') {
+        this.graphWorkspace?.closePasteModal();
+      }
+      this.activeView = view;
+    }
+    this.applyWorkspaceViewState({ syncUrl: opts?.syncUrl ?? true });
+  }
+
+  private ensureRigBootstrapped(): void {
+    if (this.rigBootstrapped || this.destroyed) return;
+    this.rigBootstrapped = true;
+    void this.bootstrap();
+  }
+
+  private ensureGraphWorkspaceMounted(): GraphWorkspace {
+    if (this.graphWorkspace) return this.graphWorkspace;
+    let mounting = true;
+    this.graphWorkspace = new GraphWorkspace(this.graphWorkspaceEl, {
+      theme: this.theme,
+      initialSampleId: this.options.initialGraphSampleId,
+      initialGraphUrl: this.options.initialGraphUrl,
+      fetchImpl: this.options.fetchImpl,
+      copyText: copyTextToClipboard,
+      onToast: (message, opts) => this.showToast(message, opts),
+      onGraphChange: ({ source }) => {
+        this.updateGraphBadge(source);
+        if (!mounting && this.activeView === 'graph') {
+          this.syncUrlQueryParams();
+        }
+      },
+    });
+    mounting = false;
+    this.updateGraphBadge(this.graphWorkspace.getSource());
+    return this.graphWorkspace;
+  }
+
+  private updateGraphBadge(source?: GraphSourceState | null): void {
+    if (!this.graphBadgeEl) return;
+    const activeSource = source ?? this.graphWorkspace?.getSource() ?? null;
+    const activeGraph = this.graphWorkspace?.getActiveGraph() ?? null;
+    this.graphBadgeEl.textContent = activeSource?.title ?? activeGraph?.name ?? 'GRAPH VIEWER';
+    const hasJson = Boolean(this.graphWorkspace?.getActiveJson());
+    if (this.graphCopyBtnEl) this.graphCopyBtnEl.disabled = !hasJson;
+    if (this.graphDownloadBtnEl) this.graphDownloadBtnEl.disabled = !hasJson;
+  }
+
+  private applyWorkspaceViewState(opts: { syncUrl: boolean }): void {
+    const isGraph = this.activeView === 'graph';
+    this.root.setAttribute('data-active-view', this.activeView);
+
+    this.rigViewTabBtnEl.classList.toggle('is-active', !isGraph);
+    this.rigViewTabBtnEl.setAttribute('aria-selected', String(!isGraph));
+    this.graphViewTabBtnEl.classList.toggle('is-active', isGraph);
+    this.graphViewTabBtnEl.setAttribute('aria-selected', String(isGraph));
+
+    this.rigBadgeEl.hidden = isGraph;
+    this.graphBadgeEl.hidden = !isGraph;
+    this.rigCenterControlsEl.hidden = isGraph;
+    this.graphCenterControlsEl.hidden = !isGraph;
+    this.rigRightControlsEl.hidden = isGraph;
+    this.rigWorkspaceEl.hidden = isGraph;
+    this.graphWorkspaceEl.hidden = !isGraph;
+
+    if (isGraph) {
+      this.viewport.setWorkspaceHidden(true);
+      const gw = this.ensureGraphWorkspaceMounted();
+      gw.onShown();
+      this.updateGraphBadge(gw.getSource());
+    } else {
+      this.viewport.setWorkspaceHidden(false);
+      this.ensureRigBootstrapped();
+    }
+
+    if (opts.syncUrl) {
+      this.syncUrlQueryParams();
+    }
+  }
+
+  private syncUrlQueryParams(opts?: { includeTheme?: boolean }): void {
+    if (this.options.syncUrl === false) return;
+    if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') {
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      if (this.activeView === 'graph') {
+        url.searchParams.set('view', 'graph');
+        const src = this.graphWorkspace?.getSource();
+        if (src?.kind === 'sample') {
+          url.searchParams.set('graph', src.sampleId);
+          url.searchParams.delete('graphUrl');
+          url.searchParams.delete('graph_url');
+        } else if (src?.kind === 'url') {
+          url.searchParams.set('graphUrl', src.url);
+          url.searchParams.delete('graph');
+          url.searchParams.delete('graph_url');
+        } else {
+          url.searchParams.delete('graph');
+          url.searchParams.delete('graphUrl');
+          url.searchParams.delete('graph_url');
+        }
+      } else {
+        url.searchParams.delete('view');
+        url.searchParams.delete('graph');
+        url.searchParams.delete('graphUrl');
+        url.searchParams.delete('graph_url');
+      }
+
+      if (opts?.includeTheme || url.searchParams.has('theme')) {
+        url.searchParams.set('theme', this.theme);
+      }
+
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history API restrictions in opaque origins
+    }
   }
 
   private setGizmoMode(mode: GizmoMode): void {
@@ -4613,6 +4892,8 @@ export class RibcageStudioApp {
       this.toolbarEl?.removeEventListener('scroll', this.exportMenuResizeHandler);
       this.exportMenuResizeHandler = null;
     }
+    this.graphWorkspace?.destroy();
+    this.graphWorkspace = null;
     this.viewport.destroy();
     this.root.innerHTML = '';
   }

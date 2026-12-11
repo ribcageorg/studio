@@ -1,5 +1,5 @@
 import type { ThemeMode } from './spec/types';
-import { RibcageStudioApp } from './studio/StudioApp';
+import { parseStudioViewMode, RibcageStudioApp } from './studio/StudioApp';
 import {
   parseCameraProjectionMode,
   parseFloorGridStyle,
@@ -8,12 +8,16 @@ import {
 import type { TfVisibilityMode } from './studio/tfTree';
 import { parseRigRenderStyle } from './viewer/lineArt';
 import './styles/tokens.css';
+import './styles/widgets.css';
 import './studio/studio.css';
 
 const params = new URLSearchParams(window.location.search);
 
 const rawTheme = params.get('theme')?.toLowerCase();
 const initialTheme: ThemeMode = rawTheme === 'light' || rawTheme === 'white' ? 'light' : 'dark';
+const initialView = parseStudioViewMode(params);
+const initialGraphSampleId = params.get('graph');
+const initialGraphUrl = params.get('graphUrl') ?? params.get('graph_url');
 
 const rawExploded = params.get('exploded')?.toLowerCase();
 const initialExploded = rawExploded === '1' || rawExploded === 'true';
@@ -61,6 +65,9 @@ const rootEl = document.getElementById('studio-root');
 if (rootEl) {
   const app = new RibcageStudioApp(rootEl, {
     initialTheme,
+    initialView,
+    initialGraphSampleId,
+    initialGraphUrl,
     initialPreset: params.get('preset'),
     initialRigId: params.get('rig'),
     initialRigUrl: params.get('spec'),

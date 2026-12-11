@@ -349,6 +349,8 @@ export interface StudioViewportOptions {
   wheelZoom?: WheelZoomMode;
   /** Start with RAF loop paused (e.g. off-screen embeds). */
   paused?: boolean;
+  /** Start suspended because the 3D workspace tab is hidden (zero idle rendering/resizing). */
+  workspaceHidden?: boolean;
   /** In readOnly mode with TF off, dim non-hovered rigs when hovering a specific device. */
   hoverFocusDim?: boolean;
   /**
@@ -878,6 +880,7 @@ export class StudioViewport {
   private rafGeneration = 0;
   private needsRender = false;
   private paused = false;
+  private workspaceHidden = false;
   private lastFrameTime = 0;
   private resizeObserver: ResizeObserver | null = null;
   private raycaster = new THREE.Raycaster();
@@ -911,7 +914,8 @@ export class StudioViewport {
     this.showViewCube = options.showViewCube ?? true;
     this.showHome = options.showHome ?? true;
     this.wheelZoom = options.wheelZoom ?? (this.readOnly ? 'modifier' : 'always');
-    this.paused = Boolean(options.paused);
+    this.workspaceHidden = Boolean(options.workspaceHidden);
+    this.paused = Boolean(options.paused || this.workspaceHidden);
     this.theme = options.theme ?? 'dark';
     this.gizmoMode = options.gizmoMode ?? 'translate';
     this.snapEnabled = options.snapEnabled ?? true;
@@ -1402,6 +1406,7 @@ export class StudioViewport {
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
+        if (this.destroyed || this.workspaceHidden) return;
         this.resizeViewport();
         this.updateOverlayPositions();
         this.requestRender();
@@ -6355,6 +6360,26 @@ export class StudioViewport {
     return this.paused;
   }
 
+  public setWorkspaceHidden(hidden: boolean): void {
+    if (this.workspaceHidden === hidden) return;
+    this.workspaceHidden = hidden;
+    if (hidden) {
+      this.paused = true;
+      this.cancelScheduledFrame();
+      return;
+    }
+    this.paused = false;
+    if (this.destroyed) return;
+    this.resizeViewport();
+    this.updateOverlayPositions();
+    this.lastFrameTime = performance.now();
+    this.requestRender();
+  }
+
+  public isWorkspaceHidden(): boolean {
+    return this.workspaceHidden;
+  }
+
   public isInHomeMode(): boolean {
     return this.inHomeMode;
   }
@@ -6710,7 +6735,7 @@ export class StudioViewport {
   }
 
   private isDocumentHidden(): boolean {
-    return typeof document !== 'undefined' && Boolean(document.hidden);
+    return this.workspaceHidden || (typeof document !== 'undefined' && Boolean(document.hidden));
   }
 
   private cancelScheduledFrame(): void {
@@ -6722,7 +6747,7 @@ export class StudioViewport {
   }
 
   private readonly handleWindowResize = (): void => {
-    if (this.destroyed) return;
+    if (this.destroyed || this.workspaceHidden) return;
     this.resizeViewport();
     this.updateOverlayPositions();
     this.requestRender();
