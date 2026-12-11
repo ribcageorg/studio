@@ -47,6 +47,7 @@ import {
   updateCustomFrame,
   wouldCreateFrameCycle,
 } from '../src/studio/state';
+import { makeFloorTfFrameId, makeTfFrameId } from '../src/studio/tfTree';
 import { buildLineArtRigVisual, DEFAULT_RIG_RENDER_STYLE } from '../src/viewer/lineArt';
 
 const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
@@ -2778,20 +2779,37 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     )!;
     floorRowAfterClear.click();
     expect(rootEl.querySelector('.studio-kind-pill.is-floor')?.textContent).toBe('FLOOR');
+    expect(
+      Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn')).some(
+        (b) => b.textContent?.includes('Connect Wire') || b.textContent?.includes('Attach'),
+      ),
+    ).toBe(false);
     await app.handleUndo();
     await flushStudioAsync();
     expect(app.getSpec()?.name).toBe('go2');
 
-    // 7. Attaching floor item via inspector Attach button moves it into mounts and Undo restores it to floor
-    const floorRowForAttach = rootEl.querySelector<HTMLElement>(
+    // 7. Floor inspector uses Connect Wire (never auto-teleport Attach → ...) and wire-connects onto host frame
+    const floorRowForConnect = rootEl.querySelector<HTMLElement>(
       '.studio-tree-row[data-tree-kind="floor"]',
     )!;
-    floorRowForAttach.click();
-    const attachToRootBtn = Array.from(
-      rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn.is-accent'),
-    ).find((b) => b.textContent?.includes('Attach'));
-    expect(attachToRootBtn).toBeDefined();
-    attachToRootBtn!.click();
+    floorRowForConnect.click();
+    const floorInspectorBtns = Array.from(
+      rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn'),
+    );
+    expect(floorInspectorBtns.some((b) => /Attach\s*(→|->)/.test(b.textContent ?? ''))).toBe(false);
+    const connectWireBtn = floorInspectorBtns.find((b) => b.textContent?.trim() === 'Connect Wire');
+    expect(connectWireBtn).toBeDefined();
+    const floorItemId = app.getFloorItems()[0]!.id;
+    const expectedFloorRootId = makeFloorTfFrameId(floorItemId, [], 'mid360_base');
+    connectWireBtn!.click();
+    const internalApp = app as unknown as { viewport: StudioViewport };
+    const vpInternal = internalApp.viewport as unknown as {
+      wireConnect: { sourceFrameId: string; mode: 'click' | 'drag' } | null;
+      commitWireConnect: (src: string, dst: string) => void;
+    };
+    expect(internalApp.viewport.isWireConnectActive()).toBe(true);
+    expect(vpInternal.wireConnect?.sourceFrameId).toBe(expectedFloorRootId);
+    vpInternal.commitWireConnect(expectedFloorRootId, makeTfFrameId([], 'front_camera'));
     await flushStudioAsync();
     await flushStudioAsync();
     expect(app.getFloorItems().length).toBe(0);
@@ -3039,5 +3057,336 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
 
     embedViewer.destroy();
     embedEl.remove();
+  });
+
+  it('replaces floor-item Attach button with frame-based Connect Wire action for root and non-root frames (#492)', async () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const hostSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2_compute',
+      root_link: 'base',
+      links: ['base', 'top_mount'],
+      base: {
+        kind: 'primitives',
+        links: ['base', 'top_mount'],
+        bodies: [
+          { name: 'chassis', link: 'base', shape: { kind: 'box', size: [0.35, 0.2, 0.1] } },
+          { name: 'plate', link: 'top_mount', shape: { kind: 'box', size: [0.12, 0.12, 0.01] } },
+        ],
+        joints: [
+          {
+            name: 'top_mount_joint',
+            parent: 'base',
+            child: 'top_mount',
+            joint_type: 'fixed',
+            xyz: [0.05, 0, 0.15],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+      },
+      frames: [],
+      mounts: [],
+    };
+
+    const floorSensorSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'respeaker',
+      root_link: 'respeaker_base',
+      links: ['respeaker_base', 'respeaker_mic_array'],
+      base: {
+        kind: 'primitives',
+        links: ['respeaker_base', 'respeaker_mic_array'],
+        bodies: [
+          {
+            name: 'puck',
+            link: 'respeaker_base',
+            xyz: [0, 0, 0.0092],
+            shape: { kind: 'cylinder', radius: 0.054, height: 0.0184 },
+          },
+        ],
+        joints: [
+          {
+            name: 'mic_array_joint',
+            parent: 'respeaker_base',
+            child: 'respeaker_mic_array',
+            joint_type: 'fixed',
+            xyz: [0, 0, 0.0184],
+            rpy_deg: [0, 0, 0],
+          },
+        ],
+      },
+      frames: [
+        {
+          name: 'side_port',
+          parent: 'respeaker_base',
+          xyz: [0.04, 0, 0.02],
+          rpy_deg: [0, 0, 90],
+        },
+      ],
+      mounts: [],
+      mount_hints: [{ parent: 'top_mount', mount_name: 'respeaker', xyz: [0, 0, 0], rpy_deg: [0, 0, 0] }],
+    };
+
+    const mockCatalog = {
+      schema_version: 'rig.spec.v1',
+      entries: [
+        {
+          id: 'respeaker',
+          title: 'ReSpeaker',
+          category: 'sensor',
+          description: 'ReSpeaker mic array',
+          spec: 'respeaker.rig.json',
+          glb: '',
+          glb_bytes: 0,
+          source_hash: 'h-respeaker',
+          link_count: 2,
+          mount_count: 0,
+        },
+      ],
+    };
+
+    const fetchMock: typeof fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('catalog.json')) {
+        return new Response(JSON.stringify(mockCatalog), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('respeaker.rig.json')) {
+        return new Response(JSON.stringify(floorSensorSpec), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const app = new RibcageStudioApp(rootEl, {
+      initialSpec: hostSpec,
+      catalogUrl: 'https://example.test/catalog/catalog.json',
+      fetchImpl: fetchMock,
+    });
+    await flushStudioAsync();
+
+    // Mock viewport canvas geometry so TF screen-space picking & click-to-connect work cleanly in jsdom
+    const canvas = rootEl.querySelector<HTMLCanvasElement>('.studio-viewport-canvas')!;
+    const canvasRect = new DOMRect(0, 0, 800, 600);
+    canvas.getBoundingClientRect = () => canvasRect;
+    canvas.setPointerCapture = () => {};
+    canvas.releasePointerCapture = () => {};
+
+    const internal = app as unknown as {
+      placeCatalogEntryOnFloor: (
+        entryId: string,
+        transform: { xyz: Vec3; rpy_deg: Vec3 },
+      ) => Promise<void>;
+      viewport: StudioViewport;
+    };
+    const vp = internal.viewport;
+    const vpInternal = vp as unknown as {
+      projectToStage: (worldPos: THREE.Vector3, rect: DOMRect) => { x: number; y: number } | null;
+      handleCanvasClick: (clientX: number, clientY: number) => void;
+      wireConnect: { sourceFrameId: string; mode: 'click' | 'drag' } | null;
+      commitWireConnect: (src: string, dst: string) => void;
+    };
+
+    // Place ReSpeaker unattached on the floor far from the host rig
+    await internal.placeCatalogEntryOnFloor('respeaker', {
+      xyz: [0.55, -0.35, 0],
+      rpy_deg: [0, 0, 0],
+    });
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+    const floorItem = app.getFloorItems()[0]!;
+    const floorRootId = makeFloorTfFrameId(floorItem.id, [], 'respeaker_base');
+    const floorMicId = makeFloorTfFrameId(floorItem.id, [], 'respeaker_mic_array');
+    const floorSidePortId = makeFloorTfFrameId(floorItem.id, [], 'side_port');
+    const hostTopMountId = makeTfFrameId([], 'top_mount');
+
+    // 1. Neither inspector nor hierarchy renders any `Attach → ...` auto-teleport button for floor items
+    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
+      (b) => b.textContent?.includes('Hierarchy'),
+    )!;
+    hierarchyTab.click();
+    const floorTreeRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!;
+    expect(floorTreeRow).not.toBeNull();
+    expect(/Attach\s*(→|->)/.test(floorTreeRow.textContent ?? '')).toBe(false);
+
+    const getInspectorButtons = () =>
+      Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn'));
+    expect(getInspectorButtons().some((b) => /Attach\s*(→|->)/.test(b.textContent ?? ''))).toBe(false);
+
+    // 2. Root default selection displays selected frame `respeaker_base` and renders `Connect Wire`
+    const selectedFrameInput = () =>
+      rootEl.querySelector<HTMLInputElement>('[data-floor-selected-frame="true"]');
+    expect(selectedFrameInput()?.value).toBe('respeaker_base');
+    expect(rootEl.querySelector('.studio-ancestor-chain')?.textContent).toBe('respeaker_base');
+
+    const startWireSpy = vi.spyOn(vp, 'startWireConnect');
+    const rootConnectBtn = getInspectorButtons().find((b) => b.textContent?.trim() === 'Connect Wire')!;
+    expect(rootConnectBtn).toBeDefined();
+    rootConnectBtn.click();
+    expect(startWireSpy).toHaveBeenCalledWith(floorRootId, 'click');
+    expect(vp.isWireConnectActive()).toBe(true);
+    expect(vpInternal.wireConnect?.sourceFrameId).toBe(floorRootId);
+
+    // Completing wire-connect from root frame onto host `top_mount` attaches flush `[0, 0, 0]`
+    vpInternal.commitWireConnect(floorRootId, hostTopMountId);
+    await flushStudioAsync();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(0);
+    const rootAttachedMount = app.getSpec()!.mounts.find((m) => m.name === floorItem.name);
+    expect(rootAttachedMount).toBeDefined();
+    expect(rootAttachedMount!.parent).toBe('top_mount');
+    expect(rootAttachedMount!.xyz).toEqual([0, 0, 0]);
+    expect(rootAttachedMount!.rpy_deg).toEqual([0, 0, 0]);
+
+    // Undo restores floor item to floor
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+    expect(app.getSpec()!.mounts.length).toBe(0);
+
+    // 3. Clicking a non-root TF frame (`respeaker_mic_array`) on the floor item in 3D selects that frame
+    //    and clicking `Connect Wire` starts wire-connect from that exact frame and aligns it to host `top_mount`
+    vp.setTfMode('all');
+    const graphBeforeMicClick = vp.getTfGraph()!;
+    const micNode = graphBeforeMicClick.nodeById.get(floorMicId)!;
+    expect(micNode).toBeDefined();
+    const micProj = vpInternal.projectToStage(micNode.worldPosition, canvasRect)!;
+    expect(micProj).not.toBeNull();
+
+    vpInternal.handleCanvasClick(micProj.x, micProj.y);
+    expect(app.getSelection()).toEqual({
+      kind: 'floor',
+      id: floorItem.id,
+      name: floorItem.name,
+      frameName: 'respeaker_mic_array',
+    });
+    expect(selectedFrameInput()?.value).toBe('respeaker_mic_array');
+    expect(rootEl.querySelector('.studio-ancestor-chain')?.textContent).toBe(
+      'respeaker_base → respeaker_mic_array',
+    );
+    // Floor row remains highlighted in Hierarchy when a non-root frame on that floor item is selected
+    expect(
+      rootEl
+        .querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')
+        ?.classList.contains('is-selected'),
+    ).toBe(true);
+
+    startWireSpy.mockClear();
+    const micConnectBtn = getInspectorButtons().find((b) => b.textContent?.trim() === 'Connect Wire')!;
+    expect(micConnectBtn).toBeDefined();
+    micConnectBtn.click();
+    expect(startWireSpy).toHaveBeenCalledWith(floorMicId, 'click');
+    expect(vpInternal.wireConnect?.sourceFrameId).toBe(floorMicId);
+
+    // Complete wire-connect via pointer click onto projected host `top_mount` TF square
+    const hostTopNode = vp.getTfGraph()!.nodeById.get(hostTopMountId)!;
+    const hostTopProj = vpInternal.projectToStage(hostTopNode.worldPosition, canvasRect)!;
+    expect(hostTopProj).not.toBeNull();
+    canvas.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: hostTopProj.x,
+        clientY: hostTopProj.y,
+        bubbles: true,
+      }),
+    );
+    await flushStudioAsync();
+    await flushStudioAsync();
+
+    expect(app.getFloorItems().length).toBe(0);
+    const micAttachedMount = app.getSpec()!.mounts.find((m) => m.name === floorItem.name);
+    expect(micAttachedMount).toBeDefined();
+    expect(micAttachedMount!.parent).toBe('top_mount');
+    // `respeaker_mic_array` sits at +0.0184m Z above `respeaker_base`, so aligning it flush to `top_mount`
+    // places `respeaker_base` at [0, 0, -0.0184] relative to `top_mount`.
+    expect(micAttachedMount!.xyz[0]).toBeCloseTo(0, 4);
+    expect(micAttachedMount!.xyz[1]).toBeCloseTo(0, 4);
+    expect(micAttachedMount!.xyz[2]).toBeCloseTo(-0.0184, 4);
+    expect(micAttachedMount!.rpy_deg).toEqual([0, 0, 0]);
+
+    // Verify mounted `respeaker_mic_array` world position matches host `top_mount` world position
+    const postAttachGraph = vp.getTfGraph()!;
+    const mountedMicNode = postAttachGraph.nodeById.get(
+      makeTfFrameId([floorItem.name], 'respeaker_mic_array'),
+    )!;
+    const postHostTopNode = postAttachGraph.nodeById.get(hostTopMountId)!;
+    expect(mountedMicNode.worldPosition.distanceTo(postHostTopNode.worldPosition)).toBeLessThan(1e-4);
+
+    // Undo restores floor item; also verify rotated custom frame `side_port` wire-connects cleanly
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+
+    const sidePortNode = vp.getTfGraph()!.nodeById.get(floorSidePortId)!;
+    const sidePortProj = vpInternal.projectToStage(sidePortNode.worldPosition, canvasRect)!;
+    vpInternal.handleCanvasClick(sidePortProj.x, sidePortProj.y);
+    expect(selectedFrameInput()?.value).toBe('side_port');
+    startWireSpy.mockClear();
+    getInspectorButtons()
+      .find((b) => b.textContent?.trim() === 'Connect Wire')!
+      .click();
+    expect(startWireSpy).toHaveBeenCalledWith(floorSidePortId, 'click');
+    vpInternal.commitWireConnect(floorSidePortId, hostTopMountId);
+    await flushStudioAsync();
+    await flushStudioAsync();
+    const postSideGraph = vp.getTfGraph()!;
+    const mountedSideNode = postSideGraph.nodeById.get(
+      makeTfFrameId([floorItem.name], 'side_port'),
+    )!;
+    const postSideHostTop = postSideGraph.nodeById.get(hostTopMountId)!;
+    expect(mountedSideNode.worldPosition.distanceTo(postSideHostTop.worldPosition)).toBeLessThan(1e-4);
+
+    // Undo back to floor to verify Seat on Floor, no-host-rig Connect Wire hiding, and Delete
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+
+    // 4. Seat on Floor keeps working
+    const floorRowForSeat = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!;
+    floorRowForSeat.click();
+    const zInput = rootEl.querySelectorAll<HTMLInputElement>('.studio-inspector-stack .studio-num-input')[2]!;
+    zInput.value = '0.5';
+    zInput.dispatchEvent(new Event('input', { bubbles: true }));
+    zInput.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.getFloorItems()[0]!.xyz[2]).toBeCloseTo(0.5, 4);
+
+    const expectedSeatedZ = vp.getFloorElevationY() - vp.getFloorItemLocalMinY(floorItem.id);
+    const seatBtn = getInspectorButtons().find((b) => b.textContent?.trim() === 'Seat on Floor')!;
+    expect(seatBtn).toBeDefined();
+    seatBtn.click();
+    expect(app.getFloorItems()[0]!.xyz[2]).toBeCloseTo(expectedSeatedZ, 4);
+    expect(app.getFloorItems()[0]!.rpy_deg[0]).toBe(0);
+    expect(app.getFloorItems()[0]!.rpy_deg[1]).toBe(0);
+
+    // 5. When no host rig exists, Connect Wire is hidden while Selected Frame, Seat on Floor, and Delete remain
+    const baseRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="base"]')!;
+    baseRow.click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await flushStudioAsync();
+    expect(app.getSpec()).toBeNull();
+    rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!.click();
+    expect(selectedFrameInput()?.value).toBe('respeaker_base');
+    expect(getInspectorButtons().some((b) => b.textContent?.trim() === 'Connect Wire')).toBe(false);
+    expect(getInspectorButtons().some((b) => /Attach\s*(→|->)/.test(b.textContent ?? ''))).toBe(false);
+    expect(getInspectorButtons().some((b) => b.textContent?.trim() === 'Seat on Floor')).toBe(true);
+
+    // 6. Delete button removes floor item and Undo restores it
+    const delBtn = getInspectorButtons().find((b) => b.textContent?.trim() === 'Delete')!;
+    expect(delBtn).toBeDefined();
+    delBtn.click();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(0);
+    await app.handleUndo();
+    await flushStudioAsync();
+    expect(app.getFloorItems().length).toBe(1);
+
+    app.destroy();
+    rootEl.remove();
   });
 });

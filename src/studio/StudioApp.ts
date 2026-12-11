@@ -95,6 +95,8 @@ import {
 } from './StudioViewport';
 import {
   computeAncestorChain,
+  formatQualifiedFrameLabel,
+  makeFloorTfFrameId,
   makeTfFrameId,
   type TfVisibilityMode,
 } from './tfTree';
@@ -3077,7 +3079,10 @@ export class RibcageStudioApp {
               name: params.name,
               ...(params.rigPath && params.rigPath.length > 0 ? { rigPath: [...params.rigPath] } : {}),
             };
-    const isSelected = selectionsEqual(this.selection, rowSel);
+    const isSelected =
+      params.kind === 'floor'
+        ? this.selection?.kind === 'floor' && this.selection.id === (params.floorId ?? params.name)
+        : selectionsEqual(this.selection, rowSel);
     const row = createEl(
       'div',
       `studio-tree-row is-${params.kind}${isSelected ? ' is-selected' : ''}`,
@@ -3278,6 +3283,30 @@ export class RibcageStudioApp {
         return card;
       }
 
+      if (this.inspectorError) {
+        card.appendChild(createEl('div', 'studio-error-note', this.inspectorError));
+      }
+
+      const selectedRigPath = sel.rigPath ?? [];
+      const selectedFrameName =
+        sel.frameName ??
+        getRigSpecAtPath(floorItem.spec, selectedRigPath)?.root_link ??
+        floorItem.spec.root_link;
+      const selectedFrameLabel = formatQualifiedFrameLabel(selectedRigPath, selectedFrameName);
+      const floorFrameId = makeFloorTfFrameId(floorItem.id, selectedRigPath, selectedFrameName);
+
+      const tfGraph = this.viewport.getTfGraph();
+      if (tfGraph) {
+        const chain = computeAncestorChain(tfGraph, floorFrameId);
+        if (chain.labels.length > 0) {
+          const chainRow = createEl('div', 'studio-field-row');
+          chainRow.appendChild(createEl('span', 'studio-field-label', 'TF Ancestor Chain'));
+          const chainBox = createEl('div', 'studio-ancestor-chain', chain.labels.join(' → '));
+          chainRow.appendChild(chainBox);
+          card.appendChild(chainRow);
+        }
+      }
+
       const nameRow = createEl('div', 'studio-field-row');
       nameRow.appendChild(createEl('label', 'studio-field-label', 'Floor Object (Unattached)'));
       const nameInput = createEl('input', 'studio-input');
@@ -3285,6 +3314,15 @@ export class RibcageStudioApp {
       nameInput.readOnly = true;
       nameRow.appendChild(nameInput);
       card.appendChild(nameRow);
+
+      const frameRow = createEl('div', 'studio-field-row');
+      frameRow.appendChild(createEl('label', 'studio-field-label', 'Selected Frame'));
+      const frameInput = createEl('input', 'studio-input');
+      frameInput.value = selectedFrameLabel;
+      frameInput.readOnly = true;
+      frameInput.setAttribute('data-floor-selected-frame', 'true');
+      frameRow.appendChild(frameInput);
+      card.appendChild(frameRow);
 
       const applyFloorNumeric = (nextXyz: Vec3, nextRpy: Vec3) => {
         if (!this.numericPreEditSnapshot) {
@@ -3369,22 +3407,14 @@ export class RibcageStudioApp {
       actions.appendChild(seatBtn);
 
       if (this.spec) {
-        const { targetRigPath, placement } = resolveMountTargetAcrossRigs(this.spec, floorItem.spec);
-        const attachXyz: Vec3 = placement.matchedHint ? placement.xyz : [0, 0, 0.02];
-        const attachRpy: Vec3 = placement.matchedHint ? placement.rpy_deg : [0, 0, 0];
-        const targetLabel =
-          targetRigPath.length > 0
-            ? `${targetRigPath.join('.')}.${placement.parent}`
-            : placement.parent;
-        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${targetLabel}`);
-        attachBtn.type = 'button';
-        attachBtn.addEventListener('click', () => {
-          void this.handleAttachFloorItemToFrame(floorItem.id, targetRigPath, placement.parent, {
-            xyz: attachXyz,
-            rpy_deg: attachRpy,
-          });
+        const wireBtn = createEl('button', 'st-btn is-accent', 'Connect Wire');
+        wireBtn.type = 'button';
+        wireBtn.setAttribute('data-action', 'connect-wire');
+        wireBtn.title = `Click a host rig TF frame to connect "${selectedFrameLabel}"`;
+        wireBtn.addEventListener('click', () => {
+          this.viewport.startWireConnect(floorFrameId, 'click');
         });
-        actions.appendChild(attachBtn);
+        actions.appendChild(wireBtn);
       }
 
       const delBtn = createEl('button', 'st-btn is-danger', 'Delete');

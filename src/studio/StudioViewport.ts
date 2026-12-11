@@ -4062,8 +4062,12 @@ export class StudioViewport {
       const floorVisual = this.floorItemVisuals.find((fv) => fv.id === sel.id);
       const floorItem = floorVisual?.item ?? this.floorItems.find((it) => it.id === sel.id);
       if (!floorItem) return null;
-      const frameName = sel.frameName ?? floorItem.spec.root_link;
-      return makeFloorTfFrameId(floorItem.id, sel.rigPath ?? [], frameName);
+      const rigPath = sel.rigPath ?? [];
+      const frameName =
+        sel.frameName ??
+        getRigSpecAtPath(floorItem.spec, rigPath)?.root_link ??
+        floorItem.spec.root_link;
+      return makeFloorTfFrameId(floorItem.id, rigPath, frameName);
     }
     if (!this.spec) return null;
     if (sel.kind === 'link' || sel.kind === 'frame') {
