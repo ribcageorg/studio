@@ -469,7 +469,7 @@ describe('Issue #429: borderless transparent .ribcage-rig-viewer embed defaults'
     studioVp.dispose();
   });
 
-  it('keeps outer border/background on .ribcage-flow-graph while defaulting .ribcage-rig-viewer to borderless transparent CSS', () => {
+  it('defaults .ribcage-rig-viewer to borderless transparent CSS without legacy flow-graph rules', () => {
     const widgetsCss = fs.readFileSync(
       path.resolve(__dirname, '../src/styles/widgets.css'),
       'utf-8',
@@ -479,11 +479,9 @@ describe('Issue #429: borderless transparent .ribcage-rig-viewer embed defaults'
       'utf-8',
     );
 
-    // .ribcage-flow-graph keeps its card border & background in widgets.css
-    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*border:\s*1px solid var\(--rc-border1[,)]/);
-    expect(widgetsCss).toMatch(/\.ribcage-flow-graph\s*\{[^}]*background:\s*var\(--rc-bg0[,)]/);
-    // Shared selector in widgets.css does NOT apply border or opaque bg to .ribcage-rig-viewer
-    expect(widgetsCss).not.toMatch(/\.ribcage-rig-viewer,\s*\.ribcage-flow-graph\s*\{[^}]*border:\s*1px/);
+    // widgets.css does NOT apply border or opaque bg to .ribcage-rig-viewer
+    expect(widgetsCss).not.toMatch(/\.ribcage-rig-viewer\s*\{[^}]*border:\s*1px/);
+    expect(widgetsCss).not.toMatch(/\.ribcage-flow-graph/);
 
     // viewer.css makes .ribcage-rig-viewer, .rc-embed-stage, and .studio-viewport-stage borderless & transparent by default
     expect(viewerCss).toMatch(/\.ribcage-rig-viewer\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;/);

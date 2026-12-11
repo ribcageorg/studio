@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RibcageFlowGraph } from '../src/flow/FlowGraph';
 import {
   AXIS_KEYS,
   DESIGN_TOKENS,
@@ -44,21 +43,17 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
     expect(resolveInitialTheme()).toBe('dark');
   });
 
-  it('syncs RibcageRigViewer and RibcageFlowGraph when data-md-color-scheme changes', async () => {
+  it('syncs RibcageRigViewer when data-md-color-scheme changes', async () => {
     document.body.setAttribute('data-md-color-scheme', 'slate');
 
     const viewerEl = document.createElement('div');
-    const flowEl = document.createElement('div');
-    document.body.append(viewerEl, flowEl);
+    document.body.append(viewerEl);
 
     const viewer = new RibcageRigViewer(viewerEl, { spec: FIXTURE_SPEC });
-    const flow = new RibcageFlowGraph(flowEl, { spec: FIXTURE_SPEC });
     await flushMutations();
 
     expect(viewer.getTheme()).toBe('dark');
     expect(viewerEl.getAttribute('data-theme')).toBe('dark');
-    expect(flow.getTheme()).toBe('dark');
-    expect(flowEl.getAttribute('data-theme')).toBe('dark');
 
     // Simulate Zensical toggling to light ("default")
     document.body.setAttribute('data-md-color-scheme', 'default');
@@ -66,8 +61,6 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
 
     expect(viewer.getTheme()).toBe('light');
     expect(viewerEl.getAttribute('data-theme')).toBe('light');
-    expect(flow.getTheme()).toBe('light');
-    expect(flowEl.getAttribute('data-theme')).toBe('light');
 
     // Simulate Zensical toggling back to dark ("slate") on documentElement
     document.body.removeAttribute('data-md-color-scheme');
@@ -75,7 +68,6 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
     await flushMutations();
 
     expect(viewer.getTheme()).toBe('dark');
-    expect(flow.getTheme()).toBe('dark');
 
     // Programmatic setTheme() still works independently (e.g. from host page toggle)
     viewer.setTheme('light');
@@ -83,7 +75,6 @@ describe('theme switching & Zensical [data-md-color-scheme] sync', () => {
     expect(viewerEl.getAttribute('data-theme')).toBe('light');
 
     viewer.destroy();
-    flow.destroy();
   });
 
   it('supports viewer explode pin toggle without moving camera on passive hover', async () => {
@@ -227,14 +218,14 @@ describe('canonical design/tokens.json (ribcage.theme.v1) 2-layer palette & zero
     expect(el.style.getPropertyValue('--rc-axis-x')).toBe('#dc2626');
 
     // Widgets also inject CSS custom properties onto their root elements
-    const flowEl = document.createElement('div');
-    document.body.appendChild(flowEl);
-    const flow = new RibcageFlowGraph(flowEl, { spec: FIXTURE_SPEC, theme: 'light' });
-    expect(flowEl.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
-    expect(flowEl.style.getPropertyValue('--rc-out')).toBe('#0f766e');
-    expect(flowEl.style.getPropertyValue('--rc-in')).toBe('#b45309');
-    flow.destroy();
-    flowEl.remove();
+    const viewerEl = document.createElement('div');
+    document.body.appendChild(viewerEl);
+    const viewer = new RibcageRigViewer(viewerEl, { spec: FIXTURE_SPEC, theme: 'light' });
+    expect(viewerEl.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
+    expect(viewerEl.style.getPropertyValue('--rc-out')).toBe('#0f766e');
+    expect(viewerEl.style.getPropertyValue('--rc-in')).toBe('#b45309');
+    viewer.destroy();
+    viewerEl.remove();
   });
 
   it('contains zero stray hardcoded hex colors in handwritten src/ CSS and TS files', () => {

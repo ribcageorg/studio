@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Ribcage Rig Studio and embeddable 3D line-art Rig Viewer & flow-graph widgets",
+  "description": "Ribcage Rig Studio and embeddable 3D line-art Rig Viewer widget",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",

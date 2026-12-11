@@ -1,4 +1,3 @@
-import { RibcageFlowGraph, type RibcageFlowGraphOptions } from '../flow/FlowGraph';
 import { isWidgetMounted } from '../shared/dom';
 import {
   DEFAULT_DRIVER_ENVS,
@@ -34,7 +33,7 @@ import {
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
 import '../styles/widgets.css';
 
-export type MountedWidgetInstance = RibcageRigViewer | RibcageFlowGraph;
+export type MountedWidgetInstance = RibcageRigViewer;
 
 const mountedInstances = new WeakMap<HTMLElement, MountedWidgetInstance>();
 
@@ -91,14 +90,6 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   return instance;
 }
 
-function mountFlowElement(el: HTMLElement): RibcageFlowGraph {
-  const existing = mountedInstances.get(el);
-  if (existing instanceof RibcageFlowGraph) return existing;
-  const instance = new RibcageFlowGraph(el);
-  mountedInstances.set(el, instance);
-  return instance;
-}
-
 export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
   const mounted: MountedWidgetInstance[] = [];
 
@@ -106,20 +97,11 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
     if (root.matches('.ribcage-rig-viewer') && !mountedInstances.has(root) && !isWidgetMounted(root)) {
       mounted.push(mountViewerElement(root));
     }
-    if (root.matches('.ribcage-flow-graph') && !mountedInstances.has(root) && !isWidgetMounted(root)) {
-      mounted.push(mountFlowElement(root));
-    }
   }
 
   root.querySelectorAll<HTMLElement>('.ribcage-rig-viewer').forEach((el) => {
     if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
       mounted.push(mountViewerElement(el));
-    }
-  });
-
-  root.querySelectorAll<HTMLElement>('.ribcage-flow-graph').forEach((el) => {
-    if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
-      mounted.push(mountFlowElement(el));
     }
   });
 
@@ -158,7 +140,7 @@ export function startAutoMount(): void {
           if (node instanceof HTMLElement) {
             unmount(node);
             node
-              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-flow-graph')
+              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer')
               .forEach((child) => unmount(child));
           }
         }
@@ -176,7 +158,6 @@ export function startAutoMount(): void {
 
 export const RibcageWidgets = {
   RibcageRigViewer,
-  RibcageFlowGraph,
   mountAll,
   getInstance,
   unmount,
@@ -197,7 +178,6 @@ export const RibcageWidgets = {
 export type {
   RibcageRigViewerOptions,
   RibcageRigViewerChromeOptions,
-  RibcageFlowGraphOptions,
   WheelZoomMode,
   RigRenderStyle,
   CameraProjectionMode,
@@ -209,7 +189,6 @@ export type {
 };
 export {
   RibcageRigViewer,
-  RibcageFlowGraph,
   DEFAULT_DRIVER_ENVS,
   parseCameraAttribute,
   parseCameraProjectionMode,

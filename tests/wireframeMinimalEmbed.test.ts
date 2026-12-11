@@ -8,7 +8,6 @@ import {
   parseCameraAttribute,
   parseCameraView,
 } from '../src/embed/RigViewerEmbed';
-import { RibcageFlowGraph } from '../src/flow/FlowGraph';
 import { applyWidgetThemeTokens, getThemePalette } from '../src/shared/theme';
 import { parseRigSpecJson } from '../src/spec/loader';
 import { buildLineArtRigVisual } from '../src/viewer/lineArt';
@@ -114,7 +113,7 @@ describe('Issue #455: global hover-style wireframe contrast & state differentiat
 
 describe('Issue #455: minimal embed chrome omission & configurable viewer defaults', () => {
   afterEach(() => {
-    document.querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-flow-graph').forEach((el) => {
+    document.querySelectorAll<HTMLElement>('.ribcage-rig-viewer').forEach((el) => {
       unmount(el);
     });
     document.body.innerHTML = '';
@@ -298,7 +297,6 @@ describe('Issue #455: embed CSS token hygiene', () => {
     const embedSources = [
       '../src/embed/index.ts',
       '../src/embed/RigViewerEmbed.ts',
-      '../src/flow/FlowGraph.ts',
     ];
     for (const rel of embedSources) {
       const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf-8');
@@ -326,22 +324,22 @@ describe('Issue #455: embed CSS token hygiene', () => {
     hostStyle.textContent = ':root { --rc-bg0: rgb(1, 2, 3); --rc-primary: rgb(10, 20, 30); }';
     document.head.appendChild(hostStyle);
 
-    const flowEl = document.createElement('div');
-    document.body.appendChild(flowEl);
-    const flow = new RibcageFlowGraph(flowEl, { spec: FIXTURE_SPEC, theme: 'dark' });
+    const viewerEl = document.createElement('div');
+    document.body.appendChild(viewerEl);
+    const viewer = new RibcageRigViewer(viewerEl, { spec: FIXTURE_SPEC, theme: 'dark' });
 
     // Host tokens remain authoritative (no inline override clobbering host --rc-primary)
-    expect(flowEl.style.getPropertyValue('--rc-primary')).toBe('');
+    expect(viewerEl.style.getPropertyValue('--rc-primary')).toBe('');
 
     // Explicit theme mismatch against host scheme applies inline tokens so widget can diverge cleanly
     document.body.setAttribute('data-md-color-scheme', 'slate');
-    applyWidgetThemeTokens(flowEl, 'light');
-    expect(flowEl.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
+    applyWidgetThemeTokens(viewerEl, 'light');
+    expect(viewerEl.style.getPropertyValue('--rc-primary')).toBe('#d9480f');
 
     // Switching back to matching host scheme clears inline overrides so host CSS wins again
-    applyWidgetThemeTokens(flowEl, 'dark');
-    expect(flowEl.style.getPropertyValue('--rc-primary')).toBe('');
+    applyWidgetThemeTokens(viewerEl, 'dark');
+    expect(viewerEl.style.getPropertyValue('--rc-primary')).toBe('');
 
-    flow.destroy();
+    viewer.destroy();
   });
 });

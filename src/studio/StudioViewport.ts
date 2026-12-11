@@ -907,7 +907,7 @@ export class StudioViewport {
     this.paused = Boolean(options.paused);
     this.theme = options.theme ?? 'dark';
     this.gizmoMode = options.gizmoMode ?? 'translate';
-    this.snapEnabled = options.snapEnabled ?? false;
+    this.snapEnabled = options.snapEnabled ?? true;
     this.tfMode = options.tfMode ?? 'auto';
     this.renderStyle = options.renderStyle ?? DEFAULT_RIG_RENDER_STYLE;
     this.floorGridStyle = normalizeFloorGridStyle(
@@ -1139,6 +1139,21 @@ export class StudioViewport {
         this.container.appendChild(this.standaloneHomeBtnEl);
       }
     } else {
+      const topOverlay = createEl('div', 'studio-viewport-top-overlay');
+      const topHud = createEl('div', 'studio-viewport-top-hud');
+      topHud.append(this.hudAxisLegendEl, this.viewportBarEl);
+      topOverlay.appendChild(topHud);
+
+      if (this.viewCube) {
+        const viewCubeSlot = createEl('div', 'studio-viewport-viewcube-slot');
+        viewCubeSlot.appendChild(this.viewCube.element);
+        topOverlay.appendChild(viewCubeSlot);
+      } else if (this.standaloneHomeBtnEl) {
+        const viewCubeSlot = createEl('div', 'studio-viewport-viewcube-slot');
+        viewCubeSlot.appendChild(this.standaloneHomeBtnEl);
+        topOverlay.appendChild(viewCubeSlot);
+      }
+
       this.container.append(
         this.canvasEl,
         this.emptyHintEl,
@@ -1147,15 +1162,9 @@ export class StudioViewport {
         this.tetherReadoutEl,
         this.snapReadoutEl,
         this.framePillEl,
-        this.hudAxisLegendEl,
-        this.viewportBarEl,
+        topOverlay,
+        this.hudStatusEl,
       );
-      if (this.viewCube) {
-        this.container.appendChild(this.viewCube.element);
-      } else if (this.standaloneHomeBtnEl) {
-        this.container.appendChild(this.standaloneHomeBtnEl);
-      }
-      this.container.appendChild(this.hudStatusEl);
     }
   }
 

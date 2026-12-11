@@ -1,7 +1,6 @@
 /* Ribcage Embeddable Widgets Shared Base — strict 0px technical CAD aesthetic */
 
-.ribcage-rig-viewer,
-.ribcage-flow-graph {
+.ribcage-rig-viewer {
   box-sizing: border-box;
   font-family: var(--rc-font-sans, var(--md-text-font, 'Inter', system-ui, -apple-system, sans-serif));
   color: var(--rc-text1, rgb(236 235 230));
@@ -10,17 +9,9 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.ribcage-flow-graph {
-  background: var(--rc-bg0, rgb(12 13 15));
-  border: 1px solid var(--rc-border1, rgb(34 37 43));
-}
-
 .ribcage-rig-viewer *,
 .ribcage-rig-viewer *::before,
-.ribcage-rig-viewer *::after,
-.ribcage-flow-graph *,
-.ribcage-flow-graph *::before,
-.ribcage-flow-graph *::after {
+.ribcage-rig-viewer *::after {
   box-sizing: border-box;
   border-radius: 0;
 }

@@ -98,9 +98,13 @@ import {
   makeTfFrameId,
   type TfVisibilityMode,
 } from './tfTree';
+import {
+  mountWidgetPreviewModal,
+  type WidgetPreviewModalController,
+} from './widgetPreviewModal';
 
 type LeftTab = 'catalog' | 'hierarchy';
-type ModalMode = 'import' | 'export' | 'urdf' | 'python' | null;
+type ModalMode = 'import' | 'export' | 'urdf' | 'python' | 'widget' | null;
 
 export interface StudioAppOptions {
   initialTheme?: ThemeMode;
@@ -235,7 +239,7 @@ export class RibcageStudioApp {
   private leftTab: LeftTab;
   private activeWorld: WorldKey = 'mujoco';
   private gizmoMode: GizmoMode;
-  private snapEnabled = false;
+  private readonly snapEnabled = true;
   private exploded: boolean;
   private renderStyle: RigRenderStyle;
   private floorGridStyle: FloorGridStyle;
@@ -243,6 +247,8 @@ export class RibcageStudioApp {
   private modalMode: ModalMode = null;
   private urdfExportFormat: MeshExportFormat = 'stl';
   private urdfModalSeq = 0;
+  private exportMenuOpen = false;
+  private activeWidgetModal: WidgetPreviewModalController | null = null;
 
   private catalog: LoadedCatalog | null = null;
   private spec: RigSpec | null = null;
@@ -270,16 +276,23 @@ export class RibcageStudioApp {
   private gizmoPreDragSnapshot: StudioHistorySnapshot | null = null;
   private numericPreEditSnapshot: StudioHistorySnapshot | null = null;
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
+  private exportMenuOutsideHandler: ((e: Event) => void) | null = null;
+  private exportMenuResizeHandler: (() => void) | null = null;
 
   // DOM refs
+  private toolbarEl!: HTMLElement;
   private rigBadgeEl!: HTMLElement;
   private undoBtnEl!: HTMLButtonElement;
   private redoBtnEl!: HTMLButtonElement;
   private translateBtnEl!: HTMLButtonElement;
   private rotateBtnEl!: HTMLButtonElement;
-  private snapBtnEl!: HTMLButtonElement;
   private explodeBtnEl!: HTMLButtonElement;
+  private exportMenuBtnEl!: HTMLButtonElement;
+  private exportMenuEl!: HTMLElement;
+  private exportPythonBtnEl!: HTMLButtonElement;
   private exportUrdfBtnEl!: HTMLButtonElement;
+  private exportJsonBtnEl!: HTMLButtonElement;
+  private exportWidgetBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
   private catalogTabBtnEl!: HTMLButtonElement;
   private hierarchyTabBtnEl!: HTMLButtonElement;
@@ -343,6 +356,7 @@ export class RibcageStudioApp {
 
     // 1. Top Toolbar
     const toolbar = createEl('header', 'studio-toolbar');
+    this.toolbarEl = toolbar;
 
     const leftGroup = createEl('div', 'studio-toolbar-left');
     const brand = createEl('div', 'studio-brand');
@@ -384,10 +398,6 @@ export class RibcageStudioApp {
     this.rotateBtnEl.addEventListener('click', () => this.setGizmoMode('rotate'));
     gizmoGroup.append(this.translateBtnEl, this.rotateBtnEl);
 
-    this.snapBtnEl = createEl('button', 'st-btn', 'Snap 5mm/5°');
-    this.snapBtnEl.type = 'button';
-    this.snapBtnEl.addEventListener('click', () => this.setSnapEnabled(!this.snapEnabled));
-
     this.explodeBtnEl = createEl('button', 'st-btn', 'Explode');
     this.explodeBtnEl.type = 'button';
     this.explodeBtnEl.addEventListener('click', () => this.setExploded(!this.exploded));
@@ -400,7 +410,6 @@ export class RibcageStudioApp {
       historyGroup,
       createEl('span', 'studio-divider'),
       gizmoGroup,
-      this.snapBtnEl,
       createEl('span', 'studio-divider'),
       this.explodeBtnEl,
       resetBtn,
@@ -409,25 +418,84 @@ export class RibcageStudioApp {
     const rightGroup = createEl('div', 'studio-toolbar-right');
     const importBtn = createEl('button', 'st-btn', 'Import .rig.json');
     importBtn.type = 'button';
+    importBtn.setAttribute('data-action', 'import-rig');
     importBtn.addEventListener('click', () => this.openModal('import'));
 
-    const exportBtn = createEl('button', 'st-btn', 'Export .rig.json');
-    exportBtn.type = 'button';
-    exportBtn.addEventListener('click', () => this.openModal('export'));
+    this.exportMenuBtnEl = createEl('button', 'st-btn is-accent studio-export-trigger', 'Export ▾');
+    this.exportMenuBtnEl.type = 'button';
+    this.exportMenuBtnEl.setAttribute('data-action', 'export-menu');
+    this.exportMenuBtnEl.setAttribute('aria-haspopup', 'menu');
+    this.exportMenuBtnEl.setAttribute('aria-expanded', 'false');
+    this.exportMenuBtnEl.title = 'Export rig as Python, URDF, JSON, or embeddable HTML widget';
+    this.exportMenuBtnEl.addEventListener('click', () => this.toggleExportMenu());
 
-    this.exportUrdfBtnEl = createEl('button', 'st-btn', 'Export URDF');
-    this.exportUrdfBtnEl.type = 'button';
-    this.exportUrdfBtnEl.setAttribute('data-action', 'export-urdf');
-    this.exportUrdfBtnEl.title = 'Export physics-grade Joined URDF (.urdf or .zip with meshes)';
-    this.exportUrdfBtnEl.addEventListener('click', () => this.openModal('urdf'));
+    const makeMenuItem = (
+      action: string,
+      label: string,
+      badge: string,
+      title: string,
+      onClick: () => void,
+    ): HTMLButtonElement => {
+      const item = createEl('button', 'studio-dropdown-item');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.setAttribute('data-action', action);
+      item.title = title;
+      item.append(
+        createEl('span', 'studio-dropdown-item-label', label),
+        createEl('span', 'studio-dropdown-item-meta', badge),
+      );
+      item.addEventListener('click', () => {
+        this.closeExportMenu();
+        onClick();
+      });
+      return item;
+    };
 
-    const pyBtn = createEl('button', 'st-btn is-accent', 'Copy as Python');
-    pyBtn.type = 'button';
-    pyBtn.addEventListener('click', () => this.openModal('python'));
+    this.exportMenuEl = createEl('div', 'studio-dropdown-menu');
+    this.exportMenuEl.setAttribute('role', 'menu');
+    this.exportMenuEl.setAttribute('aria-label', 'Export options');
+    this.exportMenuEl.setAttribute('data-export-menu', 'true');
+    this.exportMenuEl.hidden = true;
 
-    const widgetsLink = createEl('a', 'st-btn', 'Widgets ↗');
-    widgetsLink.href = './widgets.html';
-    widgetsLink.title = 'Open standalone embeddable widgets showcase';
+    this.exportPythonBtnEl = makeMenuItem(
+      'export-python',
+      'Copy as Python',
+      '.py',
+      'Copy deterministic Ribcage Python rig builder code',
+      () => this.openModal('python'),
+    );
+    this.exportUrdfBtnEl = makeMenuItem(
+      'export-urdf',
+      'Export URDF (.urdf / .zip)',
+      'URDF',
+      'Export physics-grade Joined URDF (.urdf or .zip with meshes)',
+      () => this.openModal('urdf'),
+    );
+    this.exportJsonBtnEl = makeMenuItem(
+      'export-json',
+      'Export .rig.json',
+      'JSON',
+      'Inspect, copy, or download rig.spec.v1 JSON',
+      () => this.openModal('export'),
+    );
+    const menuSep = createEl('div', 'studio-dropdown-sep');
+    menuSep.setAttribute('role', 'separator');
+    this.exportWidgetBtnEl = makeMenuItem(
+      'export-widget',
+      'Embed Widget…',
+      'HTML',
+      'Preview and configure the embeddable RibcageRigViewer HTML widget',
+      () => this.openModal('widget'),
+    );
+
+    this.exportMenuEl.append(
+      this.exportPythonBtnEl,
+      this.exportUrdfBtnEl,
+      this.exportJsonBtnEl,
+      menuSep,
+      this.exportWidgetBtnEl,
+    );
 
     this.themeBtnEl = createEl('button', 'st-btn');
     this.themeBtnEl.type = 'button';
@@ -437,11 +505,8 @@ export class RibcageStudioApp {
 
     rightGroup.append(
       importBtn,
-      exportBtn,
-      this.exportUrdfBtnEl,
-      pyBtn,
+      this.exportMenuBtnEl,
       createEl('span', 'studio-divider'),
-      widgetsLink,
       this.themeBtnEl,
     );
 
@@ -574,9 +639,49 @@ export class RibcageStudioApp {
     this.modalRootEl = createEl('div');
     this.toastEl = createEl('div', 'studio-toast');
 
-    this.root.append(toolbar, workspace, this.modalRootEl, this.toastEl);
+    this.root.append(toolbar, this.exportMenuEl, workspace, this.modalRootEl, this.toastEl);
     this.syncToolbarButtons();
     getBlankDragImage();
+  }
+
+  private toggleExportMenu(): void {
+    if (this.exportMenuOpen) {
+      this.closeExportMenu();
+    } else {
+      this.openExportMenu();
+    }
+  }
+
+  private openExportMenu(): void {
+    if (this.exportMenuOpen) return;
+    this.exportMenuOpen = true;
+    this.exportMenuEl.hidden = false;
+    this.exportMenuEl.classList.add('is-open');
+    this.exportMenuBtnEl.setAttribute('aria-expanded', 'true');
+    this.exportMenuBtnEl.classList.add('is-open');
+    this.positionExportMenu();
+  }
+
+  private closeExportMenu(opts?: { restoreFocus?: boolean }): void {
+    if (!this.exportMenuOpen) return;
+    this.exportMenuOpen = false;
+    this.exportMenuEl.hidden = true;
+    this.exportMenuEl.classList.remove('is-open');
+    this.exportMenuBtnEl.setAttribute('aria-expanded', 'false');
+    this.exportMenuBtnEl.classList.remove('is-open');
+    if (opts?.restoreFocus) {
+      this.exportMenuBtnEl.focus();
+    }
+  }
+
+  private positionExportMenu(): void {
+    if (!this.exportMenuOpen) return;
+    const btnRect = this.exportMenuBtnEl.getBoundingClientRect();
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const top = Math.round(btnRect.bottom + 4);
+    const right = Math.max(8, Math.round(vw - btnRect.right));
+    this.exportMenuEl.style.top = `${top}px`;
+    this.exportMenuEl.style.right = `${right}px`;
   }
 
   private bindGlobalShortcuts(): void {
@@ -594,6 +699,11 @@ export class RibcageStudioApp {
         if (this.modalMode !== null) {
           e.preventDefault();
           this.closeModal();
+          return;
+        }
+        if (this.exportMenuOpen) {
+          e.preventDefault();
+          this.closeExportMenu({ restoreFocus: true });
           return;
         }
         if (this.pointerCatalogDrag) {
@@ -652,8 +762,6 @@ export class RibcageStudioApp {
         this.setGizmoMode('translate');
       } else if (lower === 'r') {
         this.setGizmoMode('rotate');
-      } else if (lower === 's') {
-        this.setSnapEnabled(!this.snapEnabled);
       } else if (lower === 'e') {
         this.setExploded(!this.exploded);
       } else if (lower === 'p') {
@@ -669,6 +777,26 @@ export class RibcageStudioApp {
       }
     };
     window.addEventListener('keydown', this.keydownHandler);
+
+    this.exportMenuOutsideHandler = (e: Event) => {
+      if (!this.exportMenuOpen) return;
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (this.exportMenuEl.contains(target) || this.exportMenuBtnEl.contains(target))
+      ) {
+        return;
+      }
+      this.closeExportMenu();
+    };
+    document.addEventListener('pointerdown', this.exportMenuOutsideHandler, true);
+    document.addEventListener('click', this.exportMenuOutsideHandler);
+
+    this.exportMenuResizeHandler = () => {
+      this.positionExportMenu();
+    };
+    window.addEventListener('resize', this.exportMenuResizeHandler);
+    this.toolbarEl.addEventListener('scroll', this.exportMenuResizeHandler, { passive: true });
   }
 
   private async bootstrap(): Promise<void> {
@@ -1914,17 +2042,12 @@ export class RibcageStudioApp {
       this.themeBtnEl.textContent = theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
     }
     this.viewport?.setTheme(theme);
+    this.activeWidgetModal?.setTheme(theme);
   }
 
   private setGizmoMode(mode: GizmoMode): void {
     this.gizmoMode = mode;
     this.viewport.setGizmoMode(mode);
-    this.syncToolbarButtons();
-  }
-
-  private setSnapEnabled(enabled: boolean): void {
-    this.snapEnabled = enabled;
-    this.viewport.setSnapEnabled(enabled);
     this.syncToolbarButtons();
   }
 
@@ -1941,12 +2064,19 @@ export class RibcageStudioApp {
   }
 
   private syncToolbarButtons(): void {
+    const hasSpec = Boolean(this.spec);
     this.undoBtnEl.disabled = !this.canUndo();
     this.redoBtnEl.disabled = !this.canRedo();
-    this.exportUrdfBtnEl.disabled = !this.spec;
+    this.exportMenuBtnEl.disabled = !hasSpec;
+    this.exportPythonBtnEl.disabled = !hasSpec;
+    this.exportUrdfBtnEl.disabled = !hasSpec;
+    this.exportJsonBtnEl.disabled = !hasSpec;
+    this.exportWidgetBtnEl.disabled = !hasSpec;
+    if (!hasSpec && this.exportMenuOpen) {
+      this.closeExportMenu();
+    }
     this.translateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'translate'));
     this.rotateBtnEl.setAttribute('aria-pressed', String(this.gizmoMode === 'rotate'));
-    this.snapBtnEl.setAttribute('aria-pressed', String(this.snapEnabled));
     this.explodeBtnEl.setAttribute('aria-pressed', String(this.exploded));
     this.themeBtnEl.textContent = this.theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
 
@@ -3887,21 +4017,32 @@ export class RibcageStudioApp {
     return card;
   }
 
-  // ==================== MODALS (IMPORT / EXPORT / URDF / PYTHON) ====================
+  // ==================== MODALS (IMPORT / EXPORT / URDF / PYTHON / WIDGET) ====================
+
+  private disposeActiveModal(): void {
+    if (this.activeWidgetModal) {
+      this.activeWidgetModal.dispose();
+      this.activeWidgetModal = null;
+    }
+  }
 
   private openModal(mode: Exclude<ModalMode, null>): void {
+    this.closeExportMenu();
+    this.disposeActiveModal();
     this.modalMode = mode;
     this.urdfModalSeq += 1;
     this.renderModal();
   }
 
   private closeModal(): void {
+    this.disposeActiveModal();
     this.modalMode = null;
     this.urdfModalSeq += 1;
     this.modalRootEl.innerHTML = '';
   }
 
   private renderModal(): void {
+    this.disposeActiveModal();
     this.modalRootEl.innerHTML = '';
     if (!this.modalMode) return;
     if (this.modalMode !== 'import' && !this.spec) return;
@@ -3911,7 +4052,10 @@ export class RibcageStudioApp {
       if (e.target === backdrop) this.closeModal();
     });
 
-    const modal = createEl('div', 'studio-modal');
+    const modal = createEl(
+      'div',
+      this.modalMode === 'widget' ? 'studio-modal is-widget-preview' : 'studio-modal',
+    );
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('data-modal', this.modalMode);
@@ -3924,7 +4068,9 @@ export class RibcageStudioApp {
           ? 'EXPORT RIG.SPEC.V1 JSON'
           : this.modalMode === 'urdf'
             ? 'EXPORT URDF · JOINED PHYSICS DESCRIPTION'
-            : 'IMPORT RIG.SPEC.V1 JSON';
+            : this.modalMode === 'widget'
+              ? 'EMBED WIDGET · LIVE RIBCAGE-RIG-VIEWER PREVIEW'
+              : 'IMPORT RIG.SPEC.V1 JSON';
     const closeBtn = createEl('button', 'st-btn is-sm', '× Close (Esc)');
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-action', 'modal-close');
@@ -3936,7 +4082,15 @@ export class RibcageStudioApp {
     const foot = createEl('div', 'studio-modal-foot');
     const footRight = createEl('div', 'studio-modal-foot-right');
 
-    if (this.modalMode === 'urdf' && this.spec) {
+    if (this.modalMode === 'widget' && this.spec) {
+      this.activeWidgetModal = mountWidgetPreviewModal(body, foot, footRight, {
+        spec: this.spec,
+        theme: this.theme,
+        baseUrl: this.catalog?.baseUrl,
+        copyText: copyTextToClipboard,
+        onCopied: () => this.showToast('Embed HTML snippet copied to clipboard'),
+      });
+    } else if (this.modalMode === 'urdf' && this.spec) {
       this.renderUrdfModalContent(body, foot, footRight, this.spec, this.urdfModalSeq);
     } else if (this.modalMode === 'python' && this.spec) {
       const code = generateRigPythonCode(this.spec, 'rig', {
@@ -4354,11 +4508,23 @@ export class RibcageStudioApp {
 
   public destroy(): void {
     this.destroyed = true;
+    this.disposeActiveModal();
+    this.closeExportMenu();
     this.buildPersistence.dispose();
     this.endPointerCatalogDrag();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
+    }
+    if (this.exportMenuOutsideHandler) {
+      document.removeEventListener('pointerdown', this.exportMenuOutsideHandler, true);
+      document.removeEventListener('click', this.exportMenuOutsideHandler);
+      this.exportMenuOutsideHandler = null;
+    }
+    if (this.exportMenuResizeHandler) {
+      window.removeEventListener('resize', this.exportMenuResizeHandler);
+      this.toolbarEl?.removeEventListener('scroll', this.exportMenuResizeHandler);
+      this.exportMenuResizeHandler = null;
     }
     this.viewport.destroy();
     this.root.innerHTML = '';

@@ -44,7 +44,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
-        widgets: path.resolve(__dirname, 'widgets.html'),
       },
     },
   },

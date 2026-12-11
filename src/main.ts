@@ -23,9 +23,12 @@ const initialModal =
   rawModal === 'python' ||
   rawModal === 'export' ||
   rawModal === 'urdf' ||
-  rawModal === 'import'
+  rawModal === 'import' ||
+  rawModal === 'widget'
     ? rawModal
-    : null;
+    : rawModal === 'embed'
+      ? 'widget'
+      : null;
 
 const rawTab = params.get('tab')?.toLowerCase();
 const initialTab = rawTab === 'hierarchy' ? 'hierarchy' : 'catalog';
