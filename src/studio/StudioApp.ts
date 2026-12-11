@@ -2023,6 +2023,9 @@ export class RibcageStudioApp {
     rpyDeg: Vec3,
   ): void {
     this.handleLiveViewportTransform(sel, xyz, rpyDeg);
+    if (sel.kind === 'floor') {
+      this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+    }
     if (this.gizmoPreDragSnapshot) {
       this.history.push(this.gizmoPreDragSnapshot);
       this.gizmoPreDragSnapshot = null;

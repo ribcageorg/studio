@@ -446,6 +446,8 @@ interface ActiveFloorDrag {
   initialQuaternion: THREE.Quaternion;
   currentRootWorldPos: THREE.Vector3;
   currentQuaternion: THREE.Quaternion;
+  lastClientX: number;
+  lastClientY: number;
   altKey: boolean;
   tether: MagneticTetherCandidate | null;
 }
@@ -1451,9 +1453,18 @@ export class StudioViewport {
 
     if (!altChanged && !shiftChanged) return;
 
-    if (this.gizmoRawWorldMat && this.spec && this.selection) {
+    if (this.gizmoRawWorldMat && this.getEditableSelectionTarget()) {
       this.applyGizmoTransformFromRawWorldMat(this.gizmoRawWorldMat);
       this.requestRender();
+    }
+
+    if (this.floorDrag) {
+      this.updateFloorDrag(
+        this.floorDrag.lastClientX,
+        this.floorDrag.lastClientY,
+        this.isAltKeyDown,
+        this.isShiftKeyDown,
+      );
     }
 
     if (altChanged && this.mountDrag && this.tfGraph) {
@@ -2385,6 +2396,8 @@ export class StudioViewport {
       initialQuaternion: floorVisual.wrapper.quaternion.clone(),
       currentRootWorldPos: originPos.clone(),
       currentQuaternion: floorVisual.wrapper.quaternion.clone(),
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
       altKey: e.altKey,
       tether: null,
     };
@@ -2398,6 +2411,8 @@ export class StudioViewport {
   ): void {
     const drag = this.floorDrag;
     if (!drag) return;
+    drag.lastClientX = clientX;
+    drag.lastClientY = clientY;
     const floorHit = this.computeFloorPointForClientPoint(clientX, clientY);
     if (!floorHit) return;
 
@@ -2441,6 +2456,7 @@ export class StudioViewport {
     drag.floorVisual.wrapper.position.copy(drag.currentRootWorldPos);
     drag.floorVisual.wrapper.quaternion.copy(drag.currentQuaternion);
     drag.floorVisual.wrapper.updateMatrix();
+    drag.floorVisual.wrapper.updateMatrixWorld(true);
 
     this.rebuildTfGraphFromCurrentWrappers();
     this.rebuildTfTreeVisuals();
@@ -2455,11 +2471,15 @@ export class StudioViewport {
     this.container.classList.remove('is-drag-target');
     if (this.floorDropReticle) this.floorDropReticle.visible = false;
     this.clearTetherVisuals();
-    this.updateOverlayPositions();
-    this.requestRender();
-    if (!drag) return;
+    if (!drag) {
+      this.updateOverlayPositions();
+      this.requestRender();
+      return;
+    }
 
     if (drag.tether) {
+      this.updateOverlayPositions();
+      this.requestRender();
       const childWorldMatrix = new THREE.Matrix4().compose(
         drag.currentRootWorldPos,
         drag.currentQuaternion,
@@ -2492,6 +2512,19 @@ export class StudioViewport {
       round5(rosTf.rpy_deg[1]),
       round5(rosTf.rpy_deg[2]),
     ];
+    drag.floorVisual.item.xyz = xyz;
+    drag.floorVisual.item.rpy_deg = rpy_deg;
+    const storedItem = this.floorItems.find((it) => it.id === drag.floorVisual.id);
+    if (storedItem) {
+      storedItem.xyz = xyz;
+      storedItem.rpy_deg = rpy_deg;
+    }
+    this.applyFloorVisualTransform(drag.floorVisual);
+    this.rebuildTfGraphFromCurrentWrappers();
+    this.rebuildTfTreeVisuals();
+    this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
+    this.requestRender();
     this.callbacks.onMoveFloorItem?.(drag.floorVisual.id, { xyz, rpy_deg });
   }
 
@@ -2507,6 +2540,7 @@ export class StudioViewport {
       drag.floorVisual.wrapper.position.copy(drag.initialPos);
       drag.floorVisual.wrapper.quaternion.copy(drag.initialQuaternion);
       drag.floorVisual.wrapper.updateMatrix();
+      drag.floorVisual.wrapper.updateMatrixWorld(true);
     }
     this.rebuildTfGraphFromCurrentWrappers();
     this.rebuildTfTreeVisuals();
@@ -3902,6 +3936,9 @@ export class StudioViewport {
       floorVisualForEdit.item.xyz = finalXyz;
       floorVisualForEdit.item.rpy_deg = finalRpy;
       this.applyFloorVisualTransform(floorVisualForEdit);
+      this.rebuildTfGraphFromCurrentWrappers();
+      this.rebuildTfTreeVisuals();
+      this.syncSelectionVisuals(false);
       this.updateOverlayPositions();
       this.requestRender();
     } else {
@@ -4368,8 +4405,9 @@ export class StudioViewport {
       if (!pNode || !cNode || !mEdge.mountPath) continue;
 
       const mKey = rigPathKey(mEdge.mountPath);
-      const isSelectedMount = mKey === selectedMountKey || selectedChainEdgeIds.has(mEdge.id);
-      const isHoveredMount = mKey === this.hoveredMountEdgeKey;
+      const isSelectedMount =
+        (!mEdge.floorItemId && mKey === selectedMountKey) || selectedChainEdgeIds.has(mEdge.id);
+      const isHoveredMount = !mEdge.floorItemId && mKey === this.hoveredMountEdgeKey;
       const isHoverRevealedMount = hoverMounts.mountEdgeIds.has(mEdge.id);
       const showMountEdge =
         isSelectedMount ||
@@ -4383,12 +4421,14 @@ export class StudioViewport {
 
       if (!showMountEdge) continue;
 
-      this.renderedMountEdges.push({
-        mountPath: [...mEdge.mountPath],
-        mountName: mEdge.mountPath[mEdge.mountPath.length - 1]!,
-        startWorld: pNode.worldPosition.clone(),
-        endWorld: cNode.worldPosition.clone(),
-      });
+      if (!mEdge.floorItemId) {
+        this.renderedMountEdges.push({
+          mountPath: [...mEdge.mountPath],
+          mountName: mEdge.mountPath[mEdge.mountPath.length - 1]!,
+          startWorld: pNode.worldPosition.clone(),
+          endWorld: cNode.worldPosition.clone(),
+        });
+      }
 
       const seg = { start: pNode.worldPosition, end: cNode.worldPosition };
       if (isSelectedMount) {
@@ -5166,6 +5206,7 @@ export class StudioViewport {
       this.rebuildTfTreeVisuals();
     }
     this.syncSelectionVisuals(true);
+    this.updateOverlayPositions();
     this.syncEmptyCanvasHint();
     this.requestRender();
   }
