@@ -1,6 +1,7 @@
 /* Ribcage Embeddable Widgets Shared Base — strict 0px technical CAD aesthetic */
 
-.ribcage-rig-viewer {
+.ribcage-rig-viewer,
+.ribcage-graph-viewer {
   box-sizing: border-box;
   font-family: var(--rc-font-sans, var(--md-text-font, 'Inter', system-ui, -apple-system, sans-serif));
   color: var(--rc-text1, rgb(236 235 230));
@@ -11,7 +12,10 @@
 
 .ribcage-rig-viewer *,
 .ribcage-rig-viewer *::before,
-.ribcage-rig-viewer *::after {
+.ribcage-rig-viewer *::after,
+.ribcage-graph-viewer *,
+.ribcage-graph-viewer *::before,
+.ribcage-graph-viewer *::after {
   box-sizing: border-box;
   border-radius: 0;
 }
@@ -281,4 +285,654 @@
 .ribcage-terminal .rc-term-span.is-underline {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* ==========================================================================
+ * RibcageGraphViewer (.ribcage-graph-viewer / .rc-gv-*)
+ * ========================================================================== */
+
+.ribcage-graph-viewer {
+  --rc-bg: var(--rc-bg0);
+  --rc-surface: var(--rc-bg1);
+  --rc-border: var(--rc-border2);
+  --rc-text: var(--rc-text1);
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: var(--rc-graph-height, 480px);
+  min-height: 240px;
+  background: var(--rc-bg);
+  border: 1px solid var(--rc-border1);
+  overflow: hidden;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.ribcage-graph-viewer[data-compact='true'] {
+  height: var(--rc-graph-height, 360px);
+}
+
+.ribcage-graph-viewer .rc-gv-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--rc-surface);
+  border-bottom: 1px solid var(--rc-border1);
+  flex-shrink: 0;
+}
+
+.ribcage-graph-viewer[data-compact='true'] .rc-gv-header {
+  padding: 5px 10px;
+}
+
+.ribcage-graph-viewer .rc-gv-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-title {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--rc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ribcage-graph-viewer .rc-gv-meta {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--rc-text3);
+  white-space: nowrap;
+}
+
+.ribcage-graph-viewer .rc-gv-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-btn {
+  padding: 3px 7px;
+  min-width: 24px;
+}
+
+.ribcage-graph-viewer .rc-gv-btn[data-action='tf'][aria-pressed='true'] {
+  color: var(--rc-tf);
+  border-color: var(--rc-tf);
+  background: var(--rc-tf-tint);
+}
+
+.ribcage-graph-viewer .rc-gv-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ribcage-graph-viewer .rc-gv-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--rc-bg);
+  background-image: radial-gradient(var(--rc-border1) 1px, transparent 1px);
+  background-size: 18px 18px;
+  cursor: grab;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.ribcage-graph-viewer .rc-gv-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.ribcage-graph-viewer .rc-gv-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ribcage-graph-viewer .rc-gv-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: var(--rc-bg);
+  padding: 24px;
+  z-index: 4;
+}
+
+/* Groups (activation gates & mux switch branches) */
+.ribcage-graph-viewer .rc-gv-group {
+  transition: opacity 140ms ease;
+}
+
+.ribcage-graph-viewer .rc-gv-group.is-dimmed {
+  opacity: 0.25;
+}
+
+.ribcage-graph-viewer .rc-gv-group-box {
+  fill: color-mix(in srgb, var(--rc-bg2) 55%, transparent);
+  stroke: var(--rc-border3);
+  stroke-width: 1.1;
+  stroke-dasharray: 5 4;
+}
+
+.ribcage-graph-viewer .rc-gv-group-mux_group .rc-gv-group-box {
+  fill: color-mix(in srgb, var(--rc-in-tint) 38%, transparent);
+  stroke: color-mix(in srgb, var(--rc-in) 65%, var(--rc-border3));
+}
+
+.ribcage-graph-viewer .rc-gv-group-badge-bg {
+  fill: var(--rc-bg2);
+  stroke: var(--rc-border2);
+  stroke-width: 1;
+}
+
+.ribcage-graph-viewer .rc-gv-group-mux_group .rc-gv-group-badge-bg {
+  fill: var(--rc-in-tint);
+  stroke: color-mix(in srgb, var(--rc-in) 55%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-group-badge-text {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  fill: var(--rc-text2);
+}
+
+.ribcage-graph-viewer .rc-gv-group-mux_group .rc-gv-group-badge-text {
+  fill: var(--rc-in);
+}
+
+.ribcage-graph-viewer .rc-gv-group-active-dot {
+  fill: var(--rc-ok);
+}
+
+/* Edges & Markers */
+.ribcage-graph-viewer .rc-gv-edge {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-hit {
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-path {
+  stroke: var(--rc-text2);
+  stroke-width: 1.75;
+  transition: stroke 120ms ease, stroke-width 120ms ease;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-trigger .rc-gv-edge-path {
+  stroke: var(--rc-text2);
+}
+
+.ribcage-graph-viewer .rc-gv-edge-sampled .rc-gv-edge-path {
+  stroke: var(--rc-text3);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-tf .rc-gv-edge-path {
+  stroke: var(--rc-tf);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-sink .rc-gv-edge-path {
+  stroke: var(--rc-in);
+  stroke-width: 1.6;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-mux .rc-gv-edge-path {
+  stroke: var(--rc-out);
+  stroke-width: 1.6;
+}
+
+.ribcage-graph-viewer .rc-gv-edge.is-highlighted .rc-gv-edge-path,
+.ribcage-graph-viewer .rc-gv-edge.is-selected .rc-gv-edge-path {
+  stroke: var(--rc-primary);
+  stroke-width: 2.3;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-tf.is-highlighted .rc-gv-edge-path,
+.ribcage-graph-viewer .rc-gv-edge-tf.is-selected .rc-gv-edge-path {
+  stroke: var(--rc-tf);
+  stroke-width: 2.3;
+}
+
+.ribcage-graph-viewer .rc-gv-edge.is-dimmed {
+  opacity: 0.16;
+}
+
+.ribcage-graph-viewer .rc-gv-marker-trigger {
+  fill: var(--rc-text2);
+}
+
+.ribcage-graph-viewer .rc-gv-marker-sampled {
+  fill: var(--rc-text3);
+}
+
+.ribcage-graph-viewer .rc-gv-marker-tf {
+  fill: var(--rc-tf);
+}
+
+.ribcage-graph-viewer .rc-gv-marker-sink {
+  fill: var(--rc-in);
+}
+
+.ribcage-graph-viewer .rc-gv-marker-mux {
+  fill: var(--rc-out);
+}
+
+.ribcage-graph-viewer .rc-gv-marker-highlight {
+  fill: var(--rc-primary);
+}
+
+.ribcage-graph-viewer .rc-gv-edge-label-bg {
+  fill: var(--rc-bg0);
+  stroke: var(--rc-border2);
+  stroke-width: 0.9;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-label-bg.rc-gv-edge-label-tf {
+  fill: var(--rc-tf-tint);
+  stroke: var(--rc-tf);
+}
+
+.ribcage-graph-viewer .rc-gv-edge-label-text {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 8.5px;
+  font-weight: 500;
+  fill: var(--rc-text2);
+  pointer-events: none;
+}
+
+.ribcage-graph-viewer .rc-gv-edge-label-text.rc-gv-edge-label-tf {
+  fill: var(--rc-tf);
+  font-weight: 600;
+}
+
+/* Node cards */
+.ribcage-graph-viewer .rc-gv-node {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.ribcage-graph-viewer .rc-gv-node.is-dimmed {
+  opacity: 0.22;
+}
+
+.ribcage-graph-viewer .rc-gv-node-bg {
+  fill: var(--rc-surface);
+  stroke: var(--rc-border2);
+  stroke-width: 1.25;
+  transition: stroke 120ms ease, stroke-width 120ms ease;
+}
+
+.ribcage-graph-viewer .rc-gv-node:hover .rc-gv-node-bg,
+.ribcage-graph-viewer .rc-gv-node.is-highlighted .rc-gv-node-bg {
+  stroke: var(--rc-border3);
+  stroke-width: 1.4;
+}
+
+.ribcage-graph-viewer .rc-gv-node.is-selected .rc-gv-node-bg {
+  stroke: var(--rc-primary);
+  stroke-width: 1.8;
+}
+
+.ribcage-graph-viewer .rc-gv-node-divider {
+  stroke: var(--rc-border1);
+  stroke-width: 1;
+}
+
+.ribcage-graph-viewer .rc-gv-accent-contract {
+  fill: var(--rc-out);
+}
+
+.ribcage-graph-viewer .rc-gv-accent-rust {
+  fill: var(--rc-primary);
+}
+
+.ribcage-graph-viewer .rc-gv-accent-py {
+  fill: var(--rc-ok);
+}
+
+.ribcage-graph-viewer .rc-gv-accent-op {
+  fill: var(--rc-tf);
+}
+
+.ribcage-graph-viewer .rc-gv-accent-sink {
+  fill: var(--rc-in);
+}
+
+.ribcage-graph-viewer .rc-gv-badge-pill {
+  stroke-width: 0.9;
+}
+
+.ribcage-graph-viewer .rc-gv-pill-contract {
+  fill: var(--rc-out-tint);
+  stroke: color-mix(in srgb, var(--rc-out) 60%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-pill-rust {
+  fill: var(--rc-primary-tint);
+  stroke: color-mix(in srgb, var(--rc-primary) 60%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-pill-py {
+  fill: var(--rc-ok-tint);
+  stroke: color-mix(in srgb, var(--rc-ok) 60%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-pill-op {
+  fill: var(--rc-tf-tint);
+  stroke: color-mix(in srgb, var(--rc-tf) 60%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-pill-sink {
+  fill: var(--rc-in-tint);
+  stroke: color-mix(in srgb, var(--rc-in) 60%, var(--rc-border2));
+}
+
+.ribcage-graph-viewer .rc-gv-badge-text {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.ribcage-graph-viewer .rc-gv-pill-text-contract {
+  fill: var(--rc-out);
+}
+
+.ribcage-graph-viewer .rc-gv-pill-text-rust {
+  fill: var(--rc-primary);
+}
+
+.ribcage-graph-viewer .rc-gv-pill-text-py {
+  fill: var(--rc-ok);
+}
+
+.ribcage-graph-viewer .rc-gv-pill-text-op {
+  fill: var(--rc-tf);
+}
+
+.ribcage-graph-viewer .rc-gv-pill-text-sink {
+  fill: var(--rc-in);
+}
+
+.ribcage-graph-viewer .rc-gv-stateful-pill {
+  fill: var(--rc-bg2);
+  stroke: var(--rc-border2);
+  stroke-width: 0.8;
+}
+
+.ribcage-graph-viewer .rc-gv-stateful-text {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 8.5px;
+  font-weight: 600;
+  fill: var(--rc-text2);
+  pointer-events: none;
+}
+
+.ribcage-graph-viewer .rc-gv-node-title {
+  font-family: var(--rc-font-sans, var(--md-text-font, 'Inter', system-ui, sans-serif));
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--rc-text);
+  pointer-events: none;
+}
+
+.ribcage-graph-viewer .rc-gv-node-subtitle {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 9.5px;
+  fill: var(--rc-text3);
+  pointer-events: none;
+}
+
+/* Ports */
+.ribcage-graph-viewer .rc-gv-port {
+  cursor: pointer;
+}
+
+.ribcage-graph-viewer .rc-gv-port-hit {
+  fill: transparent;
+}
+
+.ribcage-graph-viewer .rc-gv-port-dot {
+  stroke: var(--rc-surface);
+  stroke-width: 1.4;
+}
+
+.ribcage-graph-viewer .rc-gv-port:hover .rc-gv-port-dot,
+.ribcage-graph-viewer .rc-gv-port.is-selected .rc-gv-port-dot {
+  stroke: var(--rc-text);
+  stroke-width: 1.8;
+}
+
+.ribcage-graph-viewer .rc-gv-port-label {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 10px;
+  fill: var(--rc-text2);
+  pointer-events: none;
+}
+
+.ribcage-graph-viewer .rc-gv-port:hover .rc-gv-port-label,
+.ribcage-graph-viewer .rc-gv-port.is-selected .rc-gv-port-label {
+  fill: var(--rc-text);
+  font-weight: 600;
+}
+
+.ribcage-graph-viewer .rc-gv-tf-anchor {
+  fill: var(--rc-tf);
+  stroke: var(--rc-surface);
+  stroke-width: 1.2;
+}
+
+/* Collapsible Inspector Drawer */
+.ribcage-graph-viewer .rc-gv-inspector {
+  width: 292px;
+  max-width: 44%;
+  flex-shrink: 0;
+  background: var(--rc-surface);
+  border-left: 1px solid var(--rc-border1);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  user-select: text;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector[hidden] {
+  display: none;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--rc-bg2);
+  border-bottom: 1px solid var(--rc-border1);
+  flex-shrink: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-kind {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--rc-primary);
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-title {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--rc-text);
+  word-break: break-word;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-close {
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.ribcage-graph-viewer .rc-gv-inspector-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ribcage-graph-viewer .rc-gv-insp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ribcage-graph-viewer .rc-gv-insp-heading {
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--rc-text3);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--rc-border1);
+}
+
+.ribcage-graph-viewer .rc-gv-kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.ribcage-graph-viewer .rc-gv-kv-key {
+  color: var(--rc-text3);
+  flex-shrink: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-kv-val {
+  color: var(--rc-text);
+  text-align: right;
+  word-break: break-word;
+}
+
+.ribcage-graph-viewer .rc-gv-schema-fields {
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--rc-bg0);
+  border: 1px solid var(--rc-border1);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ribcage-graph-viewer .rc-gv-schema-field {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 10px;
+}
+
+.ribcage-graph-viewer .rc-gv-schema-fname {
+  color: var(--rc-text2);
+}
+
+.ribcage-graph-viewer .rc-gv-schema-ftype {
+  color: var(--rc-out);
+}
+
+.ribcage-graph-viewer .rc-gv-insp-port-btn {
+  appearance: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
+  color: var(--rc-text);
+  font-family: var(--rc-font-mono, var(--md-code-font, 'JetBrains Mono', ui-monospace, monospace));
+  font-size: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ribcage-graph-viewer .rc-gv-insp-port-btn:hover {
+  border-color: var(--rc-border3);
+  background: var(--rc-bg2);
+}
+
+.ribcage-graph-viewer .rc-gv-insp-port-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--rc-text);
+}
+
+.ribcage-graph-viewer .rc-gv-insp-swatch {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+}
+
+.ribcage-graph-viewer .rc-gv-insp-port-type {
+  color: var(--rc-text3);
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 620px) {
+  .ribcage-graph-viewer .rc-gv-body {
+    flex-direction: column;
+  }
+
+  .ribcage-graph-viewer .rc-gv-inspector {
+    width: 100%;
+    max-width: 100%;
+    max-height: 45%;
+    border-left: none;
+    border-top: 1px solid var(--rc-border1);
+  }
 }

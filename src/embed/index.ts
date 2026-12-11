@@ -46,6 +46,29 @@ import {
   type RibcageTerminalOptions,
   type TerminalThemeSetting,
 } from './TerminalEmbed';
+import {
+  RibcageGraphViewer,
+  parseGraphDirection,
+  parseGraphThemePreference,
+  type GraphSelection,
+  type GraphThemePreference,
+  type RibcageGraphViewerOptions,
+} from './GraphViewerEmbed';
+import {
+  GraphSpecParseError,
+  formatSchemaFields,
+  formatSchemaShort,
+  layoutGraph,
+  parseGraphSpecJson,
+  type GraphDirection,
+  type GraphEdge,
+  type GraphLayout,
+  type GraphLayoutOptions,
+  type GraphPort,
+  type GraphRenderNode,
+  type GraphSpecV1,
+  type ParsedGraph,
+} from '../graph';
 import { parseRigRenderStyle, type RigRenderStyle } from '../viewer/lineArt';
 import {
   computeFrameTransformsThree,
@@ -59,9 +82,32 @@ import {
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
 import '../styles/widgets.css';
 
-export type MountedWidgetInstance = RibcageRigViewer | RibcageTerminal;
+export type MountedWidgetInstance = RibcageRigViewer | RibcageTerminal | RibcageGraphViewer;
 
 const mountedInstances = new WeakMap<HTMLElement, MountedWidgetInstance>();
+
+function mountGraphViewerElement(el: HTMLElement): RibcageGraphViewer {
+  const existing = mountedInstances.get(el);
+  if (existing instanceof RibcageGraphViewer) return existing;
+  const opts: RibcageGraphViewerOptions = {};
+  const src = el.getAttribute('data-src')?.trim();
+  if (src) opts.src = src;
+  const theme = parseGraphThemePreference(el.getAttribute('data-theme'));
+  if (theme) opts.theme = theme;
+  const direction = parseGraphDirection(el.getAttribute('data-direction'));
+  if (direction) opts.direction = direction;
+  const title = el.getAttribute('data-title')?.trim();
+  if (title) opts.title = title;
+  const height = el.getAttribute('data-height')?.trim();
+  if (height) opts.height = height;
+  const compact = parseBoolAttribute(el.getAttribute('data-compact'));
+  if (compact !== undefined) opts.compact = compact;
+  const tf = parseBoolAttribute(el.getAttribute('data-tf'));
+  if (tf !== undefined) opts.tf = tf;
+  const instance = new RibcageGraphViewer(el, opts);
+  mountedInstances.set(el, instance);
+  return instance;
+}
 
 function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   const existing = mountedInstances.get(el);
@@ -246,6 +292,12 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
       !isWidgetMounted(root)
     ) {
       mounted.push(mountTerminalElement(root));
+    } else if (
+      root.matches('.ribcage-graph-viewer') &&
+      !mountedInstances.has(root) &&
+      !isWidgetMounted(root)
+    ) {
+      mounted.push(mountGraphViewerElement(root));
     }
   }
 
@@ -258,6 +310,12 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
   root.querySelectorAll<HTMLElement>('.ribcage-terminal').forEach((el) => {
     if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
       mounted.push(mountTerminalElement(el));
+    }
+  });
+
+  root.querySelectorAll<HTMLElement>('.ribcage-graph-viewer').forEach((el) => {
+    if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
+      mounted.push(mountGraphViewerElement(el));
     }
   });
 
@@ -318,7 +376,7 @@ export function startAutoMount(): void {
           if (node instanceof HTMLElement) {
             unmount(node);
             node
-              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-terminal')
+              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-terminal, .ribcage-graph-viewer')
               .forEach((child) => unmount(child));
           }
         }
@@ -337,6 +395,7 @@ export function startAutoMount(): void {
 export const RibcageWidgets = {
   RibcageRigViewer,
   RibcageTerminal,
+  RibcageGraphViewer,
   parseAnsiSgr,
   stripAnsi,
   ansi256ToColor,
@@ -349,6 +408,11 @@ export const RibcageWidgets = {
   loadRigSpec,
   parseRigSpecJson,
   validateRigSpec,
+  parseGraphSpecJson,
+  layoutGraph,
+  formatSchemaShort,
+  formatSchemaFields,
+  GraphSpecParseError,
   DATA_PALETTE_SIZE,
   fnv1a32,
   getDataPalette,
@@ -369,6 +433,17 @@ export const RibcageWidgets = {
 export type {
   RibcageRigViewerOptions,
   RibcageRigViewerChromeOptions,
+  RibcageGraphViewerOptions,
+  GraphSelection,
+  GraphThemePreference,
+  GraphDirection,
+  GraphSpecV1,
+  ParsedGraph,
+  GraphRenderNode,
+  GraphPort,
+  GraphEdge,
+  GraphLayout,
+  GraphLayoutOptions,
   WheelZoomMode,
   RigRenderStyle,
   CameraProjectionMode,
@@ -387,6 +462,7 @@ export type {
 export {
   RibcageRigViewer,
   RibcageTerminal,
+  RibcageGraphViewer,
   parseAnsiSgr,
   stripAnsi,
   ansi256ToColor,
@@ -399,6 +475,13 @@ export {
   parseCameraProjectionMode,
   parseCameraView,
   parseDriverEnvsAttribute,
+  parseGraphDirection,
+  parseGraphThemePreference,
+  parseGraphSpecJson,
+  layoutGraph,
+  formatSchemaShort,
+  formatSchemaFields,
+  GraphSpecParseError,
   DATA_PALETTE_SIZE,
   fnv1a32,
   getDataPalette,
