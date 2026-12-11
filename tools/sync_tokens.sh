@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RIBCAGE_DIR="${RIBCAGE_DIR:-/home/lesh/coding/ribcage}"
+RIBCAGE_DIR="${RIBCAGE_DIR:-$(cd "$ROOT_DIR/.." && pwd)/ribcage}"
 
 SRC_TOKENS="$RIBCAGE_DIR/design/tokens.json"
 DST_TOKENS="$ROOT_DIR/src/shared/tokens.json"

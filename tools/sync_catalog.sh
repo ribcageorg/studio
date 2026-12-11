@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RIBCAGE_DIR="${RIBCAGE_DIR:-/home/lesh/coding/ribcage}"
+RIBCAGE_DIR="${RIBCAGE_DIR:-$(cd "$ROOT_DIR/.." && pwd)/ribcage}"
 
 PYTHON_BIN="${PYTHON_BIN:-$RIBCAGE_DIR/.venv/bin/python}"
 EXPORTER="$RIBCAGE_DIR/tools/export_studio_catalog.py"
@@ -24,7 +24,7 @@ fi
 mkdir -p "$ROOT_DIR/public/catalog" "$ROOT_DIR/schemas"
 
 echo "Syncing canonical design tokens..."
-"$ROOT_DIR/tools/sync_tokens.sh"
+RIBCAGE_DIR="$RIBCAGE_DIR" "$ROOT_DIR/tools/sync_tokens.sh"
 
 echo "Copying rig.spec.v1 schema..."
 cp "$SCHEMA_SRC" "$ROOT_DIR/schemas/rig.spec.v1.schema.json"
