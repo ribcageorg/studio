@@ -28,6 +28,16 @@
         "package://go2_description/dae/foot.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/foot.dae",
         "package://go2_description/dae/thigh_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh_mirror.dae",
         "package://go2_description/dae/calf_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf_mirror.dae"
+      },
+      "python_attr": "go2",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/go2_description",
+        "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
       }
     },
     {
@@ -57,6 +67,16 @@
         "package://go2_description/dae/foot.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/foot.dae",
         "package://go2_description/dae/thigh_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh_mirror.dae",
         "package://go2_description/dae/calf_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf_mirror.dae"
+      },
+      "python_attr": "go2",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/go2_description",
+        "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
       }
     },
     {
@@ -111,6 +131,16 @@
         "package://go2_description/dae/foot.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/foot.dae",
         "package://go2_description/dae/thigh_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh_mirror.dae",
         "package://go2_description/dae/calf_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf_mirror.dae"
+      },
+      "python_attr": "go2",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/go2_description",
+        "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
       }
     },
     {
@@ -142,6 +172,16 @@
         "package://piper_description/meshes/gripper_base.STL": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/meshes/gripper_base.STL",
         "package://piper_description/meshes/link7.STL": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/meshes/link7.STL",
         "package://piper_description/meshes/link8.STL": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/meshes/link8.STL"
+      },
+      "python_attr": "piper",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "agilexrobotics/Piper_ros",
+        "commit": "ac41fcbcdda598f01b51cf6175ed9a24d0dacadc",
+        "package_dir": "src/piper_description",
+        "urdf_path": "src/piper_description/urdf/piper_description.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc",
+        "urdf_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/urdf/piper_description.urdf"
       }
     },
     {
@@ -182,6 +222,16 @@
         "package://example-robot-data/robots/panda_description/meshes/visual/hand.dae": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/meshes/visual/hand.dae",
         "package://example-robot-data/robots/panda_description/meshes/collision/hand.stl": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/meshes/collision/hand.stl",
         "package://example-robot-data/robots/panda_description/meshes/visual/finger.dae": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/meshes/visual/finger.dae"
+      },
+      "python_attr": "panda",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/panda_description",
+        "urdf_path": "robots/panda_description/urdf/panda.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/urdf/panda.urdf"
       }
     },
     {
@@ -230,6 +280,16 @@
         "package://z1_description/meshes/visual/z1_Link04.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link04.dae",
         "package://z1_description/meshes/visual/z1_Link05.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link05.dae",
         "package://z1_description/meshes/visual/z1_Link06.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link06.dae"
+      },
+      "python_attr": "z1",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/z1_description",
+        "urdf_path": "robots/z1_description/xacro/z1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/xacro/z1.urdf"
       }
     },
     {
@@ -263,6 +323,16 @@
         "package://robotiq_arg85_description/meshes/inner_knuckle_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_knuckle_coarse.STL",
         "package://robotiq_arg85_description/meshes/inner_finger_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_fine.STL",
         "package://robotiq_arg85_description/meshes/inner_finger_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_coarse.STL"
+      },
+      "python_attr": "robotiq_2f85",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "a-price/robotiq_arg85_description",
+        "commit": "a65190bdbb0666609fe7e8c3bb17341e09e81625",
+        "package_dir": "",
+        "urdf_path": "robots/robotiq_arg85_description.URDF",
+        "raw_base_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625",
+        "urdf_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/robots/robotiq_arg85_description.URDF"
       }
     },
     {
@@ -320,6 +390,16 @@
         "meshes/right_wrist_pitch_link.STL": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/meshes/right_wrist_pitch_link.STL",
         "meshes/right_wrist_yaw_link.STL": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/meshes/right_wrist_yaw_link.STL",
         "meshes/right_rubber_hand.STL": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/meshes/right_rubber_hand.STL"
+      },
+      "python_attr": "g1",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/g1_description",
+        "urdf_path": "robots/g1_description/g1_29dof.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/g1_29dof.urdf"
       }
     },
     {
@@ -354,6 +434,16 @@
         "assets/Fixed_Jaw.stl": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/assets/Fixed_Jaw.stl",
         "assets/Fixed_Jaw_Motor.stl": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/assets/Fixed_Jaw_Motor.stl",
         "assets/Moving_Jaw.stl": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/assets/Moving_Jaw.stl"
+      },
+      "python_attr": "so_arm100",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "TheRobotStudio/SO-ARM100",
+        "commit": "63eede5a636e548eb8f2854e558bd343c21db9f7",
+        "package_dir": "Simulation/SO100",
+        "urdf_path": "Simulation/SO100/so100.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7",
+        "urdf_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/so100.urdf"
       }
     },
     {
@@ -377,6 +467,16 @@
       "urdf": "urdf/cf2.urdf",
       "urdf_meshes": {
         "./cf2.dae": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2.dae"
+      },
+      "python_attr": "cf2",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "utiasDSL/gym-pybullet-drones",
+        "commit": "2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f",
+        "package_dir": "gym_pybullet_drones/assets",
+        "urdf_path": "gym_pybullet_drones/assets/cf2p.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f",
+        "urdf_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2p.urdf"
       }
     },
     {
@@ -443,6 +543,3117 @@
       "urdf": "urdf/go2_compute.urdf",
       "urdf_meshes": {
         "meshes/go2_compute.glb": "urdf_meshes/go2_compute/meshes/go2_compute.glb"
+      }
+    },
+    {
+      "id": "robot_a1",
+      "title": "UNITREE Robotics A1",
+      "category": "quadruped",
+      "description": "UNITREE Robotics A1 (12 DoF) from ribcage.robots.a1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "a1",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/a1_description/urdf/a1.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/a1_description",
+        "urdf_path": "robots/a1_description/urdf/a1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/a1_description/urdf/a1.urdf"
+      }
+    },
+    {
+      "id": "robot_ability_hand",
+      "title": "PSYONIC, Inc. Ability Hand",
+      "category": "hand",
+      "description": "PSYONIC, Inc. Ability Hand from ribcage.robots.ability_hand.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "PSYONIC, Inc.",
+      "dof": null,
+      "tags": [
+        "end_effector"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "ability_hand",
+      "urdf": "https://raw.githubusercontent.com/psyonicinc/ability-hand-api/89407424edfc22faceaedcd7c3ea2b7947cbbb2c/URDF/ability_hand_left_large.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "psyonicinc/ability-hand-api",
+        "commit": "89407424edfc22faceaedcd7c3ea2b7947cbbb2c",
+        "package_dir": "URDF",
+        "urdf_path": "URDF/ability_hand_left_large.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/psyonicinc/ability-hand-api/89407424edfc22faceaedcd7c3ea2b7947cbbb2c",
+        "urdf_url": "https://raw.githubusercontent.com/psyonicinc/ability-hand-api/89407424edfc22faceaedcd7c3ea2b7947cbbb2c/URDF/ability_hand_left_large.urdf"
+      }
+    },
+    {
+      "id": "robot_aero_hand_open",
+      "title": "TetherIA Aero Hand Open",
+      "category": "hand",
+      "description": "TetherIA Aero Hand Open from ribcage.robots.aero_hand_open.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "TetherIA",
+      "dof": null,
+      "tags": [
+        "end_effector"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "aero_hand_open",
+      "urdf": "https://raw.githubusercontent.com/TetherIA/aero-hand-open/ad7d4fc4078ceedfeefbf27aa5f058b622e18521/ros2/src/aero_hand_open_description/urdf/aero_hand_open_left.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "TetherIA/aero-hand-open",
+        "commit": "ad7d4fc4078ceedfeefbf27aa5f058b622e18521",
+        "package_dir": "ros2/src/aero_hand_open_description",
+        "urdf_path": "ros2/src/aero_hand_open_description/urdf/aero_hand_open_left.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/TetherIA/aero-hand-open/ad7d4fc4078ceedfeefbf27aa5f058b622e18521",
+        "urdf_url": "https://raw.githubusercontent.com/TetherIA/aero-hand-open/ad7d4fc4078ceedfeefbf27aa5f058b622e18521/ros2/src/aero_hand_open_description/urdf/aero_hand_open_left.urdf"
+      }
+    },
+    {
+      "id": "robot_aliengo",
+      "title": "UNITREE Robotics Aliengo",
+      "category": "quadruped",
+      "description": "UNITREE Robotics Aliengo (12 DoF) from ribcage.robots.aliengo.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "aliengo",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/aliengo_description/urdf/aliengo.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/aliengo_description",
+        "urdf_path": "robots/aliengo_description/urdf/aliengo.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/aliengo_description/urdf/aliengo.urdf"
+      }
+    },
+    {
+      "id": "robot_allegro_hand",
+      "title": "Wonik Robotics Allegro Hand",
+      "category": "hand",
+      "description": "Wonik Robotics Allegro Hand from ribcage.robots.allegro_hand.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Wonik Robotics",
+      "dof": null,
+      "tags": [
+        "end_effector"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "allegro_hand",
+      "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/allegro_hand_description/urdf/allegro_hand_description_left.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "RobotLocomotion/drake",
+        "commit": "7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "package_dir": "manipulation/models/allegro_hand_description",
+        "urdf_path": "manipulation/models/allegro_hand_description/urdf/allegro_hand_description_left.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "urdf_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/allegro_hand_description/urdf/allegro_hand_description_left.urdf"
+      }
+    },
+    {
+      "id": "robot_anymal_b",
+      "title": "ANYbotics ANYmal B",
+      "category": "quadruped",
+      "description": "ANYbotics ANYmal B (12 DoF) from ribcage.robots.anymal_b.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ANYbotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "anymal_b",
+      "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_b_simple_description/988b5df22b84761bdf08111b1c2ccc883793f456/urdf/anymal.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ANYbotics/anymal_b_simple_description",
+        "commit": "988b5df22b84761bdf08111b1c2ccc883793f456",
+        "package_dir": "",
+        "urdf_path": "urdf/anymal.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ANYbotics/anymal_b_simple_description/988b5df22b84761bdf08111b1c2ccc883793f456",
+        "urdf_url": "https://raw.githubusercontent.com/ANYbotics/anymal_b_simple_description/988b5df22b84761bdf08111b1c2ccc883793f456/urdf/anymal.urdf"
+      }
+    },
+    {
+      "id": "robot_anymal_c",
+      "title": "ANYbotics ANYmal C",
+      "category": "quadruped",
+      "description": "ANYbotics ANYmal C (12 DoF) from ribcage.robots.anymal_c.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ANYbotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "anymal_c",
+      "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_c_simple_description/f160b8f7fed840c47a6febe8e2bc78b32bf43a68/urdf/anymal.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ANYbotics/anymal_c_simple_description",
+        "commit": "f160b8f7fed840c47a6febe8e2bc78b32bf43a68",
+        "package_dir": "",
+        "urdf_path": "urdf/anymal.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ANYbotics/anymal_c_simple_description/f160b8f7fed840c47a6febe8e2bc78b32bf43a68",
+        "urdf_url": "https://raw.githubusercontent.com/ANYbotics/anymal_c_simple_description/f160b8f7fed840c47a6febe8e2bc78b32bf43a68/urdf/anymal.urdf"
+      }
+    },
+    {
+      "id": "robot_anymal_d",
+      "title": "ANYbotics ANYmal D",
+      "category": "quadruped",
+      "description": "ANYbotics ANYmal D (12 DoF) from ribcage.robots.anymal_d.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ANYbotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "anymal_d",
+      "urdf": "https://raw.githubusercontent.com/ANYbotics/anymal_d_simple_description/6adc14720aab583613975e5a9d6d4fa3cfcdd081/urdf/anymal.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ANYbotics/anymal_d_simple_description",
+        "commit": "6adc14720aab583613975e5a9d6d4fa3cfcdd081",
+        "package_dir": "",
+        "urdf_path": "urdf/anymal.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ANYbotics/anymal_d_simple_description/6adc14720aab583613975e5a9d6d4fa3cfcdd081",
+        "urdf_url": "https://raw.githubusercontent.com/ANYbotics/anymal_d_simple_description/6adc14720aab583613975e5a9d6d4fa3cfcdd081/urdf/anymal.urdf"
+      }
+    },
+    {
+      "id": "robot_atlas_drc",
+      "title": "Boston Dynamics Atlas DRC (v3)",
+      "category": "humanoid",
+      "description": "Boston Dynamics Atlas DRC (v3) from ribcage.robots.atlas_drc.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Boston Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "atlas_drc",
+      "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/examples/atlas/urdf/atlas_convex_hull.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "RobotLocomotion/drake",
+        "commit": "7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "package_dir": "examples/atlas",
+        "urdf_path": "examples/atlas/urdf/atlas_convex_hull.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "urdf_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/examples/atlas/urdf/atlas_convex_hull.urdf"
+      }
+    },
+    {
+      "id": "robot_atlas_v4",
+      "title": "Boston Dynamics Atlas v4",
+      "category": "humanoid",
+      "description": "Boston Dynamics Atlas v4 from ribcage.robots.atlas_v4.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Boston Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "atlas_v4",
+      "urdf": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/atlas_description/urdf/atlas_v4_with_multisense.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "openai/roboschool",
+        "commit": "1.0.49",
+        "package_dir": "roboschool/models_robot/atlas_description",
+        "urdf_path": "roboschool/models_robot/atlas_description/urdf/atlas_v4_with_multisense.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/openai/roboschool/1.0.49",
+        "urdf_url": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/atlas_description/urdf/atlas_v4_with_multisense.urdf"
+      }
+    },
+    {
+      "id": "robot_b1",
+      "title": "UNITREE Robotics B1",
+      "category": "quadruped",
+      "description": "UNITREE Robotics B1 (12 DoF) from ribcage.robots.b1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "b1",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b1_description/xacro/b1.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/b1_description",
+        "urdf_path": "robots/b1_description/xacro/b1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b1_description/xacro/b1.urdf"
+      }
+    },
+    {
+      "id": "robot_b2",
+      "title": "UNITREE Robotics B2",
+      "category": "quadruped",
+      "description": "UNITREE Robotics B2 (12 DoF) from ribcage.robots.b2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "b2",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b2_description/urdf/b2_description.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/b2_description",
+        "urdf_path": "robots/b2_description/urdf/b2_description.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/b2_description/urdf/b2_description.urdf"
+      }
+    },
+    {
+      "id": "robot_bambot",
+      "title": "Tim Qian BamBot",
+      "category": "mobile",
+      "description": "Tim Qian BamBot from ribcage.robots.bambot.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Tim Qian",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "bambot",
+      "urdf": "https://raw.githubusercontent.com/timqian/bambot/04d902653794f9f72eeabb09ec90a9af8e397c5b/website/public/URDF/bambot_v0.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "timqian/bambot",
+        "commit": "04d902653794f9f72eeabb09ec90a9af8e397c5b",
+        "package_dir": "website/public/URDF",
+        "urdf_path": "website/public/URDF/bambot_v0.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/timqian/bambot/04d902653794f9f72eeabb09ec90a9af8e397c5b",
+        "urdf_url": "https://raw.githubusercontent.com/timqian/bambot/04d902653794f9f72eeabb09ec90a9af8e397c5b/website/public/URDF/bambot_v0.urdf"
+      }
+    },
+    {
+      "id": "robot_barrett_hand",
+      "title": "Barrett Technology BarrettHand",
+      "category": "hand",
+      "description": "Barrett Technology BarrettHand from ribcage.robots.barrett_hand.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Barrett Technology",
+      "dof": null,
+      "tags": [
+        "end_effector"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "barrett_hand",
+      "urdf": "https://raw.githubusercontent.com/jhu-lcsr-attic/bhand_model/937f4186d6458bd682a7dae825fb6f4efe56ec69/robots/bhand_model.URDF",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "jhu-lcsr-attic/bhand_model",
+        "commit": "937f4186d6458bd682a7dae825fb6f4efe56ec69",
+        "package_dir": "",
+        "urdf_path": "robots/bhand_model.URDF",
+        "raw_base_url": "https://raw.githubusercontent.com/jhu-lcsr-attic/bhand_model/937f4186d6458bd682a7dae825fb6f4efe56ec69",
+        "urdf_url": "https://raw.githubusercontent.com/jhu-lcsr-attic/bhand_model/937f4186d6458bd682a7dae825fb6f4efe56ec69/robots/bhand_model.URDF"
+      }
+    },
+    {
+      "id": "robot_baxter",
+      "title": "Rethink Robotics Baxter",
+      "category": "arm",
+      "description": "Rethink Robotics Baxter (15 DoF) from ribcage.robots.baxter.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Rethink Robotics",
+      "dof": 15,
+      "tags": [
+        "dual_arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "baxter",
+      "urdf": "https://raw.githubusercontent.com/RethinkRobotics/baxter_common/6c4b0f375fe4e356a3b12df26ef7c0d5e58df86e/baxter_description/urdf/baxter.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "RethinkRobotics/baxter_common",
+        "commit": "6c4b0f375fe4e356a3b12df26ef7c0d5e58df86e",
+        "package_dir": "baxter_description",
+        "urdf_path": "baxter_description/urdf/baxter.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/RethinkRobotics/baxter_common/6c4b0f375fe4e356a3b12df26ef7c0d5e58df86e",
+        "urdf_url": "https://raw.githubusercontent.com/RethinkRobotics/baxter_common/6c4b0f375fe4e356a3b12df26ef7c0d5e58df86e/baxter_description/urdf/baxter.urdf"
+      }
+    },
+    {
+      "id": "robot_berkeley_humanoid",
+      "title": "Hybrid Robotics Berkeley Humanoid",
+      "category": "humanoid",
+      "description": "Hybrid Robotics Berkeley Humanoid from ribcage.robots.berkeley_humanoid.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Hybrid Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "berkeley_humanoid",
+      "urdf": "https://raw.githubusercontent.com/HybridRobotics/berkeley_humanoid_description/d0d13d3f81d795480e25ed1910eaf83d5f0a1d0b/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "HybridRobotics/berkeley_humanoid_description",
+        "commit": "d0d13d3f81d795480e25ed1910eaf83d5f0a1d0b",
+        "package_dir": "",
+        "urdf_path": "urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/HybridRobotics/berkeley_humanoid_description/d0d13d3f81d795480e25ed1910eaf83d5f0a1d0b",
+        "urdf_url": "https://raw.githubusercontent.com/HybridRobotics/berkeley_humanoid_description/d0d13d3f81d795480e25ed1910eaf83d5f0a1d0b/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_big_yam",
+      "title": "I2RT Robotics Big YAM",
+      "category": "arm",
+      "description": "I2RT Robotics Big YAM from ribcage.robots.big_yam.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "I2RT Robotics",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "big_yam",
+      "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/big_yam/v1/big_yam.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "i2rt-robotics/i2rt",
+        "commit": "120c3c81400171174604e503943f8d1ebc891058",
+        "package_dir": "i2rt/robot_models/arm/big_yam/v1",
+        "urdf_path": "i2rt/robot_models/arm/big_yam/v1/big_yam.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058",
+        "urdf_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/big_yam/v1/big_yam.urdf"
+      }
+    },
+    {
+      "id": "robot_bolt",
+      "title": "ODRI Bolt",
+      "category": "humanoid",
+      "description": "ODRI Bolt (6 DoF) from ribcage.robots.bolt.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ODRI",
+      "dof": 6,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "bolt",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/bolt_description/robots/bolt.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/bolt_description",
+        "urdf_path": "robots/bolt_description/robots/bolt.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/bolt_description/robots/bolt.urdf"
+      }
+    },
+    {
+      "id": "robot_booster_t1",
+      "title": "Booster Robotics Booster T1",
+      "category": "humanoid",
+      "description": "Booster Robotics Booster T1 from ribcage.robots.booster_t1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Booster Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "booster_t1",
+      "urdf": "https://raw.githubusercontent.com/BoosterRobotics/booster_gym/687a33d08b08875fe45dc8d91b54db83766df8b9/resources/T1/T1_serial.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "BoosterRobotics/booster_gym",
+        "commit": "687a33d08b08875fe45dc8d91b54db83766df8b9",
+        "package_dir": "resources/T1",
+        "urdf_path": "resources/T1/T1_serial.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/BoosterRobotics/booster_gym/687a33d08b08875fe45dc8d91b54db83766df8b9",
+        "urdf_url": "https://raw.githubusercontent.com/BoosterRobotics/booster_gym/687a33d08b08875fe45dc8d91b54db83766df8b9/resources/T1/T1_serial.urdf"
+      }
+    },
+    {
+      "id": "robot_cassie",
+      "title": "Agility Robotics Cassie",
+      "category": "humanoid",
+      "description": "Agility Robotics Cassie (16 DoF) from ribcage.robots.cassie.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Agility Robotics",
+      "dof": 16,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "cassie",
+      "urdf": "https://raw.githubusercontent.com/robot-descriptions/cassie_description/81a2d8bbd77201cc974afb127adda4e2857a6dbf/urdf/cassie_v4.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robot-descriptions/cassie_description",
+        "commit": "81a2d8bbd77201cc974afb127adda4e2857a6dbf",
+        "package_dir": "",
+        "urdf_path": "urdf/cassie_v4.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robot-descriptions/cassie_description/81a2d8bbd77201cc974afb127adda4e2857a6dbf",
+        "urdf_url": "https://raw.githubusercontent.com/robot-descriptions/cassie_description/81a2d8bbd77201cc974afb127adda4e2857a6dbf/urdf/cassie_v4.urdf"
+      }
+    },
+    {
+      "id": "robot_cookie",
+      "title": "Upkie Project Cookie",
+      "category": "humanoid",
+      "description": "Upkie Project Cookie (6 DoF) from ribcage.robots.cookie.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Upkie Project",
+      "dof": 6,
+      "tags": [
+        "biped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "cookie",
+      "urdf": "https://codeberg.org/upkie/cookie_description/raw/commit/564352e35a0aba0d5e239d4341b851231175dbdc/urdf/cookie.urdf",
+      "urdf_source": {
+        "host": "codeberg.org",
+        "repo": "upkie/cookie_description",
+        "commit": "564352e35a0aba0d5e239d4341b851231175dbdc",
+        "package_dir": "",
+        "urdf_path": "urdf/cookie.urdf",
+        "raw_base_url": "https://codeberg.org/upkie/cookie_description/raw/commit/564352e35a0aba0d5e239d4341b851231175dbdc",
+        "urdf_url": "https://codeberg.org/upkie/cookie_description/raw/commit/564352e35a0aba0d5e239d4341b851231175dbdc/urdf/cookie.urdf"
+      }
+    },
+    {
+      "id": "robot_double_pendulum",
+      "title": "Double Pendulum",
+      "category": "mobile",
+      "description": "Double Pendulum (2 DoF) from ribcage.robots.double_pendulum.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": null,
+      "dof": 2,
+      "tags": [
+        "educational"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "double_pendulum",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/double_pendulum_description/urdf/double_pendulum.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/double_pendulum_description",
+        "urdf_path": "robots/double_pendulum_description/urdf/double_pendulum.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/double_pendulum_description/urdf/double_pendulum.urdf"
+      }
+    },
+    {
+      "id": "robot_draco3",
+      "title": "Apptronik Draco3",
+      "category": "humanoid",
+      "description": "Apptronik Draco3 from ribcage.robots.draco3.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Apptronik",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "draco3",
+      "urdf": "https://raw.githubusercontent.com/shbang91/draco3_description/5afd19733d7b3e9f1135ba93e0aad90ed1a24cc7/urdf/draco3.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "shbang91/draco3_description",
+        "commit": "5afd19733d7b3e9f1135ba93e0aad90ed1a24cc7",
+        "package_dir": "",
+        "urdf_path": "urdf/draco3.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/shbang91/draco3_description/5afd19733d7b3e9f1135ba93e0aad90ed1a24cc7",
+        "urdf_url": "https://raw.githubusercontent.com/shbang91/draco3_description/5afd19733d7b3e9f1135ba93e0aad90ed1a24cc7/urdf/draco3.urdf"
+      }
+    },
+    {
+      "id": "robot_edo",
+      "title": "Comau e.DO",
+      "category": "arm",
+      "description": "Comau e.DO from ribcage.robots.edo.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Comau",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "edo",
+      "urdf": "https://raw.githubusercontent.com/ianathompson/eDO_description/17b3f92f834746106d6a4befaab8eeab3ac248e6/robots/edo_sim.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ianathompson/eDO_description",
+        "commit": "17b3f92f834746106d6a4befaab8eeab3ac248e6",
+        "package_dir": "",
+        "urdf_path": "robots/edo_sim.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ianathompson/eDO_description/17b3f92f834746106d6a4befaab8eeab3ac248e6",
+        "urdf_url": "https://raw.githubusercontent.com/ianathompson/eDO_description/17b3f92f834746106d6a4befaab8eeab3ac248e6/robots/edo_sim.urdf"
+      }
+    },
+    {
+      "id": "robot_elf2",
+      "title": "BXI Robotics Elf2",
+      "category": "humanoid",
+      "description": "BXI Robotics Elf2 from ribcage.robots.elf2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "BXI Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "elf2",
+      "urdf": "https://raw.githubusercontent.com/bxirobotics/robot_models/eabe24ce937f8e633077a163b883e92e8996c36e/elf2_dof25/urdf/elf2_dof25.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "bxirobotics/robot_models",
+        "commit": "eabe24ce937f8e633077a163b883e92e8996c36e",
+        "package_dir": "elf2_dof25/urdf",
+        "urdf_path": "elf2_dof25/urdf/elf2_dof25.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/bxirobotics/robot_models/eabe24ce937f8e633077a163b883e92e8996c36e",
+        "urdf_url": "https://raw.githubusercontent.com/bxirobotics/robot_models/eabe24ce937f8e633077a163b883e92e8996c36e/elf2_dof25/urdf/elf2_dof25.urdf"
+      }
+    },
+    {
+      "id": "robot_ergocub",
+      "title": "IIT ergoCub",
+      "category": "humanoid",
+      "description": "IIT ergoCub from ribcage.robots.ergocub.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "IIT",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "ergocub",
+      "urdf": "https://raw.githubusercontent.com/icub-tech-iit/ergocub-software/v0.7.7/urdf/ergoCub/robots/ergoCubSN002/model.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "icub-tech-iit/ergocub-software",
+        "commit": "v0.7.7",
+        "package_dir": "urdf/ergoCub",
+        "urdf_path": "urdf/ergoCub/robots/ergoCubSN002/model.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/icub-tech-iit/ergocub-software/v0.7.7",
+        "urdf_url": "https://raw.githubusercontent.com/icub-tech-iit/ergocub-software/v0.7.7/urdf/ergoCub/robots/ergoCubSN002/model.urdf"
+      }
+    },
+    {
+      "id": "robot_eve_r3",
+      "title": "Halodi Eve R3",
+      "category": "mobile",
+      "description": "Halodi Eve R3 from ribcage.robots.eve_r3.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Halodi",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "eve_r3",
+      "urdf": "https://raw.githubusercontent.com/robot-descriptions/halodi-robot-models/5d1d5eb3c15c9979f94b9611142158b9d80127ba/eve_r3_description/urdf/eve_r3.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robot-descriptions/halodi-robot-models",
+        "commit": "5d1d5eb3c15c9979f94b9611142158b9d80127ba",
+        "package_dir": "eve_r3_description",
+        "urdf_path": "eve_r3_description/urdf/eve_r3.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robot-descriptions/halodi-robot-models/5d1d5eb3c15c9979f94b9611142158b9d80127ba",
+        "urdf_url": "https://raw.githubusercontent.com/robot-descriptions/halodi-robot-models/5d1d5eb3c15c9979f94b9611142158b9d80127ba/eve_r3_description/urdf/eve_r3.urdf"
+      }
+    },
+    {
+      "id": "robot_fanuc_m710ic",
+      "title": "Fanuc M-710iC",
+      "category": "arm",
+      "description": "Fanuc M-710iC from ribcage.robots.fanuc_m710ic.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Fanuc",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "fanuc_m710ic",
+      "urdf": "https://raw.githubusercontent.com/robot-descriptions/fanuc_m710ic_description/d12af44559cd7e46f7afd513237f159f82f8402e/urdf/m710ic70.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robot-descriptions/fanuc_m710ic_description",
+        "commit": "d12af44559cd7e46f7afd513237f159f82f8402e",
+        "package_dir": "",
+        "urdf_path": "urdf/m710ic70.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robot-descriptions/fanuc_m710ic_description/d12af44559cd7e46f7afd513237f159f82f8402e",
+        "urdf_url": "https://raw.githubusercontent.com/robot-descriptions/fanuc_m710ic_description/d12af44559cd7e46f7afd513237f159f82f8402e/urdf/m710ic70.urdf"
+      }
+    },
+    {
+      "id": "robot_fetch",
+      "title": "Fetch Robotics Fetch",
+      "category": "mobile",
+      "description": "Fetch Robotics Fetch from ribcage.robots.fetch.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Fetch Robotics",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "fetch",
+      "urdf": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/fetch_description/robots/fetch.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "openai/roboschool",
+        "commit": "1.0.49",
+        "package_dir": "roboschool/models_robot/fetch_description",
+        "urdf_path": "roboschool/models_robot/fetch_description/robots/fetch.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/openai/roboschool/1.0.49",
+        "urdf_url": "https://raw.githubusercontent.com/openai/roboschool/1.0.49/roboschool/models_robot/fetch_description/robots/fetch.urdf"
+      }
+    },
+    {
+      "id": "robot_finger_edu",
+      "title": "FingerEdu",
+      "category": "mobile",
+      "description": "FingerEdu (3 DoF) from ribcage.robots.finger_edu.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": null,
+      "dof": 3,
+      "tags": [
+        "educational"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "finger_edu",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/finger_edu_description/robots/finger_edu.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/finger_edu_description",
+        "urdf_path": "robots/finger_edu_description/robots/finger_edu.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/finger_edu_description/robots/finger_edu.urdf"
+      }
+    },
+    {
+      "id": "robot_gen2",
+      "title": "Kinova Gen2",
+      "category": "arm",
+      "description": "Kinova Gen2 from ribcage.robots.gen2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Kinova",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "gen2",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/kinova_description/robots/kinova.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/kinova_description",
+        "urdf_path": "robots/kinova_description/robots/kinova.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/kinova_description/robots/kinova.urdf"
+      }
+    },
+    {
+      "id": "robot_gene01",
+      "title": "Generative Bionics GENE.01",
+      "category": "humanoid",
+      "description": "Generative Bionics GENE.01 from ribcage.robots.gene01.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Generative Bionics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "gene01",
+      "urdf": "https://raw.githubusercontent.com/gbionics/gb-robot-models/ae990f38968c2ae29caee88851f9153168630b8f/share/gb_robot_models/robots/gene01_0/model.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "gbionics/gb-robot-models",
+        "commit": "ae990f38968c2ae29caee88851f9153168630b8f",
+        "package_dir": "share/gb_robot_models",
+        "urdf_path": "share/gb_robot_models/robots/gene01_0/model.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/gbionics/gb-robot-models/ae990f38968c2ae29caee88851f9153168630b8f",
+        "urdf_url": "https://raw.githubusercontent.com/gbionics/gb-robot-models/ae990f38968c2ae29caee88851f9153168630b8f/share/gb_robot_models/robots/gene01_0/model.urdf"
+      }
+    },
+    {
+      "id": "robot_ginger",
+      "title": "Paaila Technology Ginger",
+      "category": "mobile",
+      "description": "Paaila Technology Ginger from ribcage.robots.ginger.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Paaila Technology",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "ginger",
+      "urdf": "https://raw.githubusercontent.com/Rayckey/GingerURDF/6a1307cd0ee2b77c82f8839cdce3a2e2eed2bd8f/urdf/gingerurdf.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Rayckey/GingerURDF",
+        "commit": "6a1307cd0ee2b77c82f8839cdce3a2e2eed2bd8f",
+        "package_dir": "",
+        "urdf_path": "urdf/gingerurdf.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Rayckey/GingerURDF/6a1307cd0ee2b77c82f8839cdce3a2e2eed2bd8f",
+        "urdf_url": "https://raw.githubusercontent.com/Rayckey/GingerURDF/6a1307cd0ee2b77c82f8839cdce3a2e2eed2bd8f/urdf/gingerurdf.urdf"
+      }
+    },
+    {
+      "id": "robot_go1",
+      "title": "UNITREE Robotics Go1",
+      "category": "quadruped",
+      "description": "UNITREE Robotics Go1 (12 DoF) from ribcage.robots.go1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "go1",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go1_description/urdf/go1.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/go1_description",
+        "urdf_path": "robots/go1_description/urdf/go1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go1_description/urdf/go1.urdf"
+      }
+    },
+    {
+      "id": "robot_gr1",
+      "title": "Fourier GR-1",
+      "category": "humanoid",
+      "description": "Fourier GR-1 from ribcage.robots.gr1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Fourier",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "gr1",
+      "urdf": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/351245ac8fa4bf6f4b0c41556e1e6976a438bcef/GRX/GR1/GR1T1/urdf/GR1T1_nohand.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "FFTAI/Wiki-GRx-Models",
+        "commit": "351245ac8fa4bf6f4b0c41556e1e6976a438bcef",
+        "package_dir": "GRX/GR1/GR1T1",
+        "urdf_path": "GRX/GR1/GR1T1/urdf/GR1T1_nohand.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/351245ac8fa4bf6f4b0c41556e1e6976a438bcef",
+        "urdf_url": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/351245ac8fa4bf6f4b0c41556e1e6976a438bcef/GRX/GR1/GR1T1/urdf/GR1T1_nohand.urdf"
+      }
+    },
+    {
+      "id": "robot_h1",
+      "title": "UNITREE Robotics H1",
+      "category": "humanoid",
+      "description": "UNITREE Robotics H1 from ribcage.robots.h1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "h1",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_description/urdf/h1.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/h1_description",
+        "urdf_path": "robots/h1_description/urdf/h1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_description/urdf/h1.urdf"
+      }
+    },
+    {
+      "id": "robot_h1_2",
+      "title": "UNITREE Robotics H1_2",
+      "category": "humanoid",
+      "description": "UNITREE Robotics H1_2 from ribcage.robots.h1_2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "h1_2",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_2_description/h1_2.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_ros",
+        "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+        "package_dir": "robots/h1_2_description",
+        "urdf_path": "robots/h1_2_description/h1_2.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/h1_2_description/h1_2.urdf"
+      }
+    },
+    {
+      "id": "robot_hyq",
+      "title": "IIT HyQ",
+      "category": "quadruped",
+      "description": "IIT HyQ (12 DoF) from ribcage.robots.hyq.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "IIT",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "hyq",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/hyq_description/robots/hyq_no_sensors.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/hyq_description",
+        "urdf_path": "robots/hyq_description/robots/hyq_no_sensors.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/hyq_description/robots/hyq_no_sensors.urdf"
+      }
+    },
+    {
+      "id": "robot_icub",
+      "title": "IIT iCub",
+      "category": "humanoid",
+      "description": "IIT iCub from ribcage.robots.icub.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "IIT",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "icub",
+      "urdf": "https://raw.githubusercontent.com/robotology/icub-models/v1.25.0/iCub/robots/iCubGazeboV2_5/model.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robotology/icub-models",
+        "commit": "v1.25.0",
+        "package_dir": "iCub",
+        "urdf_path": "iCub/robots/iCubGazeboV2_5/model.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robotology/icub-models/v1.25.0",
+        "urdf_url": "https://raw.githubusercontent.com/robotology/icub-models/v1.25.0/iCub/robots/iCubGazeboV2_5/model.urdf"
+      }
+    },
+    {
+      "id": "robot_iiwa14",
+      "title": "KUKA iiwa 14",
+      "category": "arm",
+      "description": "KUKA iiwa 14 from ribcage.robots.iiwa14.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "KUKA",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "iiwa14",
+      "urdf": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/iiwa_description/urdf/iiwa14_primitive_collision.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "RobotLocomotion/drake",
+        "commit": "7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "package_dir": "manipulation/models/iiwa_description",
+        "urdf_path": "manipulation/models/iiwa_description/urdf/iiwa14_primitive_collision.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27",
+        "urdf_url": "https://raw.githubusercontent.com/RobotLocomotion/drake/7abea0556ede980a5077fe1a8cfbae59b57c7c27/manipulation/models/iiwa_description/urdf/iiwa14_primitive_collision.urdf"
+      }
+    },
+    {
+      "id": "robot_iiwa7",
+      "title": "KUKA iiwa 7",
+      "category": "arm",
+      "description": "KUKA iiwa 7 from ribcage.robots.iiwa7.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "KUKA",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "iiwa7",
+      "urdf": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/kuka_iiwa/urdf/iiwa7.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "facebookresearch/differentiable-robot-model",
+        "commit": "d7bd1b3b8ef1d6dabe9b68474a622185c510e112",
+        "package_dir": "diff_robot_data/kuka_iiwa",
+        "urdf_path": "diff_robot_data/kuka_iiwa/urdf/iiwa7.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112",
+        "urdf_url": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/kuka_iiwa/urdf/iiwa7.urdf"
+      }
+    },
+    {
+      "id": "robot_jaxon",
+      "title": "JSK JAXON",
+      "category": "humanoid",
+      "description": "JSK JAXON from ribcage.robots.jaxon.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "JSK",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "jaxon",
+      "urdf": "https://raw.githubusercontent.com/robot-descriptions/jaxon_description/4a0cb7a4a737864312f8d6e3f89823a741539bfc/urdf/jaxon_jvrc.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robot-descriptions/jaxon_description",
+        "commit": "4a0cb7a4a737864312f8d6e3f89823a741539bfc",
+        "package_dir": "",
+        "urdf_path": "urdf/jaxon_jvrc.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robot-descriptions/jaxon_description/4a0cb7a4a737864312f8d6e3f89823a741539bfc",
+        "urdf_url": "https://raw.githubusercontent.com/robot-descriptions/jaxon_description/4a0cb7a4a737864312f8d6e3f89823a741539bfc/urdf/jaxon_jvrc.urdf"
+      }
+    },
+    {
+      "id": "robot_jvrc",
+      "title": "AIST JVRC-1",
+      "category": "humanoid",
+      "description": "AIST JVRC-1 from ribcage.robots.jvrc.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "AIST",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "jvrc",
+      "urdf": "https://raw.githubusercontent.com/jrl-umi3218/jvrc_description/9ff8efbc7043459a8f0892662bd030d8020fb682/urdf/jvrc1.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "jrl-umi3218/jvrc_description",
+        "commit": "9ff8efbc7043459a8f0892662bd030d8020fb682",
+        "package_dir": "",
+        "urdf_path": "urdf/jvrc1.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/jrl-umi3218/jvrc_description/9ff8efbc7043459a8f0892662bd030d8020fb682",
+        "urdf_url": "https://raw.githubusercontent.com/jrl-umi3218/jvrc_description/9ff8efbc7043459a8f0892662bd030d8020fb682/urdf/jvrc1.urdf"
+      }
+    },
+    {
+      "id": "robot_laikago",
+      "title": "UNITREE Robotics Laikago",
+      "category": "quadruped",
+      "description": "UNITREE Robotics Laikago (12 DoF) from ribcage.robots.laikago.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "UNITREE Robotics",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "laikago",
+      "urdf": "https://raw.githubusercontent.com/unitreerobotics/unitree_mujoco/f3300ff1bf0ab9efbea0162717353480d9b05d73/data/laikago/urdf/laikago.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "unitreerobotics/unitree_mujoco",
+        "commit": "f3300ff1bf0ab9efbea0162717353480d9b05d73",
+        "package_dir": "data/laikago",
+        "urdf_path": "data/laikago/urdf/laikago.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_mujoco/f3300ff1bf0ab9efbea0162717353480d9b05d73",
+        "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_mujoco/f3300ff1bf0ab9efbea0162717353480d9b05d73/data/laikago/urdf/laikago.urdf"
+      }
+    },
+    {
+      "id": "robot_leap_hand_v1",
+      "title": "Carnegie Mellon University LEAP Hand v1",
+      "category": "hand",
+      "description": "Carnegie Mellon University LEAP Hand v1 from ribcage.robots.leap_hand_v1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Carnegie Mellon University",
+      "dof": null,
+      "tags": [
+        "end_effector"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "leap_hand_v1",
+      "urdf": "https://raw.githubusercontent.com/leap-hand/LEAP_Hand_Sim/150bc3d4b61fd6619193ba5a8ef209f3609ced89/assets/leap_hand/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "leap-hand/LEAP_Hand_Sim",
+        "commit": "150bc3d4b61fd6619193ba5a8ef209f3609ced89",
+        "package_dir": "assets/leap_hand",
+        "urdf_path": "assets/leap_hand/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/leap-hand/LEAP_Hand_Sim/150bc3d4b61fd6619193ba5a8ef209f3609ced89",
+        "urdf_url": "https://raw.githubusercontent.com/leap-hand/LEAP_Hand_Sim/150bc3d4b61fd6619193ba5a8ef209f3609ced89/assets/leap_hand/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_luna",
+      "title": "LimX Dynamics Luna",
+      "category": "humanoid",
+      "description": "LimX Dynamics Luna from ribcage.robots.luna.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "luna",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/luna-description/21608d34151fdedfd3c2b6fc03d1e2ba22e503a1/HU_L04_description/urdf/HU_L04_01.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/luna-description",
+        "commit": "21608d34151fdedfd3c2b6fc03d1e2ba22e503a1",
+        "package_dir": "HU_L04_description",
+        "urdf_path": "HU_L04_description/urdf/HU_L04_01.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/luna-description/21608d34151fdedfd3c2b6fc03d1e2ba22e503a1",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/luna-description/21608d34151fdedfd3c2b6fc03d1e2ba22e503a1/HU_L04_description/urdf/HU_L04_01.urdf"
+      }
+    },
+    {
+      "id": "robot_mini_cheetah",
+      "title": "MIT Mini Cheetah",
+      "category": "quadruped",
+      "description": "MIT Mini Cheetah (12 DoF) from ribcage.robots.mini_cheetah.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "MIT",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "mini_cheetah",
+      "urdf": "https://raw.githubusercontent.com/Derek-TH-Wang/mini_cheetah_urdf/1988bceb26e81f28594a16e7d5e6abe5cbb27ace/urdf/mini_cheetah.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Derek-TH-Wang/mini_cheetah_urdf",
+        "commit": "1988bceb26e81f28594a16e7d5e6abe5cbb27ace",
+        "package_dir": "",
+        "urdf_path": "urdf/mini_cheetah.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Derek-TH-Wang/mini_cheetah_urdf/1988bceb26e81f28594a16e7d5e6abe5cbb27ace",
+        "urdf_url": "https://raw.githubusercontent.com/Derek-TH-Wang/mini_cheetah_urdf/1988bceb26e81f28594a16e7d5e6abe5cbb27ace/urdf/mini_cheetah.urdf"
+      }
+    },
+    {
+      "id": "robot_minitaur",
+      "title": "Ghost Robotics Minitaur",
+      "category": "quadruped",
+      "description": "Ghost Robotics Minitaur (16 DoF) from ribcage.robots.minitaur.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Ghost Robotics",
+      "dof": 16,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "minitaur",
+      "urdf": "https://raw.githubusercontent.com/bulletphysics/bullet3/7dee3436e747958e7088dfdcea0e4ae031ce619e/data/quadruped/minitaur.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "bulletphysics/bullet3",
+        "commit": "7dee3436e747958e7088dfdcea0e4ae031ce619e",
+        "package_dir": "data/quadruped",
+        "urdf_path": "data/quadruped/minitaur.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/bulletphysics/bullet3/7dee3436e747958e7088dfdcea0e4ae031ce619e",
+        "urdf_url": "https://raw.githubusercontent.com/bulletphysics/bullet3/7dee3436e747958e7088dfdcea0e4ae031ce619e/data/quadruped/minitaur.urdf"
+      }
+    },
+    {
+      "id": "robot_n1",
+      "title": "Fourier N1",
+      "category": "humanoid",
+      "description": "Fourier N1 from ribcage.robots.n1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Fourier",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "n1",
+      "urdf": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/f8e683f00d1d99deb882deb9dfce6030095b466a/N1/urdf/N1_raw.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "FFTAI/Wiki-GRx-Models",
+        "commit": "f8e683f00d1d99deb882deb9dfce6030095b466a",
+        "package_dir": "N1",
+        "urdf_path": "N1/urdf/N1_raw.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/f8e683f00d1d99deb882deb9dfce6030095b466a",
+        "urdf_url": "https://raw.githubusercontent.com/FFTAI/Wiki-GRx-Models/f8e683f00d1d99deb882deb9dfce6030095b466a/N1/urdf/N1_raw.urdf"
+      }
+    },
+    {
+      "id": "robot_nextage",
+      "title": "Kawada Robotics NEXTAGE",
+      "category": "arm",
+      "description": "Kawada Robotics NEXTAGE (15 DoF) from ribcage.robots.nextage.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Kawada Robotics",
+      "dof": 15,
+      "tags": [
+        "dual_arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "nextage",
+      "urdf": "https://raw.githubusercontent.com/tork-a/rtmros_nextage/ac270fb969fa54abeb6863f9b388a9e20c1f14e0/nextage_description/urdf/NextageOpen.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "tork-a/rtmros_nextage",
+        "commit": "ac270fb969fa54abeb6863f9b388a9e20c1f14e0",
+        "package_dir": "nextage_description",
+        "urdf_path": "nextage_description/urdf/NextageOpen.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/tork-a/rtmros_nextage/ac270fb969fa54abeb6863f9b388a9e20c1f14e0",
+        "urdf_url": "https://raw.githubusercontent.com/tork-a/rtmros_nextage/ac270fb969fa54abeb6863f9b388a9e20c1f14e0/nextage_description/urdf/NextageOpen.urdf"
+      }
+    },
+    {
+      "id": "robot_oli",
+      "title": "LimX Dynamics Oli",
+      "category": "humanoid",
+      "description": "LimX Dynamics Oli from ribcage.robots.oli.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "oli",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/humanoid-description/97b2174054103f9f7085ec1e3533972e4d0f2a50/HU_D04_description/urdf/HU_D04_01.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/humanoid-description",
+        "commit": "97b2174054103f9f7085ec1e3533972e4d0f2a50",
+        "package_dir": "HU_D04_description",
+        "urdf_path": "HU_D04_description/urdf/HU_D04_01.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/humanoid-description/97b2174054103f9f7085ec1e3533972e4d0f2a50",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/humanoid-description/97b2174054103f9f7085ec1e3533972e4d0f2a50/HU_D04_description/urdf/HU_D04_01.urdf"
+      }
+    },
+    {
+      "id": "robot_omx_f",
+      "title": "ROBOTIS OMX-F",
+      "category": "arm",
+      "description": "ROBOTIS OMX-F from ribcage.robots.omx_f.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "omx_f",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_f/omx_f.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/omx_f/omx_f.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_f/omx_f.urdf"
+      }
+    },
+    {
+      "id": "robot_omx_l",
+      "title": "ROBOTIS OMX-L",
+      "category": "arm",
+      "description": "ROBOTIS OMX-L from ribcage.robots.omx_l.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "omx_l",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_l/omx_l.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/omx_l/omx_l.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omx_l/omx_l.urdf"
+      }
+    },
+    {
+      "id": "robot_omy_3m",
+      "title": "ROBOTIS OMY-3M",
+      "category": "arm",
+      "description": "ROBOTIS OMY-3M from ribcage.robots.omy_3m.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "omy_3m",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_3m/omy_3m.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/omy_3m/omy_3m.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_3m/omy_3m.urdf"
+      }
+    },
+    {
+      "id": "robot_omy_f3m",
+      "title": "ROBOTIS OMY-F3M",
+      "category": "arm",
+      "description": "ROBOTIS OMY-F3M from ribcage.robots.omy_f3m.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "omy_f3m",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_f3m/omy_f3m.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/omy_f3m/omy_f3m.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_f3m/omy_f3m.urdf"
+      }
+    },
+    {
+      "id": "robot_omy_l100",
+      "title": "ROBOTIS OMY-L100",
+      "category": "arm",
+      "description": "ROBOTIS OMY-L100 from ribcage.robots.omy_l100.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "omy_l100",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_l100/omy_l100.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/omy_l100/omy_l100.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/omy_l100/omy_l100.urdf"
+      }
+    },
+    {
+      "id": "robot_open_manipulator_x",
+      "title": "ROBOTIS OpenMANIPULATOR-X",
+      "category": "arm",
+      "description": "ROBOTIS OpenMANIPULATOR-X from ribcage.robots.open_manipulator_x.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ROBOTIS",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "open_manipulator_x",
+      "urdf": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/open_manipulator_x/open_manipulator_x.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ROBOTIS-GIT/open_manipulator",
+        "commit": "bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "package_dir": "open_manipulator_description",
+        "urdf_path": "open_manipulator_description/urdf/open_manipulator_x/open_manipulator_x.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62",
+        "urdf_url": "https://raw.githubusercontent.com/ROBOTIS-GIT/open_manipulator/bc555a9c41ebd7493dc945ddabc43fc649681b62/open_manipulator_description/urdf/open_manipulator_x/open_manipulator_x.urdf"
+      }
+    },
+    {
+      "id": "robot_pepper",
+      "title": "SoftBank Robotics Pepper",
+      "category": "mobile",
+      "description": "SoftBank Robotics Pepper from ribcage.robots.pepper.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "SoftBank Robotics",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "pepper",
+      "urdf": "https://raw.githubusercontent.com/jrl-umi3218/pepper_description/cd9715bb5df7ad57445d953db7b1924255305944/urdf/pepper.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "jrl-umi3218/pepper_description",
+        "commit": "cd9715bb5df7ad57445d953db7b1924255305944",
+        "package_dir": "",
+        "urdf_path": "urdf/pepper.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/jrl-umi3218/pepper_description/cd9715bb5df7ad57445d953db7b1924255305944",
+        "urdf_url": "https://raw.githubusercontent.com/jrl-umi3218/pepper_description/cd9715bb5df7ad57445d953db7b1924255305944/urdf/pepper.urdf"
+      }
+    },
+    {
+      "id": "robot_poppy_ergo_jr",
+      "title": "Poppy Project Poppy Ergo Jr",
+      "category": "arm",
+      "description": "Poppy Project Poppy Ergo Jr from ribcage.robots.poppy_ergo_jr.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Poppy Project",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "poppy_ergo_jr",
+      "urdf": "https://raw.githubusercontent.com/poppy-project/poppy_ergo_jr_description/7eb32bd385afa11dea5e6a6b6a4a86a0243aaa2b/urdf/poppy_ergo_jr.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "poppy-project/poppy_ergo_jr_description",
+        "commit": "7eb32bd385afa11dea5e6a6b6a4a86a0243aaa2b",
+        "package_dir": "",
+        "urdf_path": "urdf/poppy_ergo_jr.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/poppy-project/poppy_ergo_jr_description/7eb32bd385afa11dea5e6a6b6a4a86a0243aaa2b",
+        "urdf_url": "https://raw.githubusercontent.com/poppy-project/poppy_ergo_jr_description/7eb32bd385afa11dea5e6a6b6a4a86a0243aaa2b/urdf/poppy_ergo_jr.urdf"
+      }
+    },
+    {
+      "id": "robot_poppy_torso",
+      "title": "Poppy Project Poppy Torso",
+      "category": "arm",
+      "description": "Poppy Project Poppy Torso (13 DoF) from ribcage.robots.poppy_torso.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Poppy Project",
+      "dof": 13,
+      "tags": [
+        "dual_arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "poppy_torso",
+      "urdf": "https://raw.githubusercontent.com/poppy-project/poppy_torso_description/6beeec3d76fb72b7548cce7c73aad722f8884522/urdf/Poppy_Torso.URDF",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "poppy-project/poppy_torso_description",
+        "commit": "6beeec3d76fb72b7548cce7c73aad722f8884522",
+        "package_dir": "",
+        "urdf_path": "urdf/Poppy_Torso.URDF",
+        "raw_base_url": "https://raw.githubusercontent.com/poppy-project/poppy_torso_description/6beeec3d76fb72b7548cce7c73aad722f8884522",
+        "urdf_url": "https://raw.githubusercontent.com/poppy-project/poppy_torso_description/6beeec3d76fb72b7548cce7c73aad722f8884522/urdf/Poppy_Torso.URDF"
+      }
+    },
+    {
+      "id": "robot_pr2",
+      "title": "Willow Garage PR2",
+      "category": "arm",
+      "description": "Willow Garage PR2 from ribcage.robots.pr2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Willow Garage",
+      "dof": null,
+      "tags": [
+        "dual_arm",
+        "mobile_manipulator"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "pr2",
+      "urdf": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/pr2/pr2.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ankurhanda/robot-assets",
+        "commit": "12f1a3c89c9975194551afaed0dfae1e09fdb27c",
+        "package_dir": "urdfs/robots/pr2",
+        "urdf_path": "urdfs/robots/pr2/pr2.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c",
+        "urdf_url": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/pr2/pr2.urdf"
+      }
+    },
+    {
+      "id": "robot_r1_pro",
+      "title": "Galaxea AI R1 Pro",
+      "category": "arm",
+      "description": "Galaxea AI R1 Pro (22 DoF) from ribcage.robots.r1_pro.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Galaxea AI",
+      "dof": 22,
+      "tags": [
+        "dual_arm",
+        "mobile_manipulator"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "r1_pro",
+      "urdf": "https://raw.githubusercontent.com/OpenGalaxea/GalaxeaManipSim/abe7f5161eeaa150e6eaffdf443af5df7f23f356/galaxea_sim/assets/r1_pro/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "OpenGalaxea/GalaxeaManipSim",
+        "commit": "abe7f5161eeaa150e6eaffdf443af5df7f23f356",
+        "package_dir": "galaxea_sim/assets/r1_pro",
+        "urdf_path": "galaxea_sim/assets/r1_pro/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/OpenGalaxea/GalaxeaManipSim/abe7f5161eeaa150e6eaffdf443af5df7f23f356",
+        "urdf_url": "https://raw.githubusercontent.com/OpenGalaxea/GalaxeaManipSim/abe7f5161eeaa150e6eaffdf443af5df7f23f356/galaxea_sim/assets/r1_pro/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_r2",
+      "title": "NASA JSC Robotics Robonaut 2",
+      "category": "humanoid",
+      "description": "NASA JSC Robotics Robonaut 2 from ribcage.robots.r2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "NASA JSC Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "r2",
+      "urdf": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/r2_description/robots/r2c_sim_full_control.urdf.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "gkjohnson/nasa-urdf-robots",
+        "commit": "54cdeb1dbfb529b79ae3185a53e24fce26e1b74b",
+        "package_dir": "r2_description",
+        "urdf_path": "r2_description/robots/r2c_sim_full_control.urdf.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b",
+        "urdf_url": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/r2_description/robots/r2c_sim_full_control.urdf.urdf"
+      }
+    },
+    {
+      "id": "robot_rby1",
+      "title": "Rainbow Robotics RBY1",
+      "category": "mobile",
+      "description": "Rainbow Robotics RBY1 from ribcage.robots.rby1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Rainbow Robotics",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "rby1",
+      "urdf": "https://raw.githubusercontent.com/uynitsuj/rby1_description/e4c07203aa0a0d1b6b3b39da105cb00a77e2bc72/models/rby1a/urdf/model.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "uynitsuj/rby1_description",
+        "commit": "e4c07203aa0a0d1b6b3b39da105cb00a77e2bc72",
+        "package_dir": "models/rby1a/urdf",
+        "urdf_path": "models/rby1a/urdf/model.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/uynitsuj/rby1_description/e4c07203aa0a0d1b6b3b39da105cb00a77e2bc72",
+        "urdf_url": "https://raw.githubusercontent.com/uynitsuj/rby1_description/e4c07203aa0a0d1b6b3b39da105cb00a77e2bc72/models/rby1a/urdf/model.urdf"
+      }
+    },
+    {
+      "id": "robot_reachy",
+      "title": "Pollen Robotics Reachy",
+      "category": "mobile",
+      "description": "Pollen Robotics Reachy from ribcage.robots.reachy.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Pollen Robotics",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "reachy",
+      "urdf": "https://raw.githubusercontent.com/aubrune/reachy_description/release-1.0.0/reachy.URDF",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "aubrune/reachy_description",
+        "commit": "release-1.0.0",
+        "package_dir": "",
+        "urdf_path": "reachy.URDF",
+        "raw_base_url": "https://raw.githubusercontent.com/aubrune/reachy_description/release-1.0.0",
+        "urdf_url": "https://raw.githubusercontent.com/aubrune/reachy_description/release-1.0.0/reachy.URDF"
+      }
+    },
+    {
+      "id": "robot_rhea",
+      "title": "Gabrael Levine Rhea",
+      "category": "humanoid",
+      "description": "Gabrael Levine Rhea (7 DoF) from ribcage.robots.rhea.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Gabrael Levine",
+      "dof": 7,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "rhea",
+      "urdf": "https://raw.githubusercontent.com/G-Levine/rhea_description/1dc0f1abcf51b5d8a8f7ff8a548399ff0df1414f/urdf/rhea.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "G-Levine/rhea_description",
+        "commit": "1dc0f1abcf51b5d8a8f7ff8a548399ff0df1414f",
+        "package_dir": "",
+        "urdf_path": "urdf/rhea.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/G-Levine/rhea_description/1dc0f1abcf51b5d8a8f7ff8a548399ff0df1414f",
+        "urdf_url": "https://raw.githubusercontent.com/G-Levine/rhea_description/1dc0f1abcf51b5d8a8f7ff8a548399ff0df1414f/urdf/rhea.urdf"
+      }
+    },
+    {
+      "id": "robot_romeo",
+      "title": "Aldebaran Robotics Romeo",
+      "category": "humanoid",
+      "description": "Aldebaran Robotics Romeo from ribcage.robots.romeo.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Aldebaran Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "romeo",
+      "urdf": "https://raw.githubusercontent.com/ros-aldebaran/romeo_robot/0.1.5/romeo_description/urdf/romeo_generated_urdf/romeo.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ros-aldebaran/romeo_robot",
+        "commit": "0.1.5",
+        "package_dir": "romeo_description",
+        "urdf_path": "romeo_description/urdf/romeo_generated_urdf/romeo.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ros-aldebaran/romeo_robot/0.1.5",
+        "urdf_url": "https://raw.githubusercontent.com/ros-aldebaran/romeo_robot/0.1.5/romeo_description/urdf/romeo_generated_urdf/romeo.urdf"
+      }
+    },
+    {
+      "id": "robot_rsk",
+      "title": "Robot Soccer Kit RSK Omnidirectional",
+      "category": "mobile",
+      "description": "Robot Soccer Kit RSK Omnidirectional from ribcage.robots.rsk.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Robot Soccer Kit",
+      "dof": null,
+      "tags": [
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "rsk",
+      "urdf": "https://raw.githubusercontent.com/Rhoban/onshape-to-robot-examples/911abb069c781e4c717c10643b975f55f7a64fe8/rsk_urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Rhoban/onshape-to-robot-examples",
+        "commit": "911abb069c781e4c717c10643b975f55f7a64fe8",
+        "package_dir": "rsk_urdf",
+        "urdf_path": "rsk_urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Rhoban/onshape-to-robot-examples/911abb069c781e4c717c10643b975f55f7a64fe8",
+        "urdf_url": "https://raw.githubusercontent.com/Rhoban/onshape-to-robot-examples/911abb069c781e4c717c10643b975f55f7a64fe8/rsk_urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_sigmaban",
+      "title": "Rhoban SigmaBan",
+      "category": "humanoid",
+      "description": "Rhoban SigmaBan from ribcage.robots.sigmaban.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Rhoban",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "sigmaban",
+      "urdf": "https://raw.githubusercontent.com/Rhoban/sigmaban_urdf/d5d023fd35800d00d7647000bce8602617a4960d/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Rhoban/sigmaban_urdf",
+        "commit": "d5d023fd35800d00d7647000bce8602617a4960d",
+        "package_dir": "",
+        "urdf_path": "robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Rhoban/sigmaban_urdf/d5d023fd35800d00d7647000bce8602617a4960d",
+        "urdf_url": "https://raw.githubusercontent.com/Rhoban/sigmaban_urdf/d5d023fd35800d00d7647000bce8602617a4960d/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_simple_humanoid",
+      "title": "Simple Humanoid",
+      "category": "humanoid",
+      "description": "Simple Humanoid (29 DoF) from ribcage.robots.simple_humanoid.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": null,
+      "dof": 29,
+      "tags": [
+        "educational",
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "simple_humanoid",
+      "urdf": "https://raw.githubusercontent.com/laas/simple_humanoid_description/4e859aed7df3c29954c9cca2a1ecb94069f7cfce/urdf/simple_humanoid.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "laas/simple_humanoid_description",
+        "commit": "4e859aed7df3c29954c9cca2a1ecb94069f7cfce",
+        "package_dir": "",
+        "urdf_path": "urdf/simple_humanoid.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/laas/simple_humanoid_description/4e859aed7df3c29954c9cca2a1ecb94069f7cfce",
+        "urdf_url": "https://raw.githubusercontent.com/laas/simple_humanoid_description/4e859aed7df3c29954c9cca2a1ecb94069f7cfce/urdf/simple_humanoid.urdf"
+      }
+    },
+    {
+      "id": "robot_skydio_x2",
+      "title": "Skydio X2",
+      "category": "drone",
+      "description": "Skydio X2 (6 DoF) from ribcage.robots.skydio_x2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Skydio",
+      "dof": 6,
+      "tags": [
+        "drone"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "skydio_x2",
+      "urdf": "https://raw.githubusercontent.com/lvjonok/skydio_x2_description/9a6a057a055babaf47119fac42c361fffc189128/urdf/skydio_x2.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "lvjonok/skydio_x2_description",
+        "commit": "9a6a057a055babaf47119fac42c361fffc189128",
+        "package_dir": "",
+        "urdf_path": "urdf/skydio_x2.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/lvjonok/skydio_x2_description/9a6a057a055babaf47119fac42c361fffc189128",
+        "urdf_url": "https://raw.githubusercontent.com/lvjonok/skydio_x2_description/9a6a057a055babaf47119fac42c361fffc189128/urdf/skydio_x2.urdf"
+      }
+    },
+    {
+      "id": "robot_so_arm101",
+      "title": "The Robot Studio SO-ARM101",
+      "category": "arm",
+      "description": "The Robot Studio SO-ARM101 from ribcage.robots.so_arm101.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "The Robot Studio",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "so_arm101",
+      "urdf": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO101/so101_new_calib.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "TheRobotStudio/SO-ARM100",
+        "commit": "63eede5a636e548eb8f2854e558bd343c21db9f7",
+        "package_dir": "Simulation/SO101",
+        "urdf_path": "Simulation/SO101/so101_new_calib.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7",
+        "urdf_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO101/so101_new_calib.urdf"
+      }
+    },
+    {
+      "id": "robot_so_arm102",
+      "title": "Robonine SO-ARM102",
+      "category": "arm",
+      "description": "Robonine SO-ARM102 (6 DoF) from ribcage.robots.so_arm102.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Robonine",
+      "dof": 6,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "so_arm102",
+      "urdf": "https://raw.githubusercontent.com/roboninecom/SO-ARM-102/a62866a6d65efa4be7fd421e318ce8e649ac806a/simulation/urdf/so_arm_102.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "roboninecom/SO-ARM-102",
+        "commit": "a62866a6d65efa4be7fd421e318ce8e649ac806a",
+        "package_dir": "simulation/urdf",
+        "urdf_path": "simulation/urdf/so_arm_102.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/roboninecom/SO-ARM-102/a62866a6d65efa4be7fd421e318ce8e649ac806a",
+        "urdf_url": "https://raw.githubusercontent.com/roboninecom/SO-ARM-102/a62866a6d65efa4be7fd421e318ce8e649ac806a/simulation/urdf/so_arm_102.urdf"
+      }
+    },
+    {
+      "id": "robot_solo",
+      "title": "ODRI Solo",
+      "category": "quadruped",
+      "description": "ODRI Solo (12 DoF) from ribcage.robots.solo.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ODRI",
+      "dof": 12,
+      "tags": [
+        "quadruped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "solo",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/solo_description/robots/solo12.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/solo_description",
+        "urdf_path": "robots/solo_description/robots/solo12.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/solo_description/robots/solo12.urdf"
+      }
+    },
+    {
+      "id": "robot_spryped",
+      "title": "Benjamin Bokser Spryped",
+      "category": "humanoid",
+      "description": "Benjamin Bokser Spryped (8 DoF) from ribcage.robots.spryped.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Benjamin Bokser",
+      "dof": 8,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "spryped",
+      "urdf": "https://raw.githubusercontent.com/bbokser/spryped/f360a6b78667a4d97c86cad465ef8f4c9512462b/spryped_urdf_rev06/urdf/spryped_urdf_rev06.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "bbokser/spryped",
+        "commit": "f360a6b78667a4d97c86cad465ef8f4c9512462b",
+        "package_dir": "spryped_urdf_rev06",
+        "urdf_path": "spryped_urdf_rev06/urdf/spryped_urdf_rev06.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/bbokser/spryped/f360a6b78667a4d97c86cad465ef8f4c9512462b",
+        "urdf_url": "https://raw.githubusercontent.com/bbokser/spryped/f360a6b78667a4d97c86cad465ef8f4c9512462b/spryped_urdf_rev06/urdf/spryped_urdf_rev06.urdf"
+      }
+    },
+    {
+      "id": "robot_stretch",
+      "title": "Hello Robot Stretch RE1",
+      "category": "mobile",
+      "description": "Hello Robot Stretch RE1 from ribcage.robots.stretch.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Hello Robot",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "stretch",
+      "urdf": "https://raw.githubusercontent.com/robot-descriptions/stretch_description/4b838429fe4c5d9f2937efe698444bd68968f376/urdf/stretch.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "robot-descriptions/stretch_description",
+        "commit": "4b838429fe4c5d9f2937efe698444bd68968f376",
+        "package_dir": "",
+        "urdf_path": "urdf/stretch.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/robot-descriptions/stretch_description/4b838429fe4c5d9f2937efe698444bd68968f376",
+        "urdf_url": "https://raw.githubusercontent.com/robot-descriptions/stretch_description/4b838429fe4c5d9f2937efe698444bd68968f376/urdf/stretch.urdf"
+      }
+    },
+    {
+      "id": "robot_talos",
+      "title": "PAL Robotics TALOS",
+      "category": "humanoid",
+      "description": "PAL Robotics TALOS from ribcage.robots.talos.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "PAL Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "talos",
+      "urdf": "https://raw.githubusercontent.com/stack-of-tasks/talos-data/77169405d6a48a5d3f3f75eb014209f375ff23b6/urdf/talos_full.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "stack-of-tasks/talos-data",
+        "commit": "77169405d6a48a5d3f3f75eb014209f375ff23b6",
+        "package_dir": "",
+        "urdf_path": "urdf/talos_full.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/stack-of-tasks/talos-data/77169405d6a48a5d3f3f75eb014209f375ff23b6",
+        "urdf_url": "https://raw.githubusercontent.com/stack-of-tasks/talos-data/77169405d6a48a5d3f3f75eb014209f375ff23b6/urdf/talos_full.urdf"
+      }
+    },
+    {
+      "id": "robot_tiago",
+      "title": "PAL Robotics TIAGo",
+      "category": "mobile",
+      "description": "PAL Robotics TIAGo from ribcage.robots.tiago.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "PAL Robotics",
+      "dof": null,
+      "tags": [
+        "mobile_manipulator"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tiago",
+      "urdf": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/tiago_description/robots/tiago.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "Gepetto/example-robot-data",
+        "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+        "package_dir": "robots/tiago_description",
+        "urdf_path": "robots/tiago_description/robots/tiago.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+        "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/tiago_description/robots/tiago.urdf"
+      }
+    },
+    {
+      "id": "robot_toddlerbot",
+      "title": "Stanford University ToddlerBot",
+      "category": "humanoid",
+      "description": "Stanford University ToddlerBot from ribcage.robots.toddlerbot.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Stanford University",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "toddlerbot",
+      "urdf": "https://raw.githubusercontent.com/hshi74/toddlerbot/067f9dc4f50143e36334877b9395b9c5c29ee30c/toddlerbot/descriptions/toddlerbot_2xc/toddlerbot_2xc.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "hshi74/toddlerbot",
+        "commit": "067f9dc4f50143e36334877b9395b9c5c29ee30c",
+        "package_dir": "toddlerbot/descriptions/toddlerbot_2xc",
+        "urdf_path": "toddlerbot/descriptions/toddlerbot_2xc/toddlerbot_2xc.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/hshi74/toddlerbot/067f9dc4f50143e36334877b9395b9c5c29ee30c",
+        "urdf_url": "https://raw.githubusercontent.com/hshi74/toddlerbot/067f9dc4f50143e36334877b9395b9c5c29ee30c/toddlerbot/descriptions/toddlerbot_2xc/toddlerbot_2xc.urdf"
+      }
+    },
+    {
+      "id": "robot_trifinger_edu",
+      "title": "TriFingerEdu",
+      "category": "mobile",
+      "description": "TriFingerEdu (9 DoF) from ribcage.robots.trifinger_edu.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": null,
+      "dof": 9,
+      "tags": [
+        "educational"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "trifinger_edu",
+      "urdf": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/trifinger_edu_description/trifinger_edu.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "facebookresearch/differentiable-robot-model",
+        "commit": "d7bd1b3b8ef1d6dabe9b68474a622185c510e112",
+        "package_dir": "diff_robot_data/trifinger_edu_description",
+        "urdf_path": "diff_robot_data/trifinger_edu_description/trifinger_edu.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112",
+        "urdf_url": "https://raw.githubusercontent.com/facebookresearch/differentiable-robot-model/d7bd1b3b8ef1d6dabe9b68474a622185c510e112/diff_robot_data/trifinger_edu_description/trifinger_edu.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_pf_tron1a",
+      "title": "LimX Dynamics TRON1 PF TRON1A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 PF TRON1A from ribcage.robots.tron1_pf_tron1a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_pf_tron1a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/PF_TRON1A",
+        "urdf_path": "pointfoot/PF_TRON1A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_pf_tron1b",
+      "title": "LimX Dynamics TRON1 PF TRON1B",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 PF TRON1B from ribcage.robots.tron1_pf_tron1b.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_pf_tron1b",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1B/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/PF_TRON1B",
+        "urdf_path": "pointfoot/PF_TRON1B/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/PF_TRON1B/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_sf_tron1a",
+      "title": "LimX Dynamics TRON1 SF TRON1A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 SF TRON1A from ribcage.robots.tron1_sf_tron1a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_sf_tron1a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/SF_TRON1A",
+        "urdf_path": "pointfoot/SF_TRON1A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_sf_tron1b",
+      "title": "LimX Dynamics TRON1 SF TRON1B",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 SF TRON1B from ribcage.robots.tron1_sf_tron1b.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_sf_tron1b",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1B/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/SF_TRON1B",
+        "urdf_path": "pointfoot/SF_TRON1B/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/SF_TRON1B/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_wf_tron1a",
+      "title": "LimX Dynamics TRON1 WF TRON1A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 WF TRON1A from ribcage.robots.tron1_wf_tron1a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_wf_tron1a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/WF_TRON1A",
+        "urdf_path": "pointfoot/WF_TRON1A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron1_wf_tron1b",
+      "title": "LimX Dynamics TRON1 WF TRON1B",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON1 WF TRON1B from ribcage.robots.tron1_wf_tron1b.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "biped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron1_wf_tron1b",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1B/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron1-robot-description",
+        "commit": "5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "package_dir": "pointfoot/WF_TRON1B",
+        "urdf_path": "pointfoot/WF_TRON1B/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron1-robot-description/5b97add1f3b461c9ed26ff2ff2f5025cc6ee4316/pointfoot/WF_TRON1B/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron2_dach_tron2a",
+      "title": "LimX Dynamics TRON2 DACH TRON2A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON2 DACH TRON2A from ribcage.robots.tron2_dach_tron2a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron2_dach_tron2a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/DACH_TRON2A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron2-robot-description",
+        "commit": "d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "package_dir": "tron2a/DACH_TRON2A",
+        "urdf_path": "tron2a/DACH_TRON2A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/DACH_TRON2A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron2_sf_tron2a",
+      "title": "LimX Dynamics TRON2 SF TRON2A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON2 SF TRON2A from ribcage.robots.tron2_sf_tron2a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron2_sf_tron2a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SF_TRON2A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron2-robot-description",
+        "commit": "d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "package_dir": "tron2a/SF_TRON2A",
+        "urdf_path": "tron2a/SF_TRON2A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SF_TRON2A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron2_sfyg_tron2a",
+      "title": "LimX Dynamics TRON2 SFYG TRON2A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON2 SFYG TRON2A from ribcage.robots.tron2_sfyg_tron2a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron2_sfyg_tron2a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SFYG_TRON2A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron2-robot-description",
+        "commit": "d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "package_dir": "tron2a/SFYG_TRON2A",
+        "urdf_path": "tron2a/SFYG_TRON2A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/SFYG_TRON2A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron2_wf_tron2a",
+      "title": "LimX Dynamics TRON2 WF TRON2A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON2 WF TRON2A from ribcage.robots.tron2_wf_tron2a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron2_wf_tron2a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WF_TRON2A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron2-robot-description",
+        "commit": "d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "package_dir": "tron2a/WF_TRON2A",
+        "urdf_path": "tron2a/WF_TRON2A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WF_TRON2A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_tron2_wfyg_tron2a",
+      "title": "LimX Dynamics TRON2 WFYG TRON2A",
+      "category": "humanoid",
+      "description": "LimX Dynamics TRON2 WFYG TRON2A from ribcage.robots.tron2_wfyg_tron2a.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "humanoid",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "tron2_wfyg_tron2a",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WFYG_TRON2A/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/tron2-robot-description",
+        "commit": "d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "package_dir": "tron2a/WFYG_TRON2A",
+        "urdf_path": "tron2a/WFYG_TRON2A/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/d81d2a83a3c718bc68deca4e8804fdc984dc34f7/tron2a/WFYG_TRON2A/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_upkie",
+      "title": "Upkie Project Upkie",
+      "category": "humanoid",
+      "description": "Upkie Project Upkie (6 DoF) from ribcage.robots.upkie.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "Upkie Project",
+      "dof": 6,
+      "tags": [
+        "biped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "upkie",
+      "urdf": "https://raw.githubusercontent.com/upkie/upkie_description/19a91ce69cab6742c613cab104986e3f8a18d6a5/urdf/upkie.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "upkie/upkie_description",
+        "commit": "19a91ce69cab6742c613cab104986e3f8a18d6a5",
+        "package_dir": "",
+        "urdf_path": "urdf/upkie.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/upkie/upkie_description/19a91ce69cab6742c613cab104986e3f8a18d6a5",
+        "urdf_url": "https://raw.githubusercontent.com/upkie/upkie_description/19a91ce69cab6742c613cab104986e3f8a18d6a5/urdf/upkie.urdf"
+      }
+    },
+    {
+      "id": "robot_valkyrie",
+      "title": "NASA JSC Robotics Valkyrie",
+      "category": "humanoid",
+      "description": "NASA JSC Robotics Valkyrie from ribcage.robots.valkyrie.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "NASA JSC Robotics",
+      "dof": null,
+      "tags": [
+        "humanoid"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "valkyrie",
+      "urdf": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/val_description/model/robots/valkyrie_sim.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "gkjohnson/nasa-urdf-robots",
+        "commit": "54cdeb1dbfb529b79ae3185a53e24fce26e1b74b",
+        "package_dir": "val_description",
+        "urdf_path": "val_description/model/robots/valkyrie_sim.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b",
+        "urdf_url": "https://raw.githubusercontent.com/gkjohnson/nasa-urdf-robots/54cdeb1dbfb529b79ae3185a53e24fce26e1b74b/val_description/model/robots/valkyrie_sim.urdf"
+      }
+    },
+    {
+      "id": "robot_wl_p311d",
+      "title": "LimX Dynamics WL P311D",
+      "category": "quadruped",
+      "description": "LimX Dynamics WL P311D from ribcage.robots.wl_p311d.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "quadruped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "wl_p311d",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311D/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/robot-description",
+        "commit": "a097533372a08298d45af391cbdfc2fd2dc3da6f",
+        "package_dir": "wheellegged/WL_P311D",
+        "urdf_path": "wheellegged/WL_P311D/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311D/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_wl_p311e",
+      "title": "LimX Dynamics WL P311E",
+      "category": "quadruped",
+      "description": "LimX Dynamics WL P311E from ribcage.robots.wl_p311e.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "LimX Dynamics",
+      "dof": null,
+      "tags": [
+        "quadruped",
+        "wheeled"
+      ],
+      "attachable": false,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "wl_p311e",
+      "urdf": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311E/urdf/robot.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "limxdynamics/robot-description",
+        "commit": "a097533372a08298d45af391cbdfc2fd2dc3da6f",
+        "package_dir": "wheellegged/WL_P311E",
+        "urdf_path": "wheellegged/WL_P311E/urdf/robot.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f",
+        "urdf_url": "https://raw.githubusercontent.com/limxdynamics/robot-description/a097533372a08298d45af391cbdfc2fd2dc3da6f/wheellegged/WL_P311E/urdf/robot.urdf"
+      }
+    },
+    {
+      "id": "robot_yam",
+      "title": "I2RT Robotics YAM",
+      "category": "arm",
+      "description": "I2RT Robotics YAM from ribcage.robots.yam.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "I2RT Robotics",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "yam",
+      "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam/v1/yam.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "i2rt-robotics/i2rt",
+        "commit": "120c3c81400171174604e503943f8d1ebc891058",
+        "package_dir": "i2rt/robot_models/arm/yam/v1",
+        "urdf_path": "i2rt/robot_models/arm/yam/v1/yam.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058",
+        "urdf_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam/v1/yam.urdf"
+      }
+    },
+    {
+      "id": "robot_yam_pro",
+      "title": "I2RT Robotics YAM Pro",
+      "category": "arm",
+      "description": "I2RT Robotics YAM Pro from ribcage.robots.yam_pro.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "I2RT Robotics",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "yam_pro",
+      "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_pro/v1/yam_pro.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "i2rt-robotics/i2rt",
+        "commit": "120c3c81400171174604e503943f8d1ebc891058",
+        "package_dir": "i2rt/robot_models/arm/yam_pro/v1",
+        "urdf_path": "i2rt/robot_models/arm/yam_pro/v1/yam_pro.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058",
+        "urdf_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_pro/v1/yam_pro.urdf"
+      }
+    },
+    {
+      "id": "robot_yam_ultra_v1",
+      "title": "I2RT Robotics YAM Ultra v1",
+      "category": "arm",
+      "description": "I2RT Robotics YAM Ultra v1 from ribcage.robots.yam_ultra_v1.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "I2RT Robotics",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "yam_ultra_v1",
+      "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v1/yam_ultra.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "i2rt-robotics/i2rt",
+        "commit": "120c3c81400171174604e503943f8d1ebc891058",
+        "package_dir": "i2rt/robot_models/arm/yam_ultra/v1",
+        "urdf_path": "i2rt/robot_models/arm/yam_ultra/v1/yam_ultra.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058",
+        "urdf_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v1/yam_ultra.urdf"
+      }
+    },
+    {
+      "id": "robot_yam_ultra_v2",
+      "title": "I2RT Robotics YAM Ultra v2",
+      "category": "arm",
+      "description": "I2RT Robotics YAM Ultra v2 from ribcage.robots.yam_ultra_v2.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "I2RT Robotics",
+      "dof": null,
+      "tags": [
+        "arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "yam_ultra_v2",
+      "urdf": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v2/yam_ultra.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "i2rt-robotics/i2rt",
+        "commit": "120c3c81400171174604e503943f8d1ebc891058",
+        "package_dir": "i2rt/robot_models/arm/yam_ultra/v2",
+        "urdf_path": "i2rt/robot_models/arm/yam_ultra/v2/yam_ultra.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058",
+        "urdf_url": "https://raw.githubusercontent.com/i2rt-robotics/i2rt/120c3c81400171174604e503943f8d1ebc891058/i2rt/robot_models/arm/yam_ultra/v2/yam_ultra.urdf"
+      }
+    },
+    {
+      "id": "robot_yumi",
+      "title": "ABB YuMi",
+      "category": "arm",
+      "description": "ABB YuMi (16 DoF) from ribcage.robots.yumi.",
+      "spec": "",
+      "glb": "",
+      "glb_bytes": 0,
+      "source_hash": "",
+      "link_count": 0,
+      "mount_count": 0,
+      "maker": "ABB",
+      "dof": 16,
+      "tags": [
+        "dual_arm"
+      ],
+      "attachable": true,
+      "lazy": true,
+      "cached": false,
+      "python_attr": "yumi",
+      "urdf": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/yumi/yumi.urdf",
+      "urdf_source": {
+        "host": "github.com",
+        "repo": "ankurhanda/robot-assets",
+        "commit": "12f1a3c89c9975194551afaed0dfae1e09fdb27c",
+        "package_dir": "urdfs/robots/yumi",
+        "urdf_path": "urdfs/robots/yumi/yumi.urdf",
+        "raw_base_url": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c",
+        "urdf_url": "https://raw.githubusercontent.com/ankurhanda/robot-assets/12f1a3c89c9975194551afaed0dfae1e09fdb27c/urdfs/robots/yumi/yumi.urdf"
       }
     }
   ]

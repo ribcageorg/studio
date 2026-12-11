@@ -17,9 +17,11 @@ import {
   filterCatalogEntries,
   formatBytes,
   formatCatalogEntryStats,
+  formatCatalogEntryTierBadge,
   formatCatalogMakerDof,
   isAttachableCatalogEntry,
   isLazyCatalogEntry,
+  isRemoteUrdfCatalogEntry,
   type CatalogEntry,
   type LoadedCatalog,
 } from './catalog';
@@ -178,7 +180,11 @@ export class RibcageStudioApp {
   private pointerCatalogDrag: ActivePointerCatalogDrag | null = null;
   private destroyed = false;
   private readonly catalogLoader: CatalogSpecLoader;
-  private readonly loadingCatalogIds = new Map<string, string>();
+  private readonly loadingCatalogIds = new Map<
+    string,
+    { bannerText: string; cardLabel: string; loaded: number; total: number }
+  >();
+  private readonly catalogEntryErrors = new Map<string, string>();
   private baseLoadSeq = 0;
   private inspectorError: string | null = null;
   private toastTimer: number | null = null;
@@ -569,7 +575,9 @@ export class RibcageStudioApp {
     } else {
       const requestedId = this.options.initialRigId || 'go2_webrtc_mid360';
       const entry =
-        this.catalog.entries.find((e) => e.id === requestedId) ?? this.catalog.entries[0];
+        this.catalog.entries.find((e) => e.id === requestedId) ??
+        this.catalog.entries.find((e) => e.python_attr === requestedId) ??
+        this.catalog.entries[0];
       if (entry) {
         await this.loadCatalogEntryAsBase(entry, { silent: true, recordHistory: false });
       }
@@ -643,25 +651,58 @@ export class RibcageStudioApp {
     if (!this.catalog) {
       throw new Error('Catalog not loaded');
     }
+    this.catalogEntryErrors.delete(entry.id);
     if (this.catalogLoader.hasCached(entry.id)) {
       return this.catalogLoader.load(this.catalog, entry);
     }
 
     const wasLazy = isLazyCatalogEntry(entry);
-    const bannerMessage = wasLazy
-      ? `Fetching & decimating ${entry.title}…`
-      : `Loading ${entry.title}…`;
-    const shouldShowBanner = opts?.showBanner !== false || wasLazy;
+    const isRemoteUrdf = isRemoteUrdfCatalogEntry(this.catalog, entry);
+    const initialBannerMessage = isRemoteUrdf
+      ? `Fetching ${entry.title} URDF…`
+      : wasLazy
+        ? `Fetching & decimating ${entry.title}…`
+        : `Loading ${entry.title}…`;
+    const initialCardLabel = isRemoteUrdf ? 'FETCHING URDF…' : 'LOADING…';
+    const shouldShowBanner = opts?.showBanner !== false || wasLazy || isRemoteUrdf;
 
     const alreadyTracked = this.loadingCatalogIds.has(entry.id);
     if (!alreadyTracked) {
-      this.loadingCatalogIds.set(entry.id, shouldShowBanner ? bannerMessage : '');
+      this.loadingCatalogIds.set(entry.id, {
+        bannerText: shouldShowBanner ? initialBannerMessage : '',
+        cardLabel: initialCardLabel,
+        loaded: 0,
+        total: 0,
+      });
       this.syncStatusBanner();
       this.refreshCatalogViewIfActive();
     }
 
     try {
-      return await this.catalogLoader.load(this.catalog, entry);
+      return await this.catalogLoader.load(this.catalog, entry, {
+        onProgress: (loaded, total, label) => {
+          const state = this.loadingCatalogIds.get(entry.id);
+          if (!state) return;
+          const cardLabel =
+            total > 0 ? `MESHES ${loaded}/${total}…` : label || 'FETCHING URDF…';
+          const bannerText =
+            total > 0
+              ? `Fetching ${entry.title} · Meshes ${loaded}/${total}${label ? ` (${label})` : ''}…`
+              : `Fetching ${entry.title} URDF…`;
+          state.cardLabel = cardLabel;
+          state.loaded = loaded;
+          state.total = total;
+          if (shouldShowBanner) {
+            state.bannerText = bannerText;
+          }
+          this.syncStatusBanner();
+          this.updateCatalogCardLoadingProgress(entry.id, state);
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.catalogEntryErrors.set(entry.id, msg);
+      throw err;
     } finally {
       if (!alreadyTracked) {
         this.loadingCatalogIds.delete(entry.id);
@@ -671,11 +712,38 @@ export class RibcageStudioApp {
     }
   }
 
+  private updateCatalogCardLoadingProgress(
+    entryId: string,
+    state: { cardLabel: string; loaded: number; total: number },
+  ): void {
+    if (!this.catalogResultsEl) return;
+    const escapedId = entryId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const card = this.catalogResultsEl.querySelector<HTMLElement>(
+      `[data-catalog-id="${escapedId}"]`,
+    );
+    if (!card) return;
+    const statsEl = card.querySelector<HTMLElement>('.studio-catalog-stats.is-loading');
+    if (statsEl) {
+      statsEl.textContent = state.cardLabel;
+    }
+    const barFill = card.querySelector<HTMLElement>('.studio-catalog-progress-fill');
+    if (barFill) {
+      if (state.total > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round((state.loaded / state.total) * 100)));
+        barFill.style.width = `${pct}%`;
+        barFill.classList.remove('is-indeterminate');
+      } else {
+        barFill.style.width = '35%';
+        barFill.classList.add('is-indeterminate');
+      }
+    }
+  }
+
   private syncStatusBanner(): void {
     let activeMessage = '';
-    for (const msg of this.loadingCatalogIds.values()) {
-      if (msg) {
-        activeMessage = msg;
+    for (const state of this.loadingCatalogIds.values()) {
+      if (state.bannerText) {
+        activeMessage = state.bannerText;
       }
     }
     if (activeMessage) {
@@ -1433,12 +1501,15 @@ export class RibcageStudioApp {
 
     const hasActiveFilter =
       this.catalogCategory !== 'all' || this.catalogSearchQuery.trim().length > 0;
+    const hasRemoteLazyEntries = this.catalog.entries.some((e) => Boolean(e.urdf_source && !e.spec));
     const sourceBadge =
       this.catalog.source === 'api'
         ? 'LOCAL API'
         : this.catalog.source === 'remote'
           ? 'REMOTE'
-          : 'BUNDLED';
+          : hasRemoteLazyEntries
+            ? 'BUNDLED + URDF'
+            : 'BUNDLED';
 
     if (filtered.length === 0) {
       const empty = createEl('div', 'studio-catalog-empty');
@@ -1534,7 +1605,7 @@ export class RibcageStudioApp {
   }
 
   private prewarmCatalogEntry(entry: CatalogEntry): void {
-    if (!this.catalog || isLazyCatalogEntry(entry)) return;
+    if (!this.catalog) return;
     const cached = this.catalogLoader.getCached(entry.id);
     if (cached) {
       this.viewport.prewarmCatalogSpec(cached);
@@ -1543,6 +1614,8 @@ export class RibcageStudioApp {
       }
       return;
     }
+    // Never fire remote/lazy URDF or API fetches speculatively on pointer hover or drag start
+    if (isLazyCatalogEntry(entry) || isRemoteUrdfCatalogEntry(this.catalog, entry)) return;
     void this.catalogLoader
       .load(this.catalog, entry)
       .then((spec) => {
@@ -1692,7 +1765,10 @@ export class RibcageStudioApp {
 
   private buildCatalogCard(entry: CatalogEntry, isAttachable: boolean): HTMLElement {
     const isLazy = isLazyCatalogEntry(entry);
-    const isLoading = this.loadingCatalogIds.has(entry.id);
+    const loadingState = this.loadingCatalogIds.get(entry.id) ?? null;
+    const isLoading = loadingState !== null;
+    const entryError = this.catalogEntryErrors.get(entry.id) ?? null;
+    const tierBadge = formatCatalogEntryTierBadge(entry);
     const isDragging =
       Boolean(this.pointerCatalogDrag?.activated) &&
       this.pointerCatalogDrag?.entry.id === entry.id;
@@ -1701,6 +1777,7 @@ export class RibcageStudioApp {
       isAttachable ? 'is-sensor' : '',
       isLazy ? 'is-lazy' : '',
       isLoading ? 'is-loading' : '',
+      entryError ? 'is-error' : '',
       isDragging ? 'is-dragging' : '',
     ]
       .filter(Boolean)
@@ -1710,11 +1787,15 @@ export class RibcageStudioApp {
     // letting browsers screenshot or drag a ghost copy of the HTML card element.
     card.draggable = false;
     card.setAttribute('data-catalog-id', entry.id);
+    card.setAttribute('data-catalog-tier', tierBadge.kind);
     if (isLazy) {
       card.setAttribute('data-catalog-lazy', 'true');
     }
     if (isLoading) {
       card.setAttribute('data-catalog-loading', 'true');
+    }
+    if (entryError) {
+      card.setAttribute('data-catalog-error', 'true');
     }
 
     card.addEventListener('pointerenter', () => {
@@ -1770,27 +1851,57 @@ export class RibcageStudioApp {
     head.append(titleEl, catEl);
 
     const { maker, dofLabel } = formatCatalogMakerDof(entry);
-    let metaEl: HTMLElement | null = null;
-    if (maker || dofLabel) {
-      metaEl = createEl('div', 'studio-catalog-meta');
-      if (maker) {
-        metaEl.appendChild(createEl('span', 'studio-catalog-maker', maker));
-      }
-      if (maker && dofLabel) {
-        metaEl.appendChild(createEl('span', 'studio-catalog-meta-sep', '·'));
-      }
-      if (dofLabel) {
-        metaEl.appendChild(createEl('span', 'studio-catalog-dof', dofLabel));
-      }
+    const metaEl = createEl('div', 'studio-catalog-meta');
+    if (maker) {
+      metaEl.appendChild(createEl('span', 'studio-catalog-maker', maker));
     }
+    if (maker && dofLabel) {
+      metaEl.appendChild(createEl('span', 'studio-catalog-meta-sep', '·'));
+    }
+    if (dofLabel) {
+      metaEl.appendChild(createEl('span', 'studio-catalog-dof', dofLabel));
+    }
+    const tierEl = createEl(
+      'span',
+      `studio-catalog-tier is-${tierBadge.kind}`,
+      tierBadge.label,
+    );
+    tierEl.setAttribute('data-catalog-tier-badge', tierBadge.kind);
+    metaEl.appendChild(tierEl);
 
     const cleanDesc = entry.description.replace(/`/g, '');
     const desc = createEl('div', 'studio-catalog-desc', cleanDesc);
     desc.title = cleanDesc;
 
+    let progressBarEl: HTMLElement | null = null;
+    if (loadingState) {
+      progressBarEl = createEl('div', 'studio-catalog-progress');
+      const fill = createEl('div', 'studio-catalog-progress-fill');
+      if (loadingState.total > 0) {
+        const pct = Math.max(
+          0,
+          Math.min(100, Math.round((loadingState.loaded / loadingState.total) * 100)),
+        );
+        fill.style.width = `${pct}%`;
+      } else {
+        fill.style.width = '35%';
+        fill.classList.add('is-indeterminate');
+      }
+      progressBarEl.appendChild(fill);
+    }
+
+    let errorEl: HTMLElement | null = null;
+    if (entryError && !isLoading) {
+      errorEl = createEl('div', 'studio-catalog-error', entryError);
+      errorEl.setAttribute('role', 'alert');
+      errorEl.title = entryError;
+    }
+
     const foot = createEl('div', 'studio-catalog-foot');
-    if (isLoading) {
-      foot.appendChild(createEl('span', 'studio-catalog-stats is-loading', 'LOADING…'));
+    if (loadingState) {
+      foot.appendChild(
+        createEl('span', 'studio-catalog-stats is-loading', loadingState.cardLabel),
+      );
     } else {
       const stats = formatCatalogEntryStats(entry);
       foot.appendChild(
@@ -1822,11 +1933,14 @@ export class RibcageStudioApp {
 
     actions.append(loadBtn, attachBtn);
     foot.appendChild(actions);
-    if (metaEl) {
-      card.append(head, metaEl, desc, foot);
-    } else {
-      card.append(head, desc, foot);
+    card.append(head, metaEl, desc);
+    if (progressBarEl) {
+      card.appendChild(progressBarEl);
     }
+    if (errorEl) {
+      card.appendChild(errorEl);
+    }
+    card.appendChild(foot);
     return card;
   }
 
@@ -2759,7 +2873,9 @@ export class RibcageStudioApp {
     if (this.modalMode === 'urdf' && this.spec) {
       this.renderUrdfModalContent(body, foot, footRight, this.spec, this.urdfModalSeq);
     } else if (this.modalMode === 'python' && this.spec) {
-      const code = generateRigPythonCode(this.spec);
+      const code = generateRigPythonCode(this.spec, 'rig', {
+        catalog: this.catalog?.entries,
+      });
       body.appendChild(
         createEl(
           'div',

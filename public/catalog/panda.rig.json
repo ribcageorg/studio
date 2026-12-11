@@ -91,5 +91,15 @@
       "package://example-robot-data/robots/panda_description/meshes/collision/hand.stl": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/meshes/collision/hand.stl",
       "package://example-robot-data/robots/panda_description/meshes/visual/finger.dae": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/meshes/visual/finger.dae"
     }
+  },
+  "python_attr": "panda",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "Gepetto/example-robot-data",
+    "commit": "d0d9098d752014aec3725b07766962acf06c5418",
+    "package_dir": "robots/panda_description",
+    "urdf_path": "robots/panda_description/urdf/panda.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418",
+    "urdf_url": "https://raw.githubusercontent.com/Gepetto/example-robot-data/d0d9098d752014aec3725b07766962acf06c5418/robots/panda_description/urdf/panda.urdf"
   }
 }

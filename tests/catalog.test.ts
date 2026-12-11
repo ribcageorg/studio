@@ -9,8 +9,10 @@ import {
   fetchStudioCatalog,
   filterCatalogEntries,
   formatCatalogEntryStats,
+  formatCatalogEntryTierBadge,
   formatCatalogMakerDof,
   isAttachableCatalogEntry,
+  isBundledCatalogEntry,
   isSensorOrPayloadCategory,
   loadCatalogEntrySpec,
   markCatalogEntryReady,
@@ -19,9 +21,11 @@ import {
   normalizeCatalogTargetUrl,
   resolveCatalogEntryUrdfAssets,
   resolveConfiguredCatalogUrl,
+  sortCatalogEntries,
   type CatalogEntry,
   type LoadedCatalog,
 } from '../src/studio/catalog';
+import { generateRigPythonCode } from '../src/studio/pythonCodegen';
 import { RibcageStudioApp } from '../src/studio/StudioApp';
 import { STUDIO_CATALOG_MIME } from '../src/studio/StudioViewport';
 
@@ -81,7 +85,13 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(matchesCatalogSearch(cf2, 'bitcraze quadrotor')).toBe(true);
   });
 
-  it('computes category pills and live match counts against the current search query', () => {
+  it('computes category pills and live match counts across the full 115+ catalog and current search query', () => {
+    const bundledEntries = starterEntries.filter((e) => !e.lazy);
+    const lazyEntries = starterEntries.filter((e) => Boolean(e.lazy));
+    expect(starterEntries.length).toBeGreaterThanOrEqual(110);
+    expect(bundledEntries.length).toBe(15);
+    expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
+
     const allPills = computeCatalogCategoryPills(starterEntries, '');
     const byKey = new Map(allPills.map((p) => [p.key, p]));
 
@@ -97,36 +107,58 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
       'other',
       'composed',
     ]);
-    expect(byKey.get('all')?.count).toBe(15);
-    expect(byKey.get('quadruped')?.count).toBe(2);
-    expect(byKey.get('humanoid')?.count).toBe(1);
-    expect(byKey.get('arm')?.count).toBe(4);
-    expect(byKey.get('hand')?.count).toBe(1);
-    expect(byKey.get('sensor')?.count).toBe(3);
-    expect(byKey.get('drone')?.count).toBe(1);
-    expect(byKey.get('mobile')?.count).toBe(1);
-    expect(byKey.get('other')?.count).toBe(1);
-    expect(byKey.get('composed')?.count).toBe(1);
+    expect(byKey.get('all')?.count).toBe(starterEntries.length);
+    const summedCategories = allPills
+      .filter((p) => p.key !== 'all')
+      .reduce((acc, p) => acc + p.count, 0);
+    expect(summedCategories).toBe(starterEntries.length);
+    expect(byKey.get('quadruped')!.count).toBeGreaterThanOrEqual(10);
+    expect(byKey.get('humanoid')!.count).toBeGreaterThanOrEqual(30);
+    expect(byKey.get('arm')!.count).toBeGreaterThanOrEqual(20);
+    expect(byKey.get('hand')!.count).toBeGreaterThanOrEqual(5);
+    expect(byKey.get('sensor')!.count).toBe(3);
+    expect(byKey.get('drone')!.count).toBeGreaterThanOrEqual(2);
+    expect(byKey.get('mobile')!.count).toBeGreaterThanOrEqual(10);
+    expect(byKey.get('other')!.count).toBe(1);
+    expect(byKey.get('composed')!.count).toBe(1);
 
     // Search "unitree" narrows live counts across categories
     const unitreePills = computeCatalogCategoryPills(starterEntries, 'unitree');
     const uByKey = new Map(unitreePills.map((p) => [p.key, p]));
-    expect(uByKey.get('all')?.count).toBe(5);
-    expect(uByKey.get('quadruped')?.count).toBe(2);
-    expect(uByKey.get('humanoid')?.count).toBe(1);
-    expect(uByKey.get('arm')?.count).toBe(1);
-    expect(uByKey.get('composed')?.count).toBe(1);
-    expect(uByKey.get('sensor')?.count).toBe(0);
-    expect(uByKey.get('hand')?.count).toBe(0);
-    expect(uByKey.get('other')?.count).toBe(0);
+    expect(uByKey.get('all')!.count).toBeGreaterThanOrEqual(5);
+    expect(uByKey.get('quadruped')!.count).toBeGreaterThanOrEqual(2);
+    expect(uByKey.get('humanoid')!.count).toBeGreaterThanOrEqual(1);
+    expect(uByKey.get('arm')!.count).toBeGreaterThanOrEqual(1);
+    expect(uByKey.get('composed')!.count).toBe(1);
+    expect(uByKey.get('sensor')!.count).toBe(0);
+    expect(uByKey.get('other')!.count).toBe(0);
 
-    // Filtering by category + search returns exact subset
+    // Multi-token search across title, maker, tags, category, python_attr, and DoF
+    expect(filterCatalogEntries(starterEntries, { query: 'anymal' }).length).toBeGreaterThanOrEqual(3);
+    expect(filterCatalogEntries(starterEntries, { query: 'allegro' }).length).toBeGreaterThanOrEqual(1);
+    expect(filterCatalogEntries(starterEntries, { query: 'boston' }).length).toBeGreaterThanOrEqual(1);
+    expect(filterCatalogEntries(starterEntries, { query: 'h1' }).length).toBeGreaterThanOrEqual(1);
+    expect(
+      filterCatalogEntries(starterEntries, { query: 'robots.anymal_c' }).map((e) => e.python_attr),
+    ).toContain('anymal_c');
+    expect(
+      filterCatalogEntries(starterEntries, { query: 'humanoid' }).length,
+    ).toBeGreaterThanOrEqual(30);
+
+    // Filtering keeps bundled starters cleanly sorted above on-demand library robots
+    const allFiltered = filterCatalogEntries(starterEntries);
+    const firstLazyIdx = allFiltered.findIndex((e) => !isBundledCatalogEntry(e));
+    expect(firstLazyIdx).toBe(15);
+    expect(allFiltered.slice(0, firstLazyIdx).every((e) => isBundledCatalogEntry(e))).toBe(true);
+    expect(allFiltered.slice(firstLazyIdx).every((e) => !isBundledCatalogEntry(e))).toBe(true);
+
+    // Filtering by category + search returns exact subset with bundled starters first
     expect(
       filterCatalogEntries(starterEntries, { query: 'unitree', category: 'arm' }).map((e) => e.id),
-    ).toEqual(['z1']);
-    expect(filterCatalogEntries(starterEntries, { category: 'hand' }).map((e) => e.id)).toEqual([
-      'robotiq_2f85',
-    ]);
+    ).toContain('z1');
+    expect(
+      filterCatalogEntries(starterEntries, { category: 'hand' })[0]?.id,
+    ).toBe('robotiq_2f85');
     expect(filterCatalogEntries(starterEntries, { category: 'other' }).map((e) => e.id)).toEqual([
       'go2_compute',
     ]);
@@ -835,5 +867,482 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
         );
       }
     }
+  });
+});
+
+function dirSizeBytes(dirPath: string): number {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  for (const item of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, item.name);
+    if (item.isDirectory()) {
+      total += dirSizeBytes(full);
+    } else if (item.isFile()) {
+      total += fs.statSync(full).size;
+    }
+  }
+  return total;
+}
+
+function makeBinaryStlBuffer(dx = 0.2, dy = 0.2, dz = 0.3): ArrayBuffer {
+  const buf = new ArrayBuffer(84 + 50);
+  const view = new DataView(buf);
+  view.setUint32(80, 1, true);
+  view.setFloat32(92, 1, true);
+  view.setFloat32(108, dx, true);
+  view.setFloat32(124, dy, true);
+  view.setFloat32(128, dz, true);
+  return buf;
+}
+
+describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX & Copy as Python (#386)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('validates >= 110 unique catalog entries covering all 108 ribcage.robots and compact disk footprint (< 10 MiB / urdf_meshes < 1 MiB)', () => {
+    const entries = loadStarterCatalogEntries();
+    expect(entries.length).toBeGreaterThanOrEqual(110);
+
+    const ids = new Set<string>();
+    const pythonAttrs = new Set<string>();
+    const bundled: CatalogEntry[] = [];
+    const lazy: CatalogEntry[] = [];
+
+    for (const entry of entries) {
+      expect(ids.has(entry.id), `duplicate entry id "${entry.id}"`).toBe(false);
+      ids.add(entry.id);
+      if (entry.python_attr) {
+        expect(entry.python_attr).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
+        pythonAttrs.add(entry.python_attr);
+      }
+      if (entry.lazy) {
+        lazy.push(entry);
+        expect(entry.urdf_source).toBeDefined();
+        expect(entry.urdf_source?.urdf_url).toMatch(/^https:\/\//);
+        expect(entry.urdf_source?.raw_base_url).toMatch(/^https:\/\//);
+        expect(entry.python_attr).toBeTruthy();
+        expect(formatCatalogEntryTierBadge(entry)).toEqual({
+          label: 'URDF · ON DEMAND',
+          kind: 'on-demand',
+        });
+      } else {
+        bundled.push(entry);
+        expect(formatCatalogEntryTierBadge(entry)).toEqual({
+          label: 'BUNDLED',
+          kind: 'bundled',
+        });
+      }
+    }
+
+    expect(bundled.length).toBe(15);
+    expect(lazy.length).toBeGreaterThanOrEqual(95);
+    expect(pythonAttrs.size).toBeGreaterThanOrEqual(108);
+
+    // Verify sorting puts bundled starters first even when input is mixed
+    const mixed = [lazy[0]!, bundled[0]!, lazy[1]!, bundled[1]!];
+    const sorted = sortCatalogEntries(mixed);
+    expect(sorted.map((e) => e.id)).toEqual([
+      bundled[0]!.id,
+      bundled[1]!.id,
+      lazy[0]!.id,
+      lazy[1]!.id,
+    ]);
+
+    // Verify disk footprint constraints
+    const totalCatalogBytes = dirSizeBytes(CATALOG_DIR);
+    const urdfMeshesBytes = dirSizeBytes(path.join(CATALOG_DIR, 'urdf_meshes'));
+    expect(totalCatalogBytes).toBeLessThan(10 * 1024 * 1024);
+    expect(urdfMeshesBytes).toBeLessThan(1 * 1024 * 1024);
+  });
+
+  it('threads onProgress across concurrent listeners, caches remote URDF rigs, and recovers cleanly from fetch errors', async () => {
+    const rawBase =
+      'https://raw.githubusercontent.com/example/anymal_c_simple_description/f160b8f7fed840c47a6febe8e2bc78b32bf43a68';
+    const urdfUrl = `${rawBase}/urdf/anymal.urdf`;
+    const mesh1Url = `${rawBase}/meshes/base.stl`;
+    const mesh2Url = `${rawBase}/meshes/hip.stl`;
+    const urdfXml = `<?xml version="1.0"?>
+<robot name="anymal_c">
+  <link name="base">
+    <visual><geometry><mesh filename="package://anymal_c_simple_description/meshes/base.stl"/></geometry></visual>
+  </link>
+  <link name="LF_HIP">
+    <visual><geometry><mesh filename="package://anymal_c_simple_description/meshes/hip.stl"/></geometry></visual>
+  </link>
+  <joint name="LF_HAA" type="revolute">
+    <parent link="base"/><child link="LF_HIP"/>
+    <origin xyz="0.3 0.1 0" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const stlBuf = makeBinaryStlBuffer();
+    let resolveMesh2!: (res: Response) => void;
+    let urdfFetches = 0;
+    let meshFetches = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === urdfUrl) {
+        urdfFetches += 1;
+        return new Response(urdfXml, { status: 200 });
+      }
+      if (url === mesh1Url) {
+        meshFetches += 1;
+        return new Response(stlBuf.slice(0), { status: 200 });
+      }
+      if (url === mesh2Url) {
+        meshFetches += 1;
+        return await new Promise<Response>((resolve) => {
+          resolveMesh2 = resolve;
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const entry: CatalogEntry = {
+      id: 'robot_anymal_c',
+      title: 'ANYbotics ANYmal C',
+      category: 'quadruped',
+      description: 'ANYmal C quadruped from ribcage.robots.anymal_c.',
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: '',
+      link_count: 0,
+      mount_count: 0,
+      maker: 'ANYbotics',
+      dof: 12,
+      lazy: true,
+      cached: false,
+      python_attr: 'anymal_c',
+      urdf: urdfUrl,
+      urdf_source: {
+        host: 'github.com',
+        repo: 'example/anymal_c_simple_description',
+        commit: 'f160b8f7fed840c47a6febe8e2bc78b32bf43a68',
+        package_dir: '',
+        urdf_path: 'urdf/anymal.urdf',
+        raw_base_url: rawBase,
+        urdf_url: urdfUrl,
+      },
+    };
+
+    const catalog: LoadedCatalog = {
+      source: 'static',
+      baseUrl: 'https://studio.example.com/catalog/catalog.json',
+      entries: [entry],
+    };
+
+    const loader = new CatalogSpecLoader({ fetchImpl: fetchMock });
+    const progressA: Array<[number, number, string]> = [];
+    const progressB: Array<[number, number, string]> = [];
+
+    const p1 = loader.load(catalog, entry, {
+      onProgress: (l, t, label) => progressA.push([l, t, label]),
+    });
+    // Wait until mesh1 finishes and mesh2 is pending
+    await flushAsync(25);
+
+    // Second concurrent listener joins the in-flight load (no duplicate fetch!)
+    const p2 = loader.load(catalog, entry, {
+      onProgress: (l, t, label) => progressB.push([l, t, label]),
+    });
+
+    resolveMesh2(new Response(stlBuf.slice(0), { status: 200 }));
+    const [specA, specB] = await Promise.all([p1, p2]);
+
+    expect(urdfFetches).toBe(1);
+    expect(meshFetches).toBe(2);
+    expect(specA.name).toBe('anymal_c');
+    expect(specA.base).toEqual({ kind: 'catalog', robot: 'anymal_c' });
+    expect(specA.python_attr).toBe('anymal_c');
+    expect(specA).toEqual(specB);
+    expect(specA).not.toBe(specB);
+
+    // Progress fired FETCHING URDF… then mesh 1/2 and 2/2
+    expect(progressA[0]).toEqual([0, 0, 'FETCHING URDF…']);
+    expect(progressA.some(([l, t]) => l === 1 && t === 2)).toBe(true);
+    expect(progressA.some(([l, t]) => l === 2 && t === 2)).toBe(true);
+    // Late listener also received replayed + final progress
+    expect(progressB.some(([l, t]) => l === 2 && t === 2)).toBe(true);
+
+    // Entry transitioned from URDF · ON DEMAND to CACHED
+    expect(entry.lazy).toBe(false);
+    expect(entry.cached).toBe(true);
+    expect(formatCatalogEntryTierBadge(entry)).toEqual({ label: 'CACHED', kind: 'cached' });
+
+    // Second load hits cache immediately with zero extra network calls
+    const specC = await loader.load(catalog, entry);
+    expect(urdfFetches).toBe(1);
+    expect(meshFetches).toBe(2);
+    expect(specC.name).toBe('anymal_c');
+
+    // Python codegen emits clean from ribcage import robots + rc.Rig.from_urdf(robots.anymal_c)
+    expect(generateRigPythonCode(specC)).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.anymal_c)\n',
+    );
+
+    // Failing remote URDF does NOT poison cache or flip entry.lazy
+    const brokenEntry: CatalogEntry = {
+      ...entry,
+      id: 'robot_broken_urdf',
+      lazy: true,
+      cached: false,
+      python_attr: 'broken_urdf',
+      urdf: `${rawBase}/urdf/missing.urdf`,
+      urdf_source: { ...entry.urdf_source!, urdf_url: `${rawBase}/urdf/missing.urdf` },
+    };
+    await expect(loader.load(catalog, brokenEntry)).rejects.toThrow(/HTTP 404/);
+    expect(loader.hasCached('robot_broken_urdf')).toBe(false);
+    expect(loader.isLoading('robot_broken_urdf')).toBe(false);
+    expect(brokenEntry.lazy).toBe(true);
+  });
+
+  it('static-mode StudioApp skips hover fetch on lazy remote robots, shows live URDF/mesh progress, attaches sensors, and recovers from errors', async () => {
+    const rawBase =
+      'https://raw.githubusercontent.com/example/ur5_description/abcdef0123456789abcdef0123456789abcdef01';
+    const ur5UrdfUrl = `${rawBase}/urdf/ur5.urdf`;
+    const ur5Mesh1Url = `${rawBase}/meshes/base.stl`;
+    const ur5Mesh2Url = `${rawBase}/meshes/shoulder.stl`;
+    const brokenUrdfUrl = `${rawBase}/urdf/broken.urdf`;
+
+    const ur5UrdfXml = `<?xml version="1.0"?>
+<robot name="ur5">
+  <link name="base_link">
+    <visual><geometry><mesh filename="package://ur5_description/meshes/base.stl"/></geometry></visual>
+  </link>
+  <link name="shoulder_link">
+    <visual><geometry><mesh filename="package://ur5_description/meshes/shoulder.stl"/></geometry></visual>
+  </link>
+  <joint name="shoulder_pan_joint" type="revolute">
+    <parent link="base_link"/><child link="shoulder_link"/>
+    <origin xyz="0 0 0.089" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const go2Spec = makeMinimalRigSpec('go2', 'base', 6);
+    const midSpec = makeMinimalRigSpec('mid360', 'mid360', 2);
+    midSpec.base = { kind: 'preset', ref: 'hardware.mid360.rig:Mid360' };
+    const stlBuf = makeBinaryStlBuffer();
+
+    const staticCatalogDoc = {
+      schema_version: 'ribcage.studio.catalog.v1',
+      entries: [
+        {
+          id: 'go2_webrtc',
+          title: 'Unitree Go2',
+          category: 'quadruped',
+          description: 'Bundled starter quadruped',
+          spec: 'go2_webrtc.rig.json',
+          glb: 'go2_webrtc.glb',
+          glb_bytes: 120_000,
+          source_hash: 'a'.repeat(64),
+          link_count: 6,
+          mount_count: 0,
+          maker: 'UNITREE Robotics',
+          dof: 12,
+          attachable: false,
+        },
+        {
+          id: 'mid360',
+          title: 'Livox Mid-360',
+          category: 'sensor',
+          description: '3D LiDAR sensor',
+          spec: 'mid360.rig.json',
+          glb: 'mid360.glb',
+          glb_bytes: 91_708,
+          source_hash: 'b'.repeat(64),
+          link_count: 2,
+          mount_count: 0,
+          maker: 'Livox',
+          dof: 0,
+          attachable: true,
+        },
+        {
+          id: 'robot_ur5',
+          title: 'Universal Robots UR5',
+          category: 'arm',
+          description: 'Universal Robots UR5 (6 DoF) from ribcage.robots.ur5.',
+          spec: '',
+          glb: '',
+          glb_bytes: 0,
+          source_hash: '',
+          link_count: 0,
+          mount_count: 0,
+          maker: 'Universal Robots',
+          dof: 6,
+          tags: ['arm'],
+          attachable: true,
+          lazy: true,
+          cached: false,
+          python_attr: 'ur5',
+          urdf: ur5UrdfUrl,
+          urdf_source: {
+            host: 'github.com',
+            repo: 'example/ur5_description',
+            commit: 'abcdef0123456789abcdef0123456789abcdef01',
+            package_dir: '',
+            urdf_path: 'urdf/ur5.urdf',
+            raw_base_url: rawBase,
+            urdf_url: ur5UrdfUrl,
+          },
+        },
+        {
+          id: 'robot_offline_arm',
+          title: 'Offline Arm',
+          category: 'arm',
+          description: 'Failing remote arm',
+          spec: '',
+          glb: '',
+          glb_bytes: 0,
+          source_hash: '',
+          link_count: 0,
+          mount_count: 0,
+          maker: 'Offline',
+          dof: 6,
+          tags: ['arm'],
+          attachable: true,
+          lazy: true,
+          cached: false,
+          python_attr: 'offline_arm',
+          urdf: brokenUrdfUrl,
+          urdf_source: {
+            host: 'github.com',
+            repo: 'example/ur5_description',
+            commit: 'abcdef0123456789abcdef0123456789abcdef01',
+            package_dir: '',
+            urdf_path: 'urdf/broken.urdf',
+            raw_base_url: rawBase,
+            urdf_url: brokenUrdfUrl,
+          },
+        },
+      ],
+    };
+
+    let ur5UrdfFetches = 0;
+    let resolveUr5Urdf!: (res: Response) => void;
+    let resolveUr5Mesh2!: (res: Response) => void;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/catalog') {
+        return new Response('not found', { status: 404 });
+      }
+      if (url.endsWith('catalog.json')) {
+        return new Response(JSON.stringify(staticCatalogDoc), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('go2_webrtc.rig.json')) {
+        return new Response(JSON.stringify(go2Spec), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('mid360.rig.json')) {
+        return new Response(JSON.stringify(midSpec), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === ur5UrdfUrl) {
+        ur5UrdfFetches += 1;
+        return await new Promise<Response>((resolve) => {
+          resolveUr5Urdf = resolve;
+        });
+      }
+      if (url === ur5Mesh1Url) {
+        return new Response(stlBuf.slice(0), { status: 200 });
+      }
+      if (url === ur5Mesh2Url) {
+        return await new Promise<Response>((resolve) => {
+          resolveUr5Mesh2 = resolve;
+        });
+      }
+      if (url === brokenUrdfUrl) {
+        return new Response('Upstream GitHub 503', { status: 503 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = new RibcageStudioApp(root, {
+      initialRigId: 'go2_webrtc',
+      fetchImpl: fetchMock,
+    });
+    await flushAsync(40);
+
+    // Bundled card displays BUNDLED badge; lazy remote card displays URDF · ON DEMAND badge
+    const go2Card = root.querySelector<HTMLElement>('[data-catalog-id="go2_webrtc"]')!;
+    const ur5Card = root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')!;
+    expect(go2Card.getAttribute('data-catalog-tier')).toBe('bundled');
+    expect(go2Card.textContent).toContain('BUNDLED');
+    expect(ur5Card.getAttribute('data-catalog-tier')).toBe('on-demand');
+    expect(ur5Card.textContent).toContain('URDF · ON DEMAND');
+
+    // Hovering lazy remote robot MUST NOT trigger any network fetch
+    ur5Card.dispatchEvent(new Event('pointerenter', { bubbles: true }));
+    await flushAsync(20);
+    expect(ur5UrdfFetches).toBe(0);
+
+    // Clicking Load Base starts fetch & shows inline FETCHING URDF… progress
+    const loadUr5Btn = ur5Card.querySelector<HTMLButtonElement>('button')!;
+    loadUr5Btn.click();
+    await flushAsync(10);
+
+    expect(ur5UrdfFetches).toBe(1);
+    const loadingCard = root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')!;
+    expect(loadingCard.classList.contains('is-loading')).toBe(true);
+    expect(loadingCard.textContent).toContain('FETCHING URDF…');
+
+    // Resolve URDF XML -> mesh 1 completes immediately, card shows MESHES 1/2…
+    resolveUr5Urdf(new Response(ur5UrdfXml, { status: 200 }));
+    await flushAsync(25);
+    expect(
+      root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')?.textContent,
+    ).toContain('MESHES 1/2…');
+
+    // Resolve mesh 2 -> UR5 loads cleanly, card transitions to CACHED & READY · 2L
+    resolveUr5Mesh2(new Response(stlBuf.slice(0), { status: 200 }));
+    await flushAsync(40);
+
+    expect(app.getSpec()?.name).toBe('ur5');
+    const cachedCard = root.querySelector<HTMLElement>('[data-catalog-id="robot_ur5"]')!;
+    expect(cachedCard.classList.contains('is-loading')).toBe(false);
+    expect(cachedCard.getAttribute('data-catalog-tier')).toBe('cached');
+    expect(cachedCard.textContent).toContain('CACHED');
+    expect(cachedCard.textContent).toContain('READY · 2L');
+
+    // Attach Mid-360 onto loaded UR5 and verify Copy as Python
+    const midCard = root.querySelector<HTMLElement>('[data-catalog-id="mid360"]')!;
+    const attachMidBtn = midCard.querySelectorAll<HTMLButtonElement>('button')[1]!;
+    attachMidBtn.click();
+    await flushAsync(40);
+
+    expect(app.getSpec()?.mounts.length).toBe(1);
+    const pyCode = generateRigPythonCode(app.getSpec()!);
+    expect(pyCode).toContain('from ribcage import robots');
+    expect(pyCode).toContain('rig = rc.Rig.from_urdf(robots.ur5)');
+    expect(pyCode).toContain('Mid360()');
+
+    // Clicking Load Base on failing remote robot clears loading state cleanly & surfaces error
+    const brokenCard = root.querySelector<HTMLElement>('[data-catalog-id="robot_offline_arm"]')!;
+    brokenCard.querySelector<HTMLButtonElement>('button')!.click();
+    await flushAsync(40);
+
+    const updatedBrokenCard = root.querySelector<HTMLElement>(
+      '[data-catalog-id="robot_offline_arm"]',
+    )!;
+    expect(updatedBrokenCard.classList.contains('is-loading')).toBe(false);
+    expect(updatedBrokenCard.getAttribute('data-catalog-error')).toBe('true');
+    expect(updatedBrokenCard.querySelector('.studio-catalog-error')?.textContent).toContain('503');
+    expect(updatedBrokenCard.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
+    expect(app.getSpec()?.name).toBe('ur5'); // existing scene preserved!
+
+    app.destroy();
   });
 });

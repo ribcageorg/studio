@@ -65,5 +65,15 @@
       "package://robotiq_arg85_description/meshes/inner_finger_fine.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_fine.STL",
       "package://robotiq_arg85_description/meshes/inner_finger_coarse.STL": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/meshes/inner_finger_coarse.STL"
     }
+  },
+  "python_attr": "robotiq_2f85",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "a-price/robotiq_arg85_description",
+    "commit": "a65190bdbb0666609fe7e8c3bb17341e09e81625",
+    "package_dir": "",
+    "urdf_path": "robots/robotiq_arg85_description.URDF",
+    "raw_base_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625",
+    "urdf_url": "https://raw.githubusercontent.com/a-price/robotiq_arg85_description/a65190bdbb0666609fe7e8c3bb17341e09e81625/robots/robotiq_arg85_description.URDF"
   }
 }

@@ -48,12 +48,24 @@ function loadCatalogSpecFromDisk(filename: string): RigSpec {
 describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => {
   const catalogDoc = JSON.parse(
     fs.readFileSync(path.join(CATALOG_DIR, 'catalog.json'), 'utf-8'),
-  ) as { entries: Array<{ id: string; spec: string; glb: string }> };
-  const catalogFiles = catalogDoc.entries.map((e) => e.spec);
+  ) as {
+    entries: Array<{
+      id: string;
+      spec: string;
+      glb: string;
+      lazy?: boolean;
+      python_attr?: string;
+      urdf_source?: { urdf_url: string };
+    }>;
+  };
+  const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
+  const catalogFiles = bundledEntries.map((e) => e.spec);
 
-  it('loads and losslessly round-trips every real synced catalog *.rig.json (15 starter entries)', () => {
-    expect(catalogDoc.entries.length).toBe(15);
-    for (const entry of catalogDoc.entries) {
+  it('loads and losslessly round-trips every real synced catalog *.rig.json (15 bundled starters + 100+ library entries)', () => {
+    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
+    expect(new Set(catalogDoc.entries.map((e) => e.id)).size).toBe(catalogDoc.entries.length);
+    expect(bundledEntries.length).toBe(15);
+    for (const entry of bundledEntries) {
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
     }
@@ -507,6 +519,67 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
       'rig.attach(payload_1, parent="base", name="payload", transform=Transform.from_xyz(z=0.15))',
     );
   });
+
+  it('emits clean from ribcage import robots Python for remote library robots, renames, and composed mounts (#386)', () => {
+    const spotSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'spot',
+      root_link: 'body',
+      base: { kind: 'catalog', robot: 'spot' },
+      python_attr: 'spot',
+      frames: [],
+      mounts: [],
+    };
+    expect(generateRigPythonCode(spotSpec)).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.spot)\n',
+    );
+    // Default robot_<attr> catalog id name omits redundant name=...
+    expect(generateRigPythonCode({ ...spotSpec, name: 'robot_spot' })).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.spot)\n',
+    );
+    // Explicit user rename preserves name="..."
+    expect(generateRigPythonCode({ ...spotSpec, name: 'spot_field' })).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.spot, name="spot_field")\n',
+    );
+    // URDF base carrying python_attr metadata resolves cleanly to robots.<attr>
+    const ur5UrdfSpec: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'ur5',
+      root_link: 'base_link',
+      base: { kind: 'urdf', path: 'https://raw.githubusercontent.com/example/ur5.urdf' },
+      python_attr: 'ur5',
+      frames: [],
+      mounts: [],
+    };
+    expect(generateRigPythonCode(ur5UrdfSpec)).toBe(
+      'from ribcage import robots\nimport ribcage as rc\n\nrig = rc.Rig.from_urdf(robots.ur5)\n',
+    );
+    // Composed remote base (spot) + attached bundled sensor (Mid360) + attached robot arm (piper)
+    const mid360 = loadCatalogSpecFromDisk('mid360.rig.json');
+    const piper = loadCatalogSpecFromDisk('piper.rig.json');
+    const withLidar = attachSubRig(spotSpec, mid360, {
+      name: 'lidar',
+      parent: 'body',
+      xyz: [0.1, 0, 0.2] as Vec3,
+      rpy_deg: [0, 0, 0] as Vec3,
+    }).spec;
+    const withArm = attachSubRig(withLidar, piper, {
+      name: 'arm',
+      parent: 'body',
+      xyz: [0.25, 0, 0.15] as Vec3,
+      rpy_deg: [0, 0, 0] as Vec3,
+    }).spec;
+
+    const composedCode = generateRigPythonCode(withArm);
+    expect(composedCode).toContain('from ribcage import robots');
+    expect(composedCode).toContain('import ribcage as rc');
+    expect(composedCode).toContain('from hardware.mid360.rig import Mid360');
+    expect(composedCode).toContain('rig = rc.Rig.from_urdf(robots.spot)');
+    expect(composedCode).toContain('lidar_1 = Mid360()');
+    expect(composedCode).toContain('arm_2 = rc.Rig.from_urdf(robots.piper)');
+    expect(composedCode).toContain('rig.attach(lidar_1, parent="body", name="lidar"');
+    expect(composedCode).toContain('rig.attach(arm_2, parent="body", name="arm"');
+  });
 });
 
 describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback)', () => {
@@ -528,7 +601,8 @@ describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback
 
     const fromApi = await fetchStudioCatalog({ fetchImpl: apiFetch as unknown as typeof fetch });
     expect(fromApi.source).toBe('api');
-    expect(fromApi.entries.length).toBe(15);
+    expect(fromApi.entries.length).toBe(sampleDoc.entries.length);
+    expect(fromApi.entries.length).toBeGreaterThanOrEqual(110);
 
     const staticFallbackFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

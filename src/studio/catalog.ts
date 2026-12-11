@@ -1,7 +1,15 @@
+import { isInMemoryGlbUri } from '../spec/inMemoryRigRegistry';
 import { extractResponseErrorMessage, loadRigSpec, resolveAssetUrl } from '../spec/loader';
 import type { CatalogUrdfSource, RigSpec } from '../spec/types';
 
 export type { CatalogUrdfSource };
+
+export type CatalogLoadProgressCallback = (loaded: number, total: number, label: string) => void;
+
+export interface CatalogEntryTierBadge {
+  label: 'BUNDLED' | 'URDF · ON DEMAND' | 'CACHED';
+  kind: 'bundled' | 'on-demand' | 'cached';
+}
 
 export interface CatalogEntry {
   id: string;
@@ -296,25 +304,101 @@ export async function fetchStudioCatalog(options?: {
   };
 }
 
+function synthesizeUrdfSourceFromUrl(urdfUrl: string): CatalogUrdfSource {
+  const trimmed = urdfUrl.trim();
+  const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+  try {
+    const parsed = new URL(trimmed, baseHref);
+    const slashIdx = parsed.pathname.lastIndexOf('/');
+    const dirPath = slashIdx >= 0 ? parsed.pathname.slice(0, slashIdx) : '';
+    const fileName = slashIdx >= 0 ? parsed.pathname.slice(slashIdx + 1) : parsed.pathname;
+    const rawBaseUrl = `${parsed.origin}${dirPath}`;
+    return {
+      host: parsed.host,
+      repo: '',
+      commit: '',
+      package_dir: '',
+      urdf_path: fileName || 'robot.urdf',
+      raw_base_url: rawBaseUrl,
+      urdf_url: parsed.toString(),
+    };
+  } catch {
+    const slashIdx = trimmed.lastIndexOf('/');
+    const rawBaseUrl = slashIdx >= 0 ? trimmed.slice(0, slashIdx) : '';
+    const fileName = slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+    return {
+      host: '',
+      repo: '',
+      commit: '',
+      package_dir: '',
+      urdf_path: fileName || 'robot.urdf',
+      raw_base_url: rawBaseUrl,
+      urdf_url: trimmed,
+    };
+  }
+}
+
+/**
+ * Returns true if this catalog entry is a pre-built bundled starter (local `.rig.json` + `.glb`)
+ * rather than an on-demand library robot. Remains stable after an on-demand robot is cached.
+ */
+export function isBundledCatalogEntry(
+  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'glb' | 'glb_bytes' | 'lazy'>,
+): boolean {
+  if (entry.lazy) return false;
+  if (entry.glb_bytes > 0) return true;
+  const specPath = resolveCatalogEntrySpecPath(entry);
+  return (
+    specPath.length > 0 &&
+    !specPath.startsWith('/api/robots/') &&
+    !isInMemoryGlbUri(entry.glb)
+  );
+}
+
+/**
+ * Returns true if loading this catalog entry should fetch and parse its upstream URDF
+ * directly in the browser via `loadRemoteUrdfRig` instead of fetching a `.rig.json` spec.
+ * In `api` mode, lazy entries with a `/api/robots/...` spec path stay on the backend API.
+ */
+export function isRemoteUrdfCatalogEntry(
+  catalog: Pick<LoadedCatalog, 'source'>,
+  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'lazy' | 'urdf_source' | 'urdf'>,
+): boolean {
+  const hasRemoteSource = Boolean(entry.urdf_source || entry.urdf?.trim());
+  if (!hasRemoteSource) return false;
+  const specPath = resolveCatalogEntrySpecPath(entry);
+  if (catalog.source === 'api' && specPath.length > 0) {
+    return false;
+  }
+  if (!specPath) {
+    return true;
+  }
+  return Boolean(entry.lazy && (catalog.source === 'static' || catalog.source === 'remote'));
+}
+
 export async function loadCatalogEntrySpec(
   catalog: LoadedCatalog,
   entry: CatalogEntry,
   options?: {
     fetchImpl?: typeof fetch;
-    onProgress?: (loaded: number, total: number, label: string) => void;
+    onProgress?: CatalogLoadProgressCallback;
   },
 ): Promise<RigSpec> {
-  const specPath = resolveCatalogEntrySpecPath(entry);
-  if (!specPath && entry.urdf_source) {
+  if (isRemoteUrdfCatalogEntry(catalog, entry)) {
+    const resolvedUrdf = entry.urdf ? resolveAssetUrl(entry.urdf, catalog.baseUrl) : '';
+    const source = entry.urdf_source ?? synthesizeUrdfSourceFromUrl(resolvedUrdf);
+    options?.onProgress?.(0, 0, 'FETCHING URDF…');
     const { loadRemoteUrdfRig } = await import('../spec/browserUrdfLoader');
     const result = await loadRemoteUrdfRig({
-      source: entry.urdf_source,
+      source,
       entry,
       fetchImpl: options?.fetchImpl,
       onProgress: options?.onProgress,
     });
     return result.spec;
   }
+
+  const specPath = resolveCatalogEntrySpecPath(entry);
   if (!specPath) {
     throw new Error(`Catalog entry "${entry.id}" is missing a spec URL`);
   }
@@ -324,9 +408,14 @@ export async function loadCatalogEntrySpec(
     fetchImpl: options?.fetchImpl,
   });
 
-  // Merge catalog-level URDF asset URLs onto spec.assets if not already present
+  // Merge catalog-level URDF asset URLs & Python robot metadata onto spec if not already present
   const resolvedEntry = resolveCatalogEntryUrdfAssets(entry, catalog.baseUrl);
-  if (resolvedEntry.urdf || resolvedEntry.urdf_meshes || resolvedEntry.urdf_manifest) {
+  if (
+    resolvedEntry.urdf ||
+    resolvedEntry.urdf_meshes ||
+    resolvedEntry.urdf_manifest ||
+    resolvedEntry.urdf_source
+  ) {
     const assets = spec.assets ? { ...spec.assets } : {};
     if (!assets.urdf && resolvedEntry.urdf) {
       assets.urdf = resolvedEntry.urdf;
@@ -337,7 +426,16 @@ export async function loadCatalogEntrySpec(
     if (!assets.urdf_manifest && resolvedEntry.urdf_manifest) {
       assets.urdf_manifest = resolvedEntry.urdf_manifest;
     }
+    if (!assets.urdf_source && resolvedEntry.urdf_source) {
+      assets.urdf_source = { ...resolvedEntry.urdf_source };
+    }
     spec.assets = assets;
+  }
+  if (!spec.python_attr && entry.python_attr) {
+    spec.python_attr = entry.python_attr;
+  }
+  if (!spec.urdf_source && entry.urdf_source) {
+    spec.urdf_source = { ...entry.urdf_source };
   }
 
   return spec;
@@ -380,6 +478,11 @@ export function markCatalogEntryReady(entry: CatalogEntry, spec: RigSpec): Catal
 export class CatalogSpecLoader {
   private readonly cache = new Map<string, RigSpec>();
   private readonly inflight = new Map<string, Promise<RigSpec>>();
+  private readonly progressListeners = new Map<string, Set<CatalogLoadProgressCallback>>();
+  private readonly lastProgress = new Map<
+    string,
+    { loaded: number; total: number; label: string }
+  >();
   private readonly fetchImpl?: typeof fetch;
 
   constructor(options?: { fetchImpl?: typeof fetch }) {
@@ -398,7 +501,11 @@ export class CatalogSpecLoader {
     return this.inflight.has(id);
   }
 
-  async load(catalog: LoadedCatalog, entry: CatalogEntry): Promise<RigSpec> {
+  async load(
+    catalog: LoadedCatalog,
+    entry: CatalogEntry,
+    options?: { onProgress?: CatalogLoadProgressCallback },
+  ): Promise<RigSpec> {
     const cached = this.cache.get(entry.id);
     if (cached) {
       return structuredClone(cached);
@@ -406,11 +513,47 @@ export class CatalogSpecLoader {
 
     const existing = this.inflight.get(entry.id);
     if (existing) {
+      if (options?.onProgress) {
+        let listeners = this.progressListeners.get(entry.id);
+        if (!listeners) {
+          listeners = new Set();
+          this.progressListeners.set(entry.id, listeners);
+        }
+        listeners.add(options.onProgress);
+        const last = this.lastProgress.get(entry.id);
+        if (last) {
+          try {
+            options.onProgress(last.loaded, last.total, last.label);
+          } catch {
+            // Ignore listener errors so shared load never breaks
+          }
+        }
+      }
       return existing.then((spec) => structuredClone(spec));
     }
 
+    const listeners = new Set<CatalogLoadProgressCallback>();
+    if (options?.onProgress) {
+      listeners.add(options.onProgress);
+    }
+    this.progressListeners.set(entry.id, listeners);
+
+    const emitProgress: CatalogLoadProgressCallback = (loaded, total, label) => {
+      this.lastProgress.set(entry.id, { loaded, total, label });
+      const current = this.progressListeners.get(entry.id);
+      if (!current) return;
+      for (const listener of current) {
+        try {
+          listener(loaded, total, label);
+        } catch {
+          // Ignore listener errors
+        }
+      }
+    };
+
     const promise = loadCatalogEntrySpec(catalog, entry, {
       fetchImpl: this.fetchImpl,
+      onProgress: emitProgress,
     })
       .then((spec) => {
         this.cache.set(entry.id, spec);
@@ -419,6 +562,8 @@ export class CatalogSpecLoader {
       })
       .finally(() => {
         this.inflight.delete(entry.id);
+        this.progressListeners.delete(entry.id);
+        this.lastProgress.delete(entry.id);
       });
 
     this.inflight.set(entry.id, promise);
@@ -428,6 +573,8 @@ export class CatalogSpecLoader {
   clear(): void {
     this.cache.clear();
     this.inflight.clear();
+    this.progressListeners.clear();
+    this.lastProgress.clear();
   }
 }
 
@@ -485,7 +632,7 @@ function formatExtraCategoryLabel(key: string): string {
 }
 
 /**
- * Case-insensitive multi-token AND search across title, id, maker, category,
+ * Case-insensitive multi-token AND search across title, id, python_attr, maker, category,
  * tags, DoF, and description.
  */
 export function matchesCatalogSearch(entry: CatalogEntry, query: string): boolean {
@@ -497,9 +644,12 @@ export function matchesCatalogSearch(entry: CatalogEntry, query: string): boolea
   const normalizedCat = normalizeCatalogCategory(entry.category);
   const dofText =
     typeof entry.dof === 'number' && entry.dof > 0 ? `${entry.dof} dof ${entry.dof}-dof` : '';
+  const pyAttr = entry.python_attr?.trim() ?? '';
   const haystack = [
     entry.title,
     entry.id,
+    pyAttr,
+    pyAttr ? `robots.${pyAttr}` : '',
     entry.maker ?? '',
     entry.category,
     normalizedCat,
@@ -514,7 +664,25 @@ export function matchesCatalogSearch(entry: CatalogEntry, query: string): boolea
 }
 
 /**
- * Filters catalog entries by both search query and active category pill.
+ * Sorts catalog entries so instant bundled starters always appear cleanly at the top
+ * of each section, followed by on-demand library robots (preserving relative order in each tier).
+ */
+export function sortCatalogEntries(entries: readonly CatalogEntry[]): CatalogEntry[] {
+  const bundled: CatalogEntry[] = [];
+  const onDemand: CatalogEntry[] = [];
+  for (const entry of entries) {
+    if (isBundledCatalogEntry(entry)) {
+      bundled.push(entry);
+    } else {
+      onDemand.push(entry);
+    }
+  }
+  return [...bundled, ...onDemand];
+}
+
+/**
+ * Filters catalog entries by both search query and active category pill, keeping bundled
+ * starters sorted cleanly above on-demand library robots.
  */
 export function filterCatalogEntries(
   entries: readonly CatalogEntry[],
@@ -523,7 +691,7 @@ export function filterCatalogEntries(
   const query = options.query ?? '';
   const activeCategory = (options.category ?? 'all').trim().toLowerCase() || 'all';
 
-  return entries.filter((entry) => {
+  const matched = entries.filter((entry) => {
     if (!matchesCatalogSearch(entry, query)) {
       return false;
     }
@@ -532,6 +700,8 @@ export function filterCatalogEntries(
     }
     return normalizeCatalogCategory(entry.category) === activeCategory;
   });
+
+  return sortCatalogEntries(matched);
 }
 
 /**
@@ -605,6 +775,24 @@ export function formatCatalogMakerDof(entry: Pick<CatalogEntry, 'maker' | 'dof'>
       ? `${entry.dof} DoF`
       : null;
   return { maker, dofLabel };
+}
+
+/**
+ * Returns the source-tier badge for a catalog card:
+ * - `BUNDLED` for instant pre-built starter entries
+ * - `URDF · ON DEMAND` for unmaterialized lazy library robots
+ * - `CACHED` once an on-demand library robot has been fetched and cached in-session
+ */
+export function formatCatalogEntryTierBadge(
+  entry: Pick<CatalogEntry, 'spec' | 'specUrl' | 'glb' | 'glb_bytes' | 'lazy' | 'cached'>,
+): CatalogEntryTierBadge {
+  if (isBundledCatalogEntry(entry)) {
+    return { label: 'BUNDLED', kind: 'bundled' };
+  }
+  if (entry.lazy) {
+    return { label: 'URDF · ON DEMAND', kind: 'on-demand' };
+  }
+  return { label: 'CACHED', kind: 'cached' };
 }
 
 /**

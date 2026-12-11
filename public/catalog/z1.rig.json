@@ -60,5 +60,15 @@
       "package://z1_description/meshes/visual/z1_Link05.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link05.dae",
       "package://z1_description/meshes/visual/z1_Link06.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/meshes/visual/z1_Link06.dae"
     }
+  },
+  "python_attr": "z1",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "unitreerobotics/unitree_ros",
+    "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+    "package_dir": "robots/z1_description",
+    "urdf_path": "robots/z1_description/xacro/z1.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+    "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/z1_description/xacro/z1.urdf"
   }
 }

@@ -176,6 +176,7 @@ export interface RigAssets {
   urdf?: string;
   urdf_meshes?: Record<string, string>;
   urdf_manifest?: string;
+  urdf_source?: CatalogUrdfSource | null;
 }
 
 export interface RigSpec {
@@ -191,6 +192,8 @@ export interface RigSpec {
   pose?: Record<string, number>;
   bounds?: RigBoundsSpec | null;
   assets?: RigAssets | null;
+  python_attr?: string | null;
+  urdf_source?: CatalogUrdfSource | null;
 }
 
 export type WorldKey = 'mujoco' | 'real' | 'replay' | (string & {});

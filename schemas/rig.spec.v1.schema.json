@@ -102,6 +102,29 @@
         }
       ],
       "description": "Optional exported 3D viewer asset metadata populated by `export_viewer_bundle(...)`."
+    },
+    "python_attr": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional `ribcage.robots` Python attribute name (e.g. `spot`, `piper`, `go2`) for `rc.Rig.from_urdf(robots.<python_attr>)`."
+    },
+    "urdf_source": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/urdfSourceSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional pinned immutable upstream URDF source coordinates for remote catalog/browser loading."
     }
   },
   "$defs": {
@@ -501,6 +524,60 @@
             "minLength": 1
           },
           "description": "Optional mapping from raw `<mesh filename=\"...\">` attribute strings in `urdf` to fetchable mesh URLs or relative paths."
+        },
+        "urdf_source": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/urdfSourceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional pinned immutable upstream URDF source coordinates associated with `assets.urdf`."
+        }
+      }
+    },
+    "urdfSourceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "repo",
+        "commit",
+        "package_dir",
+        "urdf_path",
+        "raw_base_url",
+        "urdf_url"
+      ],
+      "description": "Pinned immutable upstream URDF repository coordinates derived from a `ribcage.robots.RobotAsset`.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "package_dir": {
+          "type": "string"
+        },
+        "urdf_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw_base_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "urdf_url": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

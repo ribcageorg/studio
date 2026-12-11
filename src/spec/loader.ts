@@ -1,5 +1,6 @@
 import type {
   AssetCoordinateSystem,
+  CatalogUrdfSource,
   ContractPort,
   DriverSpec,
   JointSpec,
@@ -539,7 +540,29 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
       resolvedAssetToOriginalPath.set(resolved, manifest);
     }
   }
+  if (raw.urdf_source !== undefined) {
+    const src = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`);
+    if (src) {
+      assets.urdf_source = src;
+    }
+  }
   return assets;
+}
+
+function parseUrdfSource(raw: unknown, path: string): CatalogUrdfSource | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object`);
+  }
+  return {
+    host: parseNonEmptyString(raw.host, `${path}.host`),
+    repo: parseNonEmptyString(raw.repo, `${path}.repo`),
+    commit: parseNonEmptyString(raw.commit, `${path}.commit`),
+    package_dir: typeof raw.package_dir === 'string' ? raw.package_dir : '',
+    urdf_path: parseNonEmptyString(raw.urdf_path, `${path}.urdf_path`),
+    raw_base_url: parseNonEmptyString(raw.raw_base_url, `${path}.raw_base_url`),
+    urdf_url: parseNonEmptyString(raw.urdf_url, `${path}.urdf_url`),
+  };
 }
 
 export function resolveAssetUrl(assetPath: string, baseUrl?: string): string {
@@ -610,6 +633,11 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
 
   const bounds = parseRigBounds(raw.bounds, `${path}.bounds`);
   const assets = parseAssets(raw.assets, `${path}.assets`, baseUrl);
+  const python_attr =
+    raw.python_attr !== undefined && raw.python_attr !== null
+      ? parseNonEmptyString(raw.python_attr, `${path}.python_attr`)
+      : undefined;
+  const urdf_source = parseUrdfSource(raw.urdf_source, `${path}.urdf_source`);
 
   return {
     schema_version: 'rig.spec.v1',
@@ -624,6 +652,8 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     ...(pose ? { pose } : {}),
     ...(bounds ? { bounds } : {}),
     ...(assets ? { assets } : {}),
+    ...(python_attr ? { python_attr } : {}),
+    ...(urdf_source ? { urdf_source } : {}),
   };
 }
 
@@ -888,8 +918,15 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
         ...(rawUrdf ? { urdf: rawUrdf } : {}),
         ...(rawUrdfMeshes ? { urdf_meshes: rawUrdfMeshes } : {}),
         ...(rawManifest ? { urdf_manifest: rawManifest } : {}),
+        ...(spec.assets.urdf_source ? { urdf_source: { ...spec.assets.urdf_source } } : {}),
       };
     }
+  }
+  if (spec.python_attr) {
+    exported.python_attr = spec.python_attr;
+  }
+  if (spec.urdf_source) {
+    exported.urdf_source = { ...spec.urdf_source };
   }
 
   return exported;

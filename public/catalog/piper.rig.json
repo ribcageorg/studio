@@ -69,5 +69,15 @@
       "package://piper_description/meshes/link7.STL": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/meshes/link7.STL",
       "package://piper_description/meshes/link8.STL": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/meshes/link8.STL"
     }
+  },
+  "python_attr": "piper",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "agilexrobotics/Piper_ros",
+    "commit": "ac41fcbcdda598f01b51cf6175ed9a24d0dacadc",
+    "package_dir": "src/piper_description",
+    "urdf_path": "src/piper_description/urdf/piper_description.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc",
+    "urdf_url": "https://raw.githubusercontent.com/agilexrobotics/Piper_ros/ac41fcbcdda598f01b51cf6175ed9a24d0dacadc/src/piper_description/urdf/piper_description.urdf"
   }
 }

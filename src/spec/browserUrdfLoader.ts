@@ -981,7 +981,11 @@ export async function loadRemoteUrdfRig(
 
   // 5. Assemble Three.js scene graph:
   //    rootGroup -> ros_z_up_to_gltf_y_up (Rx(-90 deg)) -> nested link groups in ROS Z-up
-  const rigName = entry?.id?.trim() || parsed.robotName || deriveRobotSlugFromPath(source.urdf_path);
+  const rawEntryId = entry?.id?.trim();
+  const pyAttr = entry?.python_attr?.trim();
+  const preferredRigName =
+    rawEntryId && pyAttr && rawEntryId === `robot_${pyAttr}` ? pyAttr : rawEntryId;
+  const rigName = preferredRigName || parsed.robotName || deriveRobotSlugFromPath(source.urdf_path);
   const rootGroup = new THREE.Group();
   rootGroup.name = rigName;
 
@@ -1081,6 +1085,8 @@ export async function loadRemoteUrdfRig(
     mounts: [],
     drivers: {},
     links: [...parsed.orderedLinks],
+    ...(pyAttr ? { python_attr: pyAttr } : {}),
+    urdf_source: { ...source },
     assets: {
       glb: glbUri,
       coordinate_system: 'gltf_y_up',
@@ -1090,6 +1096,7 @@ export async function loadRemoteUrdfRig(
       bounds,
       urdf: urdfUrl,
       urdf_meshes: { ...urdfMeshes },
+      urdf_source: { ...source },
     },
   };
 

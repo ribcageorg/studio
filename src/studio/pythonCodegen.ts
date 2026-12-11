@@ -1,9 +1,15 @@
 import type { DriverSpec, RigMount, RigSpec, Vec3 } from '../spec/types';
+import type { CatalogEntry } from './catalog';
 
 const ZERO_EPS = 1e-6;
 const RPY_EPS = 1e-4;
 const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENUM_DRIVER_BACKENDS = new Set(['real', 'mujoco']);
+
+export interface GenerateRigPythonOptions {
+  catalog?: readonly Pick<CatalogEntry, 'id' | 'python_attr' | 'urdf' | 'urdf_source'>[];
+}
 
 interface PresetBuiltinMount {
   name: string;
@@ -265,17 +271,53 @@ function formatDriverArg(driver: DriverSpec, imports: Set<string>): string {
   return `rc.DriverSpec(${parts.join(', ')})`;
 }
 
+function resolveCatalogPythonAttr(
+  spec: RigSpec,
+  options?: GenerateRigPythonOptions,
+): string | null {
+  if (spec.base.kind === 'catalog') {
+    const robot = spec.base.robot.trim();
+    return PY_IDENT_RE.test(robot) ? robot : null;
+  }
+  if (spec.base.kind === 'urdf') {
+    const fromSpec = spec.python_attr?.trim();
+    if (fromSpec && PY_IDENT_RE.test(fromSpec)) {
+      return fromSpec;
+    }
+    const urdfCandidates = new Set<string>([
+      spec.base.path,
+      ...(spec.assets?.urdf ? [spec.assets.urdf] : []),
+      ...(spec.urdf_source?.urdf_url ? [spec.urdf_source.urdf_url] : []),
+    ]);
+    if (options?.catalog) {
+      for (const entry of options.catalog) {
+        const attr = entry.python_attr?.trim();
+        if (!attr || !PY_IDENT_RE.test(attr)) continue;
+        if (
+          (entry.urdf && urdfCandidates.has(entry.urdf)) ||
+          (entry.urdf_source?.urdf_url && urdfCandidates.has(entry.urdf_source.urdf_url))
+        ) {
+          return attr;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function emitRigCode(
   spec: RigSpec,
   varName: string,
   imports: Set<string>,
   lines: string[],
   counter: { value: number },
+  options?: GenerateRigPythonOptions,
 ): void {
   const base = spec.base;
   const rigName = spec.name;
   let isPreset = false;
   const builtinMountMap = new Map<string, PresetBuiltinMount>();
+  const catalogPythonAttr = resolveCatalogPythonAttr(spec, options);
 
   if (base.kind === 'preset') {
     isPreset = true;
@@ -304,11 +346,21 @@ function emitRigCode(
       imports.add('import ribcage as rc');
       lines.push(`${varName} = rc.Rig(${pyStr(rigName)}, root_link=${pyStr(spec.root_link)})`);
     }
+  } else if (catalogPythonAttr) {
+    imports.add('import ribcage as rc');
+    imports.add('from ribcage import robots');
+    if (rigName === catalogPythonAttr || rigName === `robot_${catalogPythonAttr}`) {
+      lines.push(`${varName} = rc.Rig.from_urdf(robots.${catalogPythonAttr})`);
+    } else {
+      lines.push(
+        `${varName} = rc.Rig.from_urdf(robots.${catalogPythonAttr}, name=${pyStr(rigName)})`,
+      );
+    }
   } else if (base.kind === 'catalog') {
     const robotId = base.robot;
     imports.add('import ribcage as rc');
     imports.add('from ribcage import robots');
-    if (rigName === robotId) {
+    if (rigName === robotId || rigName === `robot_${robotId}`) {
       lines.push(`${varName} = rc.Rig.from_urdf(robots.${robotId})`);
     } else {
       lines.push(`${varName} = rc.Rig.from_urdf(robots.${robotId}, name=${pyStr(rigName)})`);
@@ -488,7 +540,7 @@ function emitRigCode(
 
     counter.value += 1;
     const childVar = `${sanitizeIdent(mount.name)}_${counter.value}`;
-    emitRigCode(mount.rig, childVar, imports, lines, counter);
+    emitRigCode(mount.rig, childVar, imports, lines, counter, options);
     const mArgs = [childVar, `parent=${pyStr(mount.parent)}`, `name=${pyStr(mount.name)}`];
     const tfExpr = formatPythonTransformExpr(mount.xyz, mount.rpy_deg);
     if (tfExpr) {
@@ -519,10 +571,14 @@ function emitRigCode(
  * Generates clean, deterministic, idiomatic `ribcage` Python code reconstructing a `RigSpec`,
  * mirroring `ribcage`'s `Rig.to_python_code()`.
  */
-export function generateRigPythonCode(spec: RigSpec, varName = 'rig'): string {
+export function generateRigPythonCode(
+  spec: RigSpec,
+  varName = 'rig',
+  options?: GenerateRigPythonOptions,
+): string {
   const imports = new Set<string>();
   const bodyLines: string[] = [];
-  emitRigCode(spec, varName, imports, bodyLines, { value: 0 });
+  emitRigCode(spec, varName, imports, bodyLines, { value: 0 }, options);
 
   const allImports = Array.from(imports);
   const stdImports = allImports.filter((imp) => imp.startsWith('from pathlib')).sort();

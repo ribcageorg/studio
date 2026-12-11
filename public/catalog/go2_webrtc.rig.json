@@ -172,5 +172,15 @@
       "package://go2_description/dae/thigh_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/thigh_mirror.dae",
       "package://go2_description/dae/calf_mirror.dae": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/dae/calf_mirror.dae"
     }
+  },
+  "python_attr": "go2",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "unitreerobotics/unitree_ros",
+    "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+    "package_dir": "robots/go2_description",
+    "urdf_path": "robots/go2_description/urdf/go2_description.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+    "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/go2_description/urdf/go2_description.urdf"
   }
 }

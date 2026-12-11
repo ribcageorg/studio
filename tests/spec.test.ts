@@ -476,6 +476,9 @@ describe('rig.spec.v1 loader & validator', () => {
         source_hash: string;
         link_count: number;
         mount_count: number;
+        lazy?: boolean;
+        python_attr?: string;
+        urdf_source?: { urdf_url: string; raw_base_url: string; commit: string };
       }>;
     };
 
@@ -493,10 +496,21 @@ describe('rig.spec.v1 loader & validator', () => {
     );
     expect(schemaBaseKinds).toEqual(new Set(['preset', 'catalog', 'urdf', 'mjcf', 'primitives']));
 
-    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(7);
+    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
+    const seenIds = new Set<string>();
+    const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
+    const lazyEntries = catalogDoc.entries.filter((e) => Boolean(e.lazy));
+    expect(bundledEntries.length).toBe(15);
+    expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
+
     const presetRefPattern = /^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$/;
 
     for (const entry of catalogDoc.entries) {
+      expect(seenIds.has(entry.id), `duplicate catalog id ${entry.id}`).toBe(false);
+      seenIds.add(entry.id);
+    }
+
+    for (const entry of bundledEntries) {
       const specPath = path.join(catalogDir, entry.spec);
       const glbPath = path.join(catalogDir, entry.glb);
       expect(fs.existsSync(specPath)).toBe(true);
@@ -522,6 +536,19 @@ describe('rig.spec.v1 loader & validator', () => {
           expect(mount.rig.base.ref).toMatch(presetRefPattern);
         }
       }
+    }
+
+    for (const entry of lazyEntries as Array<{
+      id: string;
+      spec: string;
+      python_attr?: string;
+      urdf_source?: { urdf_url: string; raw_base_url: string; commit: string };
+    }>) {
+      expect(entry.spec).toBe('');
+      expect(entry.python_attr).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
+      expect(entry.urdf_source?.urdf_url).toMatch(/^https:\/\//);
+      expect(entry.urdf_source?.raw_base_url).toMatch(/^https:\/\//);
+      expect(entry.urdf_source?.commit.length).toBeGreaterThan(0);
     }
   });
 });

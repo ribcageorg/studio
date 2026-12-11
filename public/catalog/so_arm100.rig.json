@@ -64,5 +64,15 @@
       "assets/Fixed_Jaw_Motor.stl": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/assets/Fixed_Jaw_Motor.stl",
       "assets/Moving_Jaw.stl": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/assets/Moving_Jaw.stl"
     }
+  },
+  "python_attr": "so_arm100",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "TheRobotStudio/SO-ARM100",
+    "commit": "63eede5a636e548eb8f2854e558bd343c21db9f7",
+    "package_dir": "Simulation/SO100",
+    "urdf_path": "Simulation/SO100/so100.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7",
+    "urdf_url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/63eede5a636e548eb8f2854e558bd343c21db9f7/Simulation/SO100/so100.urdf"
   }
 }

@@ -1388,8 +1388,10 @@ function findMatchingCatalogEntry(
   candidates.push(rigSpec.name);
 
   for (const id of candidates) {
-    const exact = catalog.entries.find((e) => e.id === id);
-    if (exact && (exact.urdf || exact.urdf_manifest || exact.urdf_meshes)) {
+    const exact = catalog.entries.find(
+      (e) => e.id === id || e.python_attr === id || e.id === `robot_${id}`,
+    );
+    if (exact && (exact.urdf || exact.urdf_manifest || exact.urdf_meshes || exact.urdf_source)) {
       return exact;
     }
   }

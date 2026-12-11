@@ -153,5 +153,15 @@
       "meshes/right_wrist_yaw_link.STL": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/meshes/right_wrist_yaw_link.STL",
       "meshes/right_rubber_hand.STL": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/meshes/right_rubber_hand.STL"
     }
+  },
+  "python_attr": "g1",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "unitreerobotics/unitree_ros",
+    "commit": "267182b8521c8d6a631bab1fe63836873237a525",
+    "package_dir": "robots/g1_description",
+    "urdf_path": "robots/g1_description/g1_29dof.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525",
+    "urdf_url": "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/267182b8521c8d6a631bab1fe63836873237a525/robots/g1_description/g1_29dof.urdf"
   }
 }

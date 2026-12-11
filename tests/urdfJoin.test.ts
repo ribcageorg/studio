@@ -1062,7 +1062,10 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     ]);
     const customHardwareIds = new Set(['go2_compute', 'mid360']);
 
-    for (const entry of catalog.entries) {
+    const bundledEntries = catalog.entries.filter((e) => !e.lazy);
+    expect(bundledEntries.length).toBe(15);
+
+    for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });
       const joined = await composeJoinedUrdfForSpec(spec, { catalog, fetchImpl });
 
@@ -1364,6 +1367,136 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
         expect(zipFiles.has('go2_compute_mid360/meshes/go2_compute__go2_compute.glb')).toBe(true);
         expect(zipFiles.has('go2_compute_mid360/meshes/go2_compute__mid360__mid360.glb')).toBe(true);
       }
+    }
+  });
+
+  it('loads a lazy remote-URDF library robot, attaches a sensor, and exports Joined URDF + ZIP (#386)', async () => {
+    // Minimal valid binary STL (1 triangle)
+    const makeSingleTriStl = (): ArrayBuffer => {
+      const buf = new ArrayBuffer(84 + 50);
+      const view = new DataView(buf);
+      view.setUint32(80, 1, true);
+      // normal (0, 0, 1)
+      view.setFloat32(84, 0, true);
+      view.setFloat32(88, 0, true);
+      view.setFloat32(92, 1, true);
+      // v1 (0, 0, 0), v2 (0.4, 0, 0), v3 (0, 0.2, 0.3)
+      view.setFloat32(96, 0, true);
+      view.setFloat32(100, 0, true);
+      view.setFloat32(104, 0, true);
+      view.setFloat32(108, 0.4, true);
+      view.setFloat32(112, 0, true);
+      view.setFloat32(116, 0, true);
+      view.setFloat32(120, 0, true);
+      view.setFloat32(124, 0.2, true);
+      view.setFloat32(128, 0.3, true);
+      return buf;
+    };
+
+    const stlBytes = makeSingleTriStl();
+    const rawBase =
+      'https://raw.githubusercontent.com/example/spot_description/1234567890abcdef1234567890abcdef12345678';
+    const remoteUrdfUrl = `${rawBase}/urdf/spot.urdf`;
+    const remoteBodyMeshUrl = `${rawBase}/meshes/body.stl`;
+    const remoteUrdfXml = `<?xml version="1.0"?>
+<robot name="spot">
+  <link name="body">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://spot_description/meshes/body.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="head">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.1 0.1"/></geometry>
+    </visual>
+  </link>
+  <joint name="head_joint" type="fixed">
+    <parent link="body"/>
+    <child link="head"/>
+    <origin xyz="0.3 0 0.1" rpy="0 0 0"/>
+  </joint>
+</robot>`;
+
+    const { fetchImpl: localFetch } = createDiskCatalogFetch();
+    const hybridFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === remoteUrdfUrl) {
+        return new Response(remoteUrdfXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      if (url === remoteBodyMeshUrl) {
+        return new Response(stlBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+      }
+      return localFetch(input, init);
+    };
+
+    const catalog = await fetchStudioCatalog({
+      fetchImpl: hybridFetch,
+      apiUrl: `${REAL_CATALOG_ORIGIN}/api/catalog`,
+      staticUrl: `${REAL_CATALOG_ORIGIN}/catalog/catalog.json`,
+    });
+
+    const remoteEntry = {
+      id: 'robot_spot_mock',
+      title: 'Spot Mock',
+      category: 'quadruped',
+      description: 'Remote mock quadruped',
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: '',
+      link_count: 0,
+      mount_count: 0,
+      lazy: true,
+      cached: false,
+      python_attr: 'spot',
+      urdf: remoteUrdfUrl,
+      urdf_source: {
+        host: 'github.com',
+        repo: 'example/spot_description',
+        commit: '1234567890abcdef1234567890abcdef12345678',
+        package_dir: '',
+        urdf_path: 'urdf/spot.urdf',
+        raw_base_url: rawBase,
+        urdf_url: remoteUrdfUrl,
+      },
+    };
+
+    const remoteSpec = await loadCatalogEntrySpec(catalog, remoteEntry, { fetchImpl: hybridFetch });
+    expect(remoteSpec.base).toEqual({ kind: 'catalog', robot: 'spot' });
+    expect(remoteSpec.assets?.urdf).toBe(remoteUrdfUrl);
+
+    const mid360Entry = catalog.entries.find((e) => e.id === 'mid360')!;
+    const mid360Spec = await loadCatalogEntrySpec(catalog, mid360Entry, { fetchImpl: hybridFetch });
+    const composed = attachSubRigAtPath(remoteSpec, [], mid360Spec, {
+      name: 'lidar',
+      parent: 'body',
+      xyz: [0.15, 0, 0.2],
+      rpy_deg: [0, 0, 0],
+    }).spec;
+
+    const joined = await composeJoinedUrdfForSpec(composed, { catalog, fetchImpl: hybridFetch });
+    const parsedRobot = parseUrdfXml(joined.urdfXml);
+    expect(parsedRobot.tag).toBe('robot');
+    expect(joined.summary.synthesizedRigs).toEqual([]);
+    expect(joined.urdfXml).toContain('name="body"');
+    expect(joined.urdfXml).toContain('name="lidar__mid360_base"');
+
+    const bundled = await bundleJoinedUrdfZip(joined, {
+      format: 'stl',
+      fetchImpl: hybridFetch,
+      compression: 'store',
+    });
+    const zipFiles = readAndVerifyZipArchive(bundled.zipBytes);
+    const urdfKey = `${joined.robotName}/${joined.robotName}.urdf`;
+    expect(zipFiles.has(urdfKey)).toBe(true);
+    const extractedXml = new TextDecoder().decode(zipFiles.get(urdfKey)!);
+    const extractedRobot = parseUrdfXml(extractedXml);
+    const meshRefs = collectMeshFilenames(extractedRobot);
+    expect(meshRefs.length).toBeGreaterThanOrEqual(2);
+    for (const relPath of meshRefs) {
+      expect(zipFiles.has(`${joined.robotName}/${relPath}`)).toBe(true);
     }
   });
 });

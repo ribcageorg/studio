@@ -50,5 +50,15 @@
     "urdf_meshes": {
       "./cf2.dae": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2.dae"
     }
+  },
+  "python_attr": "cf2",
+  "urdf_source": {
+    "host": "github.com",
+    "repo": "utiasDSL/gym-pybullet-drones",
+    "commit": "2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f",
+    "package_dir": "gym_pybullet_drones/assets",
+    "urdf_path": "gym_pybullet_drones/assets/cf2p.urdf",
+    "raw_base_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f",
+    "urdf_url": "https://raw.githubusercontent.com/utiasDSL/gym-pybullet-drones/2c2470c2043eb4cf474d9af2681c9fa10f2d0e2f/gym_pybullet_drones/assets/cf2p.urdf"
   }
 }
