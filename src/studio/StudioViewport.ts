@@ -13,6 +13,14 @@ import { createEl } from '../shared/dom';
 import { getThemePalette } from '../shared/theme';
 import { computeExplodeOffset, stepExplodeFactor } from '../viewer/explode';
 import {
+  normalizeAngle,
+  resolveViewCubeAngles,
+  shortestAngleDelta,
+  VIEW_CUBE_MAX_ELEVATION,
+  ViewCube,
+  type ViewCubeTargetId,
+} from '../viewer/ViewCube';
+import {
   buildLineArtRigVisual,
   createStudioLightingRig,
   DEFAULT_RIG_RENDER_STYLE,
@@ -68,6 +76,7 @@ import {
 } from './tfVisuals';
 
 export type GizmoMode = 'translate' | 'rotate';
+export type { ViewCubeTargetId };
 
 export const STUDIO_CATALOG_MIME = 'application/x-ribcage-catalog-id';
 
@@ -199,12 +208,28 @@ interface ActiveSnapFeedback {
   localXyz: Vec3 | null;
 }
 
+interface CameraSnapAnimation {
+  startTime: number;
+  durationMs: number;
+  startAzimuth: number;
+  deltaAzimuth: number;
+  startElevation: number;
+  targetElevation: number;
+  startTarget: THREE.Vector3;
+  targetTarget: THREE.Vector3;
+  startRadius: number;
+  targetRadius: number;
+  startZoom: number;
+  targetZoom: number;
+}
+
 const DEFAULT_AZIMUTH = Math.PI * 0.25;
 const DEFAULT_ELEVATION = 0.48;
-const MIN_ELEVATION = -Math.PI * 0.46;
-const MAX_ELEVATION = Math.PI * 0.46;
+const MIN_ELEVATION = -VIEW_CUBE_MAX_ELEVATION;
+const MAX_ELEVATION = VIEW_CUBE_MAX_ELEVATION;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 5.0;
+const CAMERA_SNAP_DURATION_MS = 240;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -452,6 +477,7 @@ export class StudioViewport {
   private hudStatusEl!: HTMLElement;
   private hudAxisLegendEl!: HTMLElement;
   private emptyHintEl!: HTMLElement;
+  private viewCube: ViewCube | null = null;
 
   // Inline pill state
   private pillRenderedKey: string | null = null;
@@ -490,9 +516,11 @@ export class StudioViewport {
   // Camera framing & interaction
   private baseOrbitTarget = new THREE.Vector3(0, 0, 0);
   private orbitTarget = new THREE.Vector3(0, 0, 0);
+  private baseOrbitRadius = 4.0;
   private orbitRadius = 4.0;
   private azimuth = DEFAULT_AZIMUTH;
   private elevation = DEFAULT_ELEVATION;
+  private cameraAnim: CameraSnapAnimation | null = null;
   private fitRadius = 0.45;
   private rootCenter = new THREE.Vector3(0, 0, 0);
   private rootRadius = 0.4;
@@ -659,6 +687,26 @@ export class StudioViewport {
       'L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM · CLICK TF SQUARE · G/R GIZMO · T TF MODE',
     );
 
+    this.viewCube = new ViewCube({
+      theme: this.theme,
+      azimuth: this.azimuth,
+      elevation: this.elevation,
+      callbacks: {
+        onSelectView: (viewId) => {
+          this.snapToView(viewId);
+        },
+        onHome: () => {
+          this.snapToHome();
+        },
+        onDragStart: () => {
+          this.cancelCameraAnimation();
+        },
+        onDragOrbit: (dx, dy) => {
+          this.applyOrbitDelta(dx, dy);
+        },
+      },
+    });
+
     this.container.append(
       this.canvasEl,
       this.emptyHintEl,
@@ -669,6 +717,7 @@ export class StudioViewport {
       this.framePillEl,
       this.hudAxisLegendEl,
       this.viewportBarEl,
+      this.viewCube.element,
       this.hudStatusEl,
     );
   }
@@ -1051,6 +1100,7 @@ export class StudioViewport {
     }
 
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      this.cancelCameraAnimation();
       this.pointerMode = 'pan';
     } else if (e.button === 0) {
       // If a mounted sub-rig is selected and user pointer-downs directly on its mesh body
@@ -1060,6 +1110,7 @@ export class StudioViewport {
         this.prepareMountDrag(draggableSubRig, e);
         this.pointerMode = 'pending-mount-drag';
       } else {
+        this.cancelCameraAnimation();
         this.pointerMode = 'orbit';
       }
     } else {
@@ -1085,7 +1136,10 @@ export class StudioViewport {
     // Hover feedback when idle
     if (this.pointerMode === 'none') {
       if (!this.isGizmoDragging && !this.catalogDrag && !this.tetherPreview) {
-        if (e.target instanceof Node && this.framePillEl.contains(e.target)) {
+        if (
+          e.target instanceof Node &&
+          (this.framePillEl.contains(e.target) || this.viewCube?.containsNode(e.target))
+        ) {
           return;
         }
         this.updateHoverState(e.clientX, e.clientY);
@@ -1117,15 +1171,9 @@ export class StudioViewport {
     }
 
     if (this.pointerMode === 'orbit') {
-      this.azimuth -= dx * 0.0085;
-      this.elevation = THREE.MathUtils.clamp(
-        this.elevation + dy * 0.0085,
-        MIN_ELEVATION,
-        MAX_ELEVATION,
-      );
-      this.updateCameraTransform();
-      this.updateOverlayPositions();
+      this.applyOrbitDelta(dx, dy);
     } else if (this.pointerMode === 'pan') {
+      this.cancelCameraAnimation();
       const rect = this.canvasEl.getBoundingClientRect();
       const viewHeight = Math.max(1, rect.height);
       const frustumHeight = (this.camera.top - this.camera.bottom) / this.camera.zoom;
@@ -1186,6 +1234,7 @@ export class StudioViewport {
 
   private readonly handleWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.cancelCameraAnimation();
     const zoomFactor = Math.exp(-e.deltaY * 0.0014);
     this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
     this.camera.updateProjectionMatrix();
@@ -3816,10 +3865,12 @@ export class StudioViewport {
     }
     const sphere = new THREE.Sphere();
     totalBox.getBoundingSphere(sphere);
+    this.cancelCameraAnimation();
     this.baseOrbitTarget.copy(sphere.center);
     this.orbitTarget.copy(sphere.center);
     this.fitRadius = Math.max(0.28, sphere.radius);
-    this.orbitRadius = Math.max(2.5, this.fitRadius * 5.2);
+    this.baseOrbitRadius = Math.max(2.5, this.fitRadius * 5.2);
+    this.orbitRadius = this.baseOrbitRadius;
   }
 
   private applyExplodePositions(): void {
@@ -4050,6 +4101,7 @@ export class StudioViewport {
     this.rebuildTetherVisuals();
     this.rebuildSnapGuides();
     this.syncSelectionVisuals(false);
+    this.viewCube?.setTheme(theme);
     this.renderOnce();
   }
 
@@ -4070,13 +4122,143 @@ export class StudioViewport {
   }
 
   public resetView(): void {
-    this.azimuth = DEFAULT_AZIMUTH;
-    this.elevation = DEFAULT_ELEVATION;
-    this.orbitTarget.copy(this.baseOrbitTarget);
-    this.camera.zoom = 1.0;
-    this.resizeViewport();
+    this.snapToHome({ immediate: true });
+  }
+
+  public getCameraAngles(): { azimuth: number; elevation: number; orbitRadius: number } {
+    return {
+      azimuth: this.azimuth,
+      elevation: this.elevation,
+      orbitRadius: this.orbitRadius,
+    };
+  }
+
+  public snapToView(
+    viewId: ViewCubeTargetId,
+    options?: { immediate?: boolean },
+  ): boolean {
+    const resolved = resolveViewCubeAngles(viewId, this.azimuth);
+    if (!resolved) return false;
+    this.startCameraAnimation(
+      {
+        azimuth: resolved.azimuth,
+        elevation: resolved.elevation,
+        target: this.baseOrbitTarget.clone(),
+        radius: this.orbitRadius,
+        zoom: this.camera.zoom,
+      },
+      options?.immediate ?? false,
+    );
+    return true;
+  }
+
+  public snapToHome(options?: { immediate?: boolean }): void {
+    this.startCameraAnimation(
+      {
+        azimuth: DEFAULT_AZIMUTH,
+        elevation: DEFAULT_ELEVATION,
+        target: this.baseOrbitTarget.clone(),
+        radius: this.baseOrbitRadius,
+        zoom: 1.0,
+      },
+      options?.immediate ?? false,
+    );
+  }
+
+  private cancelCameraAnimation(): void {
+    this.cameraAnim = null;
+  }
+
+  private applyOrbitDelta(dx: number, dy: number): void {
+    this.cancelCameraAnimation();
+    this.azimuth -= dx * 0.0085;
+    this.elevation = THREE.MathUtils.clamp(
+      this.elevation + dy * 0.0085,
+      MIN_ELEVATION,
+      MAX_ELEVATION,
+    );
     this.updateCameraTransform();
     this.updateOverlayPositions();
+    this.renderOnce();
+  }
+
+  private startCameraAnimation(
+    goal: {
+      azimuth: number;
+      elevation: number;
+      target: THREE.Vector3;
+      radius: number;
+      zoom: number;
+    },
+    immediate: boolean,
+  ): void {
+    const targetAz = normalizeAngle(goal.azimuth);
+    const targetEl = THREE.MathUtils.clamp(goal.elevation, MIN_ELEVATION, MAX_ELEVATION);
+    if (immediate) {
+      this.cameraAnim = null;
+      this.azimuth = targetAz;
+      this.elevation = targetEl;
+      this.orbitTarget.copy(goal.target);
+      this.orbitRadius = goal.radius;
+      this.camera.zoom = goal.zoom;
+      this.resizeViewport();
+      this.updateCameraTransform();
+      this.updateOverlayPositions();
+      this.renderOnce();
+      return;
+    }
+
+    const startAz = normalizeAngle(this.azimuth);
+    const deltaAz = shortestAngleDelta(startAz, targetAz);
+    this.cameraAnim = {
+      startTime: performance.now(),
+      durationMs: CAMERA_SNAP_DURATION_MS,
+      startAzimuth: startAz,
+      deltaAzimuth: deltaAz,
+      startElevation: this.elevation,
+      targetElevation: targetEl,
+      startTarget: this.orbitTarget.clone(),
+      targetTarget: goal.target.clone(),
+      startRadius: this.orbitRadius,
+      targetRadius: goal.radius,
+      startZoom: this.camera.zoom,
+      targetZoom: goal.zoom,
+    };
+  }
+
+  private stepCameraAnimation(now: number): boolean {
+    const anim = this.cameraAnim;
+    if (!anim) return false;
+    const rawT = THREE.MathUtils.clamp((now - anim.startTime) / anim.durationMs, 0, 1);
+    // Ease-out cubic for crisp CAD camera landing
+    const eased = 1 - Math.pow(1 - rawT, 3);
+
+    this.azimuth =
+      rawT >= 1
+        ? normalizeAngle(anim.startAzimuth + anim.deltaAzimuth)
+        : anim.startAzimuth + anim.deltaAzimuth * eased;
+    this.elevation = THREE.MathUtils.lerp(anim.startElevation, anim.targetElevation, eased);
+    this.orbitTarget.lerpVectors(anim.startTarget, anim.targetTarget, eased);
+    this.orbitRadius = THREE.MathUtils.lerp(anim.startRadius, anim.targetRadius, eased);
+
+    const nextZoom = THREE.MathUtils.lerp(anim.startZoom, anim.targetZoom, eased);
+    const zoomChanged = Math.abs(nextZoom - this.camera.zoom) > 1e-5;
+    this.camera.zoom = nextZoom;
+    if (zoomChanged) {
+      this.camera.far = Math.max(40, this.orbitRadius * 4);
+      this.camera.updateProjectionMatrix();
+      this.updateOutlineWidths();
+    }
+
+    if (rawT >= 1) {
+      this.cameraAnim = null;
+      this.camera.far = Math.max(40, this.orbitRadius * 4);
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.updateCameraTransform();
+    this.updateOverlayPositions();
+    return true;
   }
 
   public getLinkTransform(name: string, rigPath?: readonly string[]): THREE.Matrix4 | undefined {
@@ -4146,6 +4328,7 @@ export class StudioViewport {
     this.camera.position.set(x, y, z);
     this.camera.lookAt(this.orbitTarget);
     this.camera.updateMatrixWorld();
+    this.viewCube?.setOrientation(this.azimuth, this.elevation);
   }
 
   private startLoop(): void {
@@ -4156,6 +4339,8 @@ export class StudioViewport {
       if (this.destroyed) return;
       const dt = Math.min(0.1, Math.max(0.001, (now - this.lastFrameTime) / 1000));
       this.lastFrameTime = now;
+
+      this.stepCameraAnimation(now);
 
       if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
         this.explodeFactor = stepExplodeFactor(this.explodeFactor, this.explodedTarget, dt, 12);
@@ -4181,14 +4366,21 @@ export class StudioViewport {
     this.renderer.render(this.scene, this.camera);
   }
 
+  public dispose(): void {
+    this.destroy();
+  }
+
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.cameraAnim = null;
     if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     this.unbindEvents();
+    this.viewCube?.dispose();
+    this.viewCube = null;
     this.disposeCatalogDragPreviewMesh();
     this.clearSceneContents();
     this.lightingRig?.dispose();

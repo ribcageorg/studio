@@ -1039,6 +1039,96 @@ body.is-catalog-dragging *,
   font-weight: 600;
 }
 
+/* ==================== FUSION 360-STYLE 3D VIEWCUBE OVERLAY ==================== */
+
+.studio-view-cube {
+  position: absolute;
+  top: 44px;
+  right: 14px;
+  width: 116px;
+  height: 116px;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+  z-index: 5;
+}
+
+.studio-view-cube-svg {
+  display: block;
+  width: 116px;
+  height: 116px;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--rc-text1) 12%, transparent));
+}
+
+.studio-view-cube-faces {
+  pointer-events: auto;
+}
+
+.studio-view-cube-region {
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.studio-view-cube.is-dragging .studio-view-cube-region {
+  cursor: grabbing;
+}
+
+.studio-view-cube-face-label {
+  font-family: var(--rc-font-sans);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+
+.studio-view-cube-triad-origin {
+  fill: var(--rc-border3);
+}
+
+.studio-view-cube-triad-label {
+  font-family: var(--rc-font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  user-select: none;
+}
+
+.studio-view-cube-home {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  appearance: none;
+  border: 1px solid var(--rc-border2);
+  border-radius: 0;
+  background: var(--rc-bg1);
+  color: var(--rc-text2);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 100ms ease, background-color 100ms ease, border-color 100ms ease;
+}
+
+.studio-view-cube-home:hover {
+  color: var(--rc-primary);
+  border-color: var(--rc-primary);
+  background: var(--rc-primary-tint);
+}
+
+.studio-view-cube-home:focus-visible {
+  outline: 1px solid var(--rc-primary);
+  outline-offset: 1px;
+}
+
 /* Connected mount pill switcher & host-link action footer in Inspector */
 .studio-connected-mount-note {
   font-family: var(--rc-font-mono);
