@@ -43,12 +43,13 @@ const initialTfMode: TfVisibilityMode =
 const rawTetherPreview = params.get('tetherPreview')?.toLowerCase();
 const initialTetherPreview = rawTetherPreview === '1' || rawTetherPreview === 'true';
 
-const initialRenderStyle = parseRigRenderStyle(
-  params.get('style') ?? params.get('renderStyle'),
-);
-const initialFloorGridStyle = parseFloorGridStyle(
-  params.get('grid') ?? params.get('floorGrid'),
-);
+const initialRenderStyle =
+  parseRigRenderStyle(params.get('render')) ??
+  parseRigRenderStyle(params.get('style')) ??
+  parseRigRenderStyle(params.get('renderStyle'));
+const initialFloorGridStyle =
+  parseFloorGridStyle(params.get('grid')) ??
+  parseFloorGridStyle(params.get('floorGrid'));
 const initialCameraProjection = parseCameraProjectionMode(
   params.get('camera') ?? params.get('projection'),
 );

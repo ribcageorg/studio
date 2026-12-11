@@ -75,7 +75,6 @@ import {
   type StudioSelection,
 } from './state';
 import {
-  DEFAULT_RIG_RENDER_STYLE,
   parseRigRenderStyle,
   type RigRenderStyle,
 } from '../viewer/lineArt';
@@ -159,6 +158,8 @@ interface ActivePointerCatalogDrag {
   lastAltKey: boolean;
   activated: boolean;
 }
+
+export const DEFAULT_STUDIO_RENDER_STYLE: RigRenderStyle = 'cad';
 
 const RENDER_STYLE_STORAGE_KEY = 'ribcage.studio.renderStyle';
 const FLOOR_GRID_STYLE_STORAGE_KEY = 'ribcage.studio.floorGridStyle';
@@ -315,7 +316,7 @@ export class RibcageStudioApp {
     this.gizmoMode = options.initialGizmo ?? 'translate';
     this.exploded = Boolean(options.initialExploded);
     this.renderStyle =
-      options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_RIG_RENDER_STYLE;
+      options.initialRenderStyle ?? loadSavedRenderStyle() ?? DEFAULT_STUDIO_RENDER_STYLE;
     this.floorGridStyle = normalizeFloorGridStyle(
       options.initialFloorGridStyle ?? loadSavedFloorGridStyle(),
       DEFAULT_FLOOR_GRID_STYLE,

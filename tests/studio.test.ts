@@ -29,7 +29,8 @@ import {
   generateRigPythonCode,
   isOpticalRotationDeg,
 } from '../src/studio/pythonCodegen';
-import { RibcageStudioApp } from '../src/studio/StudioApp';
+import { RibcageRigViewer } from '../src/embed/RigViewerEmbed';
+import { DEFAULT_STUDIO_RENDER_STYLE, RibcageStudioApp } from '../src/studio/StudioApp';
 import { restyleRotateGizmo, STUDIO_CATALOG_MIME, StudioViewport } from '../src/studio/StudioViewport';
 import {
   addCustomFrame,
@@ -46,7 +47,7 @@ import {
   updateCustomFrame,
   wouldCreateFrameCycle,
 } from '../src/studio/state';
-import { buildLineArtRigVisual } from '../src/viewer/lineArt';
+import { buildLineArtRigVisual, DEFAULT_RIG_RENDER_STYLE } from '../src/viewer/lineArt';
 
 const CATALOG_DIR = path.resolve(__dirname, '../public/catalog');
 
@@ -1609,8 +1610,8 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(offsetX).toBe(0);
     expect(offsetY).toBe(0);
 
-    // 5. Viewport style switcher (`Shaded | CAD | Muted | Wireframe`) switches & persists to localStorage
-    expect(app.getRenderStyle()).toBe('shaded');
+    // 5. Viewport style switcher (`Shaded | CAD | Muted | Wireframe`) defaults to CAD, switches & persists to localStorage
+    expect(app.getRenderStyle()).toBe('cad');
     const styleToggle = rootEl.querySelector('[data-render-style-toggle="true"]')!;
     expect(styleToggle).not.toBeNull();
     const styleBtns = Array.from(styleToggle.querySelectorAll<HTMLButtonElement>('button'));
@@ -1626,21 +1627,21 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
       'Muted',
       'Wireframe',
     ]);
-    const cadBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="cad"]')!;
-    cadBtn.click();
-    expect(app.getRenderStyle()).toBe('cad');
-    expect(cadBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('cad');
+    const shadedBtn = styleToggle.querySelector<HTMLButtonElement>('[data-render-style="shaded"]')!;
+    shadedBtn.click();
+    expect(app.getRenderStyle()).toBe('shaded');
+    expect(shadedBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem('ribcage.studio.renderStyle')).toBe('shaded');
 
     app.destroy();
     rootEl.remove();
 
-    // New app instance without initialRenderStyle restores persisted 'cad' (and legacy 'crisp'/'rim' map to 'muted')
+    // New app instance without initialRenderStyle restores persisted 'shaded' (and legacy 'crisp'/'rim' map to 'muted')
     const rootEl2 = document.createElement('div');
     document.body.appendChild(rootEl2);
     const app2 = new RibcageStudioApp(rootEl2, { initialTheme: 'dark' });
     await flushStudioAsync();
-    expect(app2.getRenderStyle()).toBe('cad');
+    expect(app2.getRenderStyle()).toBe('shaded');
     app2.destroy();
     rootEl2.remove();
 
@@ -2914,5 +2915,129 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
 
     app.destroy();
     rootEl.remove();
+  });
+
+  it('defaults fresh Rig Studio to CAD render style and Grid ON while honoring options, localStorage, and keeping RigViewerEmbed shaded (#472)', async () => {
+    window.localStorage.removeItem('ribcage.studio.renderStyle');
+    window.localStorage.removeItem('ribcage.studio.floorGridStyle');
+
+    expect(DEFAULT_STUDIO_RENDER_STYLE).toBe('cad');
+    expect(DEFAULT_RIG_RENDER_STYLE).toBe('shaded');
+
+    // 1. Fresh Rig Studio session (empty localStorage, no explicit overrides) -> CAD + Grid ON
+    const freshRoot = document.createElement('div');
+    document.body.appendChild(freshRoot);
+    const freshApp = new RibcageStudioApp(freshRoot);
+    await flushStudioAsync();
+
+    expect(freshApp.getRenderStyle()).toBe('cad');
+    expect(freshApp.getFloorGridStyle()).toBe('grid');
+
+    const viewportStage = freshRoot.querySelector<HTMLElement>('.studio-viewport-stage')!;
+    expect(viewportStage.getAttribute('data-render-style')).toBe('cad');
+    expect(viewportStage.getAttribute('data-floor-grid')).toBe('grid');
+
+    const cadBtn = freshRoot.querySelector<HTMLButtonElement>(
+      '[data-render-style-toggle="true"] [data-render-style="cad"]',
+    )!;
+    const shadedBtn = freshRoot.querySelector<HTMLButtonElement>(
+      '[data-render-style-toggle="true"] [data-render-style="shaded"]',
+    )!;
+    expect(cadBtn.classList.contains('is-active')).toBe(true);
+    expect(cadBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(shadedBtn.classList.contains('is-active')).toBe(false);
+    expect(shadedBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const gridBtn = freshRoot.querySelector<HTMLButtonElement>(
+      '[data-floor-grid-toggle-btn="true"]',
+    )!;
+    expect(gridBtn.classList.contains('is-active')).toBe(true);
+    expect(gridBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(gridBtn.getAttribute('data-floor-grid')).toBe('grid');
+
+    freshApp.destroy();
+    freshRoot.remove();
+
+    // 2. Explicit StudioAppOptions override defaults
+    const overrideRoot = document.createElement('div');
+    document.body.appendChild(overrideRoot);
+    const overrideApp = new RibcageStudioApp(overrideRoot, {
+      initialRenderStyle: 'shaded',
+      initialFloorGridStyle: 'off',
+    });
+    await flushStudioAsync();
+
+    expect(overrideApp.getRenderStyle()).toBe('shaded');
+    expect(overrideApp.getFloorGridStyle()).toBe('off');
+    const overrideShadedBtn = overrideRoot.querySelector<HTMLButtonElement>(
+      '[data-render-style-toggle="true"] [data-render-style="shaded"]',
+    )!;
+    const overrideGridBtn = overrideRoot.querySelector<HTMLButtonElement>(
+      '[data-floor-grid-toggle-btn="true"]',
+    )!;
+    expect(overrideShadedBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(overrideShadedBtn.classList.contains('is-active')).toBe(true);
+    expect(overrideGridBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(overrideGridBtn.getAttribute('data-floor-grid')).toBe('off');
+    expect(overrideGridBtn.classList.contains('is-active')).toBe(false);
+
+    overrideApp.destroy();
+    overrideRoot.remove();
+
+    // 3. Persisted localStorage preferences take precedence over defaults on subsequent sessions
+    window.localStorage.setItem('ribcage.studio.renderStyle', 'wireframe');
+    window.localStorage.setItem('ribcage.studio.floorGridStyle', 'off');
+
+    const persistedRoot = document.createElement('div');
+    document.body.appendChild(persistedRoot);
+    const persistedApp = new RibcageStudioApp(persistedRoot);
+    await flushStudioAsync();
+
+    expect(persistedApp.getRenderStyle()).toBe('wireframe');
+    expect(persistedApp.getFloorGridStyle()).toBe('off');
+
+    // Explicit options still win over persisted localStorage preferences
+    const optionWinsRoot = document.createElement('div');
+    document.body.appendChild(optionWinsRoot);
+    const optionWinsApp = new RibcageStudioApp(optionWinsRoot, {
+      initialRenderStyle: 'muted',
+      initialFloorGridStyle: 'grid',
+    });
+    await flushStudioAsync();
+
+    expect(optionWinsApp.getRenderStyle()).toBe('muted');
+    expect(optionWinsApp.getFloorGridStyle()).toBe('grid');
+
+    persistedApp.destroy();
+    persistedRoot.remove();
+    optionWinsApp.destroy();
+    optionWinsRoot.remove();
+    window.localStorage.removeItem('ribcage.studio.renderStyle');
+    window.localStorage.removeItem('ribcage.studio.floorGridStyle');
+
+    // 4. RigViewerEmbed default stays 'shaded'
+    const embedEl = document.createElement('div');
+    document.body.appendChild(embedEl);
+    const embedViewer = new RibcageRigViewer(embedEl, {
+      spec: {
+        schema_version: 'rig.spec.v1',
+        name: 'embed_default_check',
+        root_link: 'base',
+        base: {
+          kind: 'primitives',
+          links: ['base'],
+          bodies: [{ name: 'body', link: 'base', shape: { kind: 'box', size: [0.3, 0.2, 0.1] } }],
+        },
+        frames: [],
+        mounts: [],
+      },
+    });
+    await flushStudioAsync();
+
+    expect(embedViewer.getRenderStyle()).toBe('shaded');
+    expect(embedEl.getAttribute('data-render-style')).toBe('shaded');
+
+    embedViewer.destroy();
+    embedEl.remove();
   });
 });
