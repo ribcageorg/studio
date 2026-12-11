@@ -10,7 +10,15 @@ import {
   rosSizeToThreeSize,
   rosTransformToThreeMatrix,
 } from '../spec/coords';
-import { cloneInMemoryRigModel, isInMemoryGlbUri } from '../spec/inMemoryRigRegistry';
+import {
+  cloneInMemoryRigModel,
+  isEphemeralInMemoryGlbUri,
+} from '../spec/inMemoryRigRegistry';
+import {
+  loadRemoteUrdfForSpec,
+  resolveRegisteredInMemoryGlbUri,
+  specNeedsRemoteUrdfHydration,
+} from '../spec/remoteUrdfHydration';
 import type {
   JointSpec,
   PrimitiveBodySpec,
@@ -726,14 +734,19 @@ export interface BuildLineArtOptions {
   uniformColor?: boolean;
   /** Initial 3D rendering style (defaults to `'shaded'`). */
   renderStyle?: RigRenderStyle;
+  /** Optional fetch implementation for on-demand remote URDF re-hydration. */
+  fetchImpl?: typeof fetch;
+  /** Whether to re-hydrate missing/unregistered remote URDFs on demand (default `true`). */
+  rehydrateRemoteUrdf?: boolean;
 }
 
 function loadGlbGeometries(
   url: string,
   glbCache?: Map<string, Promise<THREE.Object3D>>,
 ): Promise<THREE.Object3D> {
-  if (isInMemoryGlbUri(url)) {
-    const cloned = cloneInMemoryRigModel(url);
+  if (isEphemeralInMemoryGlbUri(url)) {
+    const registeredUri = resolveRegisteredInMemoryGlbUri(url);
+    const cloned = registeredUri ? cloneInMemoryRigModel(registeredUri) : undefined;
     if (!cloned) {
       return Promise.reject(new Error(`In-memory URDF rig model not registered for "${url}"`));
     }
@@ -768,7 +781,7 @@ export function prewarmGlbAsset(
   url: string,
   glbCache: Map<string, Promise<THREE.Object3D>>,
 ): Promise<void> {
-  if (isInMemoryGlbUri(url)) {
+  if (isEphemeralInMemoryGlbUri(url)) {
     return Promise.resolve();
   }
   const cached = glbCache.get(url);
@@ -817,13 +830,36 @@ export async function buildLineArtRigVisual(
     ...(spec.links ?? []),
     ...(spec.assets?.link_nodes ?? []),
   ];
-  const knownLinks = knownLinkList.length > 0 ? new Set(knownLinkList) : undefined;
+  let glbUrl = spec.assets?.glb;
+  let coordinateSystem = spec.assets?.coordinate_system;
+  let knownLinks = knownLinkList.length > 0 ? new Set(knownLinkList) : undefined;
   let builtFromGlb = false;
 
-  if (spec.assets?.glb) {
+  if (options?.rehydrateRemoteUrdf !== false && specNeedsRemoteUrdfHydration(spec)) {
     try {
-      const glbRoot = await loadGlbGeometries(spec.assets.glb, options?.glbCache);
-      const coordinateSystem = spec.assets.coordinate_system;
+      const hydrated = await loadRemoteUrdfForSpec(spec, {
+        fetchImpl: options?.fetchImpl,
+      });
+      if (hydrated?.assets?.glb) {
+        glbUrl = hydrated.assets.glb;
+        coordinateSystem = hydrated.assets.coordinate_system ?? 'gltf_y_up';
+        const mergedLinks = [
+          ...knownLinkList,
+          ...(hydrated.links ?? []),
+          ...(hydrated.assets.link_nodes ?? []),
+        ];
+        if (mergedLinks.length > 0) {
+          knownLinks = new Set(mergedLinks);
+        }
+      }
+    } catch {
+      // Non-fatal fallback: let standard GLB/primitive/CAD-block fallback handle it cleanly.
+    }
+  }
+
+  if (glbUrl) {
+    try {
+      const glbRoot = await loadGlbGeometries(glbUrl, options?.glbCache);
       const isRosZUp = coordinateSystem === 'ros_z_up';
       glbRoot.updateMatrixWorld(true);
       const glbLinkTransforms = extractGlbLinkTransforms(glbRoot, coordinateSystem);

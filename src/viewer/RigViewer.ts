@@ -4,6 +4,7 @@ import {
   rosTransformToThreeMatrix,
 } from '../spec/coords';
 import { loadRigSpec, shortDriverName } from '../spec/loader';
+import { rehydrateRemoteUrdfSpecTree } from '../spec/remoteUrdfHydration';
 import type { RigSpec, ThemeMode, WorldKey } from '../spec/types';
 import {
   createEl,
@@ -50,6 +51,7 @@ export function parseWheelZoomMode(raw: string | null | undefined): WheelZoomMod
 export interface RibcageRigViewerOptions {
   spec?: RigSpec | string;
   baseUrl?: string;
+  fetchImpl?: typeof fetch;
   theme?: ThemeMode;
   world?: WorldKey;
   height?: number | string;
@@ -473,10 +475,25 @@ export class RibcageRigViewer {
     this.showStatus('Loading rig.spec.v1...');
 
     try {
-      const loaded = await loadRigSpec(source, { baseUrl: this.options.baseUrl });
+      const loaded = await loadRigSpec(source, {
+        baseUrl: this.options.baseUrl,
+        fetchImpl: this.options.fetchImpl,
+      });
       if (this.destroyed || gen !== this.loadGeneration) return;
-      this.spec = loaded.spec;
-      await this.rebuildSceneFromSpec(loaded.spec, gen);
+      const hydratedSpec = await rehydrateRemoteUrdfSpecTree(loaded.spec, {
+        fetchImpl: this.options.fetchImpl,
+        onProgress: (rigName, loadedCount, totalCount, label) => {
+          if (this.destroyed || gen !== this.loadGeneration) return;
+          this.showStatus(
+            totalCount > 0
+              ? `Loading ${rigName} (${loadedCount}/${totalCount}) — ${label}`
+              : `Loading ${rigName} — ${label}`,
+          );
+        },
+      });
+      if (this.destroyed || gen !== this.loadGeneration) return;
+      this.spec = hydratedSpec;
+      await this.rebuildSceneFromSpec(hydratedSpec, gen);
       if (this.destroyed || gen !== this.loadGeneration) return;
       this.hideStatus();
       this.renderOnce();
@@ -522,6 +539,8 @@ export class RibcageRigViewer {
     const rootId = `root:${spec.name}`;
     const rootVisual = await buildLineArtRigVisual(spec, rootId, false, palette, {
       renderStyle: this.renderStyle,
+      fetchImpl: this.options.fetchImpl,
+      rehydrateRemoteUrdf: false,
     });
     if (this.destroyed || gen !== this.loadGeneration) {
       rootVisual.dispose();
@@ -574,6 +593,8 @@ export class RibcageRigViewer {
         const subId = `mount:${mountPathStr}:${mount.rig.name}`;
         const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
           renderStyle: this.renderStyle,
+          fetchImpl: this.options.fetchImpl,
+          rehydrateRemoteUrdf: false,
         });
         if (this.destroyed || gen !== this.loadGeneration) {
           subVisual.dispose();

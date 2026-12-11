@@ -131,6 +131,7 @@ export interface StudioViewportOptions {
   snapEnabled?: boolean;
   tfMode?: TfVisibilityMode;
   renderStyle?: RigRenderStyle;
+  fetchImpl?: typeof fetch;
   callbacks?: StudioViewportCallbacks;
 }
 
@@ -567,10 +568,12 @@ export class StudioViewport {
   private resizeObserver: ResizeObserver | null = null;
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
+  private readonly fetchImpl?: typeof fetch;
 
   constructor(container: HTMLElement, options: StudioViewportOptions = {}) {
     this.container = container;
     this.callbacks = options.callbacks ?? {};
+    this.fetchImpl = options.fetchImpl;
     this.theme = options.theme ?? 'dark';
     this.gizmoMode = options.gizmoMode ?? 'translate';
     this.snapEnabled = options.snapEnabled ?? false;
@@ -3652,6 +3655,7 @@ export class StudioViewport {
       glbCache: this.glbCache,
       uniformColor: true,
       renderStyle: this.renderStyle,
+      fetchImpl: this.fetchImpl,
     });
     if (this.destroyed || gen !== this.loadGeneration) {
       rootVisual.dispose();
@@ -3688,6 +3692,7 @@ export class StudioViewport {
           glbCache: this.glbCache,
           uniformColor: true,
           renderStyle: this.renderStyle,
+          fetchImpl: this.fetchImpl,
         });
         if (this.destroyed || gen !== this.loadGeneration) {
           subVisual.dispose();

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export const IN_MEMORY_GLB_SCHEME = 'urdf-mem://';
+export const LEGACY_IN_MEMORY_GLB_SCHEME = 'in-memory://';
 
 const inMemoryRigModels = new Map<string, THREE.Object3D>();
 const inMemoryUrdfXmlCache = new Map<string, string>();
@@ -12,6 +13,24 @@ export function makeInMemoryGlbUri(id: string): string {
 
 export function isInMemoryGlbUri(uri: string | null | undefined): uri is string {
   return typeof uri === 'string' && uri.startsWith(IN_MEMORY_GLB_SCHEME);
+}
+
+export function isEphemeralInMemoryGlbUri(uri: string | null | undefined): boolean {
+  return (
+    typeof uri === 'string' &&
+    (uri.startsWith(IN_MEMORY_GLB_SCHEME) || uri.startsWith(LEGACY_IN_MEMORY_GLB_SCHEME))
+  );
+}
+
+export function extractEphemeralGlbSlug(uri: string | null | undefined): string {
+  if (typeof uri !== 'string') return '';
+  if (uri.startsWith(IN_MEMORY_GLB_SCHEME)) {
+    return uri.slice(IN_MEMORY_GLB_SCHEME.length).trim();
+  }
+  if (uri.startsWith(LEGACY_IN_MEMORY_GLB_SCHEME)) {
+    return uri.slice(LEGACY_IN_MEMORY_GLB_SCHEME.length).trim();
+  }
+  return '';
 }
 
 export function registerInMemoryRigModel(uri: string, model: THREE.Object3D): void {

@@ -416,6 +416,7 @@ export class RibcageStudioApp {
       snapEnabled: this.snapEnabled,
       tfMode: this.options.initialTfMode ?? 'auto',
       renderStyle: this.renderStyle,
+      fetchImpl: this.options.fetchImpl,
       callbacks: {
         onSelect: (sel) => this.select(sel),
         onRenderStyleChange: (style) => {
@@ -871,11 +872,20 @@ export class RibcageStudioApp {
 
   private async applyRestoredOrOverrideSpec(
     rawSpec: RigSpec,
-    opts?: { showRestoreProgress?: boolean },
-  ): Promise<{ warnings: Array<{ rigName: string; mountPath: string[]; reason: string }> }> {
+    opts?: {
+      showRestoreProgress?: boolean;
+      progressVerb?: string;
+      recordHistory?: boolean;
+      persist?: boolean;
+    },
+  ): Promise<{
+    applied: boolean;
+    warnings: Array<{ rigName: string; mountPath: string[]; reason: string }>;
+  }> {
     const seq = ++this.baseLoadSeq;
     let rehydratedSpec = rawSpec;
     let warnings: Array<{ rigName: string; mountPath: string[]; reason: string }> = [];
+    const progressVerb = opts?.progressVerb ?? 'Restoring';
 
     try {
       const rehydrated = await rehydratePersistedRigSpec(rawSpec, {
@@ -887,8 +897,8 @@ export class RibcageStudioApp {
               if (this.destroyed) return;
               this.restoreBannerText =
                 total > 0
-                  ? `Restoring ${rigName} (${loaded}/${total}) — ${label}`
-                  : `Restoring ${rigName} — ${label}`;
+                  ? `${progressVerb} ${rigName} (${loaded}/${total}) — ${label}`
+                  : `${progressVerb} ${rigName} — ${label}`;
               this.syncStatusBanner();
             }
           : undefined,
@@ -903,10 +913,16 @@ export class RibcageStudioApp {
     }
 
     if (this.destroyed || seq !== this.baseLoadSeq) {
-      return { warnings };
+      return { applied: false, warnings };
     }
 
+    if (opts?.recordHistory) {
+      this.recordHistoryCheckpoint();
+    }
     this.spec = rehydratedSpec;
+    if (opts?.persist) {
+      this.buildPersistence.saveNow(this.spec);
+    }
     this.selection = null;
     this.inspectorError = null;
     this.updateRigBadge();
@@ -914,11 +930,40 @@ export class RibcageStudioApp {
       selection: this.selection,
       resetCamera: true,
     });
-    if (this.destroyed) return { warnings };
+    if (this.destroyed || seq !== this.baseLoadSeq) {
+      return { applied: false, warnings };
+    }
     this.renderLeftPane();
     this.renderRightPane();
     this.syncToolbarButtons();
-    return { warnings };
+    return { applied: true, warnings };
+  }
+
+  private async importRigSpec(parsed: RigSpec): Promise<void> {
+    try {
+      const { applied, warnings } = await this.applyRestoredOrOverrideSpec(parsed, {
+        showRestoreProgress: true,
+        progressVerb: 'Importing',
+        recordHistory: true,
+        persist: true,
+      });
+      if (!applied || this.destroyed || !this.spec) return;
+      if (warnings.length > 0) {
+        const failedNames = warnings.map((w) => w.rigName).join(', ');
+        this.showToast(
+          `Imported rig "${this.spec.name}" (offline URDF unavailable: ${failedNames})`,
+          { variant: 'error', durationMs: 4500 },
+        );
+      } else {
+        this.showToast(`Imported rig "${this.spec.name}"`);
+      }
+    } catch (err) {
+      if (this.destroyed) return;
+      this.showToast(
+        `Error importing rig "${parsed.name}": ${err instanceof Error ? err.message : String(err)}`,
+        { variant: 'error', durationMs: 4500 },
+      );
+    }
   }
 
   private async loadGo2DemoComposition(): Promise<void> {
@@ -3179,21 +3224,8 @@ export class RibcageStudioApp {
       loadBtn.addEventListener('click', () => {
         try {
           const parsed = parseRigSpecJson(area.value, this.catalog?.baseUrl);
-          this.recordHistoryCheckpoint();
-          this.spec = parsed;
-          this.buildPersistence.saveNow(this.spec);
-          this.selection = null;
-          this.inspectorError = null;
-          this.updateRigBadge();
-          void this.viewport.setSpec(parsed, {
-            selection: this.selection,
-            resetCamera: true,
-          });
-          this.renderLeftPane();
-          this.renderRightPane();
-          this.syncToolbarButtons();
           this.closeModal();
-          this.showToast(`Imported rig "${parsed.name}"`);
+          void this.importRigSpec(parsed);
         } catch (err) {
           errorSlot.innerHTML = `<div class="studio-error-note">${escapeHtml(
             err instanceof Error ? err.message : String(err),

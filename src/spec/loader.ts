@@ -1,3 +1,4 @@
+import { isEphemeralInMemoryGlbUri } from './inMemoryRigRegistry';
 import type {
   AssetCoordinateSystem,
   CatalogUrdfSource,
@@ -477,7 +478,7 @@ function parseAssets(raw: unknown, path: string, baseUrl?: string): RigAssets | 
     throw new RigSpecError(`${path} must be an object or null`);
   }
   const assets: RigAssets = {};
-  if (raw.glb !== undefined) {
+  if (raw.glb !== undefined && raw.glb !== null) {
     const glb = parseNonEmptyString(raw.glb, `${path}.glb`);
     const resolved = resolveAssetUrl(glb, baseUrl);
     assets.glb = resolved;
@@ -567,7 +568,7 @@ function parseUrdfSource(raw: unknown, path: string): CatalogUrdfSource | undefi
 
 export function resolveAssetUrl(assetPath: string, baseUrl?: string): string {
   if (!baseUrl) return assetPath;
-  if (/^(https?:|data:|blob:|urdf-mem:|\/)/i.test(assetPath)) {
+  if (/^(https?:|data:|blob:|urdf-mem:|in-memory:|\/)/i.test(assetPath)) {
     return assetPath;
   }
   try {
@@ -888,38 +889,57 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
     const rawGlb =
       (spec.assets.glb ? resolvedAssetToOriginalPath.get(spec.assets.glb) : undefined) ??
       spec.assets.glb;
-    if (rawGlb && spec.assets.center && spec.assets.bounds) {
-      const rawUrdf =
-        (spec.assets.urdf ? resolvedAssetToOriginalPath.get(spec.assets.urdf) : undefined) ??
-        spec.assets.urdf;
-      const rawManifest =
-        (spec.assets.urdf_manifest
-          ? resolvedAssetToOriginalPath.get(spec.assets.urdf_manifest)
-          : undefined) ?? spec.assets.urdf_manifest;
-      let rawUrdfMeshes: Record<string, string> | undefined;
-      if (spec.assets.urdf_meshes) {
-        rawUrdfMeshes = {};
-        for (const [k, v] of Object.entries(spec.assets.urdf_meshes)) {
-          rawUrdfMeshes[k] = resolvedAssetToOriginalPath.get(v) ?? v;
-        }
+    const isEphemeralGlb = isEphemeralInMemoryGlbUri(rawGlb);
+    const exportableGlb = rawGlb && !isEphemeralGlb ? rawGlb : undefined;
+    const rawUrdf =
+      (spec.assets.urdf ? resolvedAssetToOriginalPath.get(spec.assets.urdf) : undefined) ??
+      spec.assets.urdf;
+    const rawManifest =
+      (spec.assets.urdf_manifest
+        ? resolvedAssetToOriginalPath.get(spec.assets.urdf_manifest)
+        : undefined) ?? spec.assets.urdf_manifest;
+    let rawUrdfMeshes: Record<string, string> | undefined;
+    if (spec.assets.urdf_meshes) {
+      rawUrdfMeshes = {};
+      for (const [k, v] of Object.entries(spec.assets.urdf_meshes)) {
+        rawUrdfMeshes[k] = resolvedAssetToOriginalPath.get(v) ?? v;
       }
-      exported.assets = {
-        glb: rawGlb,
+    }
+    const hasCompleteGlb = Boolean(exportableGlb && spec.assets.center && spec.assets.bounds);
+    const hasPortableUrdfMetadata = Boolean(
+      spec.assets.urdf_source ||
+        spec.urdf_source ||
+        rawUrdf ||
+        rawUrdfMeshes ||
+        rawManifest ||
+        (isEphemeralGlb && (spec.assets.center || spec.assets.bounds || spec.assets.link_nodes)),
+    );
+
+    if (hasCompleteGlb || hasPortableUrdfMetadata) {
+      const nextAssets: RigAssets = {
+        ...(exportableGlb ? { glb: exportableGlb } : {}),
         ...(spec.assets.coordinate_system
           ? { coordinate_system: spec.assets.coordinate_system }
           : {}),
         ...(spec.assets.source_hash ? { source_hash: spec.assets.source_hash } : {}),
         ...(spec.assets.link_nodes ? { link_nodes: [...spec.assets.link_nodes] } : {}),
-        center: [...spec.assets.center] as Vec3,
-        bounds: {
-          min: [...spec.assets.bounds.min] as Vec3,
-          max: [...spec.assets.bounds.max] as Vec3,
-        },
+        ...(spec.assets.center ? { center: [...spec.assets.center] as Vec3 } : {}),
+        ...(spec.assets.bounds
+          ? {
+              bounds: {
+                min: [...spec.assets.bounds.min] as Vec3,
+                max: [...spec.assets.bounds.max] as Vec3,
+              },
+            }
+          : {}),
         ...(rawUrdf ? { urdf: rawUrdf } : {}),
         ...(rawUrdfMeshes ? { urdf_meshes: rawUrdfMeshes } : {}),
         ...(rawManifest ? { urdf_manifest: rawManifest } : {}),
         ...(spec.assets.urdf_source ? { urdf_source: { ...spec.assets.urdf_source } } : {}),
       };
+      if (Object.keys(nextAssets).length > 0) {
+        exported.assets = nextAssets;
+      }
     }
   }
   if (spec.python_attr) {

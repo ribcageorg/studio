@@ -1,8 +1,12 @@
 import {
+  extractEphemeralGlbSlug,
   getInMemoryRigModel,
   IN_MEMORY_GLB_SCHEME,
+  isEphemeralInMemoryGlbUri,
+  LEGACY_IN_MEMORY_GLB_SCHEME,
 } from '../spec/inMemoryRigRegistry';
 import { prepareRigSpecForExport, resolveAssetUrl, validateRigSpec } from '../spec/loader';
+import { synthesizeUrdfSourceFromUrl } from '../spec/remoteUrdfHydration';
 import type { CatalogUrdfSource, RigAssets, RigSpec } from '../spec/types';
 import {
   type CatalogEntry,
@@ -18,7 +22,9 @@ export const LAST_BUILD_STORAGE_KEY = 'ribcage.studio.lastBuild.v1';
 export const LAST_BUILD_STORAGE_VERSION = 1 as const;
 export const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 
-const LEGACY_IN_MEMORY_SCHEME = 'in-memory://';
+export { isEphemeralInMemoryGlbUri };
+
+const LEGACY_IN_MEMORY_SCHEME = LEGACY_IN_MEMORY_GLB_SCHEME;
 
 export interface PersistedRigBuildV1 {
   version: typeof LAST_BUILD_STORAGE_VERSION;
@@ -46,11 +52,6 @@ export interface RehydratePersistedRigResult {
 export interface PersistenceStorageOptions {
   storage?: Storage | null;
   storageKey?: string;
-}
-
-export function isEphemeralInMemoryGlbUri(uri: string | null | undefined): boolean {
-  if (typeof uri !== 'string') return false;
-  return uri.startsWith(IN_MEMORY_GLB_SCHEME) || uri.startsWith(LEGACY_IN_MEMORY_SCHEME);
 }
 
 function getDefaultStorage(): Storage | null {
@@ -392,44 +393,7 @@ export function resolveApiTargetEntry(catalog: LoadedCatalog): CatalogEntry | nu
 }
 
 function extractEphemeralSlug(uri: string): string {
-  if (uri.startsWith(IN_MEMORY_GLB_SCHEME)) {
-    return uri.slice(IN_MEMORY_GLB_SCHEME.length).trim();
-  }
-  if (uri.startsWith(LEGACY_IN_MEMORY_SCHEME)) {
-    return uri.slice(LEGACY_IN_MEMORY_SCHEME.length).trim();
-  }
-  return '';
-}
-
-function synthesizeUrdfSourceFromUrl(urdfUrl: string): CatalogUrdfSource {
-  const trimmed = urdfUrl.trim();
-  const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
-  try {
-    const parsed = new URL(trimmed, baseHref);
-    const slashIdx = parsed.pathname.lastIndexOf('/');
-    const dirPath = slashIdx >= 0 ? parsed.pathname.slice(0, slashIdx) : '';
-    const fileName = slashIdx >= 0 ? parsed.pathname.slice(slashIdx + 1) : parsed.pathname;
-    return {
-      host: parsed.host,
-      repo: '',
-      commit: '',
-      package_dir: '',
-      urdf_path: fileName || 'robot.urdf',
-      raw_base_url: `${parsed.origin}${dirPath}`,
-      urdf_url: parsed.toString(),
-    };
-  } catch {
-    const slashIdx = trimmed.lastIndexOf('/');
-    return {
-      host: '',
-      repo: '',
-      commit: '',
-      package_dir: '',
-      urdf_path: (slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed) || 'robot.urdf',
-      raw_base_url: slashIdx >= 0 ? trimmed.slice(0, slashIdx) : '',
-      urdf_url: trimmed,
-    };
-  }
+  return extractEphemeralGlbSlug(uri);
 }
 
 function findMatchingCatalogEntry(
