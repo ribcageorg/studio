@@ -187,11 +187,25 @@ export interface StudioViewportCallbacks {
   onRenderStyleChange?: (style: RigRenderStyle) => void;
   onFloorGridStyleChange?: (style: FloorGridStyle) => void;
   onCameraProjectionChange?: (mode: CameraProjectionMode) => void;
+  onHoverRigChange?: (rigKey: string | null) => void;
+  onRenderFrame?: (info: ViewportRenderFrameInfo) => void;
   onConnectError?: (message: string) => void;
   getActiveDragCatalogId?: () => string | null;
   getActiveDragCatalogSpec?: () => RigSpec | null;
   onCancelCatalogDrag?: () => void;
   isModalOpen?: () => boolean;
+}
+
+export interface ProjectedRigAnchor {
+  rigKey: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export interface ViewportRenderFrameInfo {
+  explodeFactor: number;
+  anchors: Map<string, ProjectedRigAnchor>;
 }
 
 export {
@@ -225,6 +239,12 @@ export interface StudioViewportOptions {
   wheelZoom?: WheelZoomMode;
   /** Start with RAF loop paused (e.g. off-screen embeds). */
   paused?: boolean;
+  /** In readOnly mode with TF off, dim non-hovered rigs when hovering a specific device. */
+  hoverFocusDim?: boolean;
+  /** Include exploded sub-rig bounds in Home camera framing so hover-explode never clips. */
+  includeExplodedFraming?: boolean;
+  /** Reserve symmetric left/right horizontal margin (in px, on wide viewports >760px) for side callout columns. */
+  framingHorizontalInsetPx?: number;
   callbacks?: StudioViewportCallbacks;
 }
 
@@ -249,6 +269,7 @@ interface MountedSubRigVisual {
   spec: RigSpec;
   wrapper: THREE.Group;
   visual: LineArtRigVisual;
+  anchorLocal: THREE.Vector3;
   baseWorldPosition: THREE.Vector3;
   worldMatrix: THREE.Matrix4;
   guideLine: THREE.Line;
@@ -725,7 +746,11 @@ export class StudioViewport {
   private readonly baseUrl?: string;
   private readonly readOnly: boolean;
   private readonly transparentBackground: boolean;
+  private readonly hoverFocusDim: boolean;
+  private readonly includeExplodedFraming: boolean;
+  private readonly framingHorizontalInsetPx: number;
   private wheelZoom: WheelZoomMode;
+  private rootAnchorLocal = new THREE.Vector3();
 
   private get camera(): THREE.Camera {
     return this.cameraProjection === 'persp' ? this.perspCamera : this.orthoCamera;
@@ -738,6 +763,9 @@ export class StudioViewport {
     this.baseUrl = options.baseUrl;
     this.readOnly = Boolean(options.readOnly);
     this.transparentBackground = options.transparentBackground ?? this.readOnly;
+    this.hoverFocusDim = Boolean(options.hoverFocusDim);
+    this.includeExplodedFraming = Boolean(options.includeExplodedFraming);
+    this.framingHorizontalInsetPx = Math.max(0, options.framingHorizontalInsetPx ?? 0);
     this.wheelZoom = options.wheelZoom ?? (this.readOnly ? 'modifier' : 'always');
     this.paused = Boolean(options.paused);
     this.theme = options.theme ?? 'dark';
@@ -1188,6 +1216,7 @@ export class StudioViewport {
       this.resizeObserver = new ResizeObserver(() => {
         this.resizeViewport();
         this.updateOverlayPositions();
+        this.renderOnce();
       });
       this.resizeObserver.observe(this.container);
     }
@@ -1362,6 +1391,7 @@ export class StudioViewport {
     this.canvasEl.style.cursor = '';
     if (rigChanged) {
       this.syncSelectionVisuals(false);
+      this.callbacks.onHoverRigChange?.(null);
     }
     this.rebuildTfTreeVisuals();
     if (this.readOnly) {
@@ -1648,6 +1678,7 @@ export class StudioViewport {
       this.canvasEl.style.cursor = nextFrameId || nextEdgeKey ? 'pointer' : '';
       if (rigChanged) {
         this.syncSelectionVisuals(false);
+        this.callbacks.onHoverRigChange?.(nextRigKey);
       }
       this.rebuildTfTreeVisuals();
       if (this.readOnly) {
@@ -4518,6 +4549,9 @@ export class StudioViewport {
     const rootSphere = new THREE.Sphere();
     rootBox.getBoundingSphere(rootSphere);
     this.rootCenter.copy(rootSphere.center);
+    this.rootAnchorLocal.copy(
+      rootBox.isEmpty() ? new THREE.Vector3() : rootBox.getCenter(new THREE.Vector3()),
+    );
     this.rootRadius = Math.max(0.2, rootSphere.radius);
     this.floorY = !rootBox.isEmpty() && Number.isFinite(rootBox.min.y) ? rootBox.min.y : 0;
     this.floorGrid?.setElevationY(this.floorY);
@@ -4552,6 +4586,12 @@ export class StudioViewport {
           pm.userData.rigKey = mountPathStr;
         }
 
+        subVisual.group.updateMatrixWorld(true);
+        const subLocalBox = new THREE.Box3().setFromObject(subVisual.group);
+        const subAnchorLocal = subLocalBox.isEmpty()
+          ? new THREE.Vector3()
+          : subLocalBox.getCenter(new THREE.Vector3());
+
         const wrapper = new THREE.Group();
         wrapper.name = `mount:${mountPathStr}`;
         wrapper.add(subVisual.group);
@@ -4582,6 +4622,7 @@ export class StudioViewport {
           spec: mount.rig,
           wrapper,
           visual: subVisual,
+          anchorLocal: subAnchorLocal,
           baseWorldPosition: new THREE.Vector3(),
           worldMatrix: new THREE.Matrix4().identity(),
           guideLine,
@@ -4944,10 +4985,21 @@ export class StudioViewport {
     return box;
   }
 
+  private getFramingAspect(width: number, height: number, aspect: number): number {
+    if (this.framingHorizontalInsetPx <= 0 || width <= 760 || height <= 0) {
+      return aspect;
+    }
+    const inset = Math.min(this.framingHorizontalInsetPx, width * 0.30);
+    const clearWidth = Math.max(200, width - 2 * inset);
+    return Math.max(0.25, clearWidth / height);
+  }
+
   private applyFramingFromBox(box: THREE.Box3, aspect: number): ProjectedBoxFramingResult {
+    const { width, height } = this.getViewportSize();
+    const effectiveAspect = this.getFramingAspect(width, height, aspect);
     const framing = computeProjectedBoxFraming({
       box,
-      aspect,
+      aspect: effectiveAspect,
       azimuth: DEFAULT_AZIMUTH,
       elevation: DEFAULT_ELEVATION,
       fovDeg: PERSP_FOV_DEG,
@@ -4967,6 +5019,20 @@ export class StudioViewport {
     const box = this.computeCurrentAssemblyBounds();
     if (box.isEmpty()) {
       return;
+    }
+    if (this.includeExplodedFraming && this.subRigs.length > 0 && this.explodeFactor < 0.99) {
+      const fullOffsets = this.computeCumulativeExplodeOffsets(1.0);
+      const currentOffsets = this.computeCumulativeExplodeOffsets(this.explodeFactor);
+      for (const sub of this.subRigs) {
+        const full = fullOffsets.get(sub)!.totalOffset;
+        const curr = currentOffsets.get(sub)!.totalOffset;
+        const delta = full.clone().sub(curr);
+        const subBox = new THREE.Box3().setFromObject(sub.wrapper);
+        if (!subBox.isEmpty()) {
+          subBox.translate(delta);
+          box.union(subBox);
+        }
+      }
     }
     const { aspect } = this.getViewportSize();
     this.applyFramingFromBox(box, aspect);
@@ -5041,14 +5107,24 @@ export class StudioViewport {
     const selectedMountKey = resolvedMount ? rigPathKey(resolvedMount.mountPath) : null;
     const allowHoverGhost = this.tfMode !== 'off';
 
+    const focusDimActive = this.readOnly && !allowHoverGhost && this.hoverFocusDim && this.hoveredRigKey !== null;
+
     const rootState: RigHighlightState =
-      allowHoverGhost && this.hoveredRigKey === '' ? 'ghosted' : 'normal';
+      allowHoverGhost && this.hoveredRigKey === ''
+        ? 'ghosted'
+        : focusDimActive
+          ? this.hoveredRigKey === ''
+            ? 'highlighted'
+            : 'dimmed'
+          : 'normal';
     this.rootVisual?.applyStyle(palette, rootState, this.renderStyle);
     for (const sub of this.subRigs) {
       const subKey = rigPathKey(sub.mountPath);
       let subState: RigHighlightState;
       if (allowHoverGhost && this.hoveredRigKey === subKey) {
         subState = 'ghosted';
+      } else if (focusDimActive) {
+        subState = this.hoveredRigKey === subKey ? 'highlighted' : 'dimmed';
       } else if (this.readOnly && !allowHoverGhost && this.hoveredRigKey === subKey) {
         subState = 'highlighted';
       } else {
@@ -5133,7 +5209,7 @@ export class StudioViewport {
     return this.hoveredRigKey;
   }
 
-  public setHoveredRigKey(rigKey: string | null): void {
+  public setHoveredRigKey(rigKey: string | null, options?: { notify?: boolean }): void {
     if (this.hoveredRigKey === rigKey) return;
     this.hoveredRigKey = rigKey;
     if (rigKey === null) {
@@ -5144,6 +5220,9 @@ export class StudioViewport {
     this.rebuildTfTreeVisuals();
     if (this.readOnly) {
       this.updateOverlayPositions();
+    }
+    if (options?.notify !== false) {
+      this.callbacks.onHoverRigChange?.(rigKey);
     }
     this.renderOnce();
   }
@@ -5206,11 +5285,51 @@ export class StudioViewport {
     this.updateOverlayPositions();
     if (options?.immediate) {
       this.renderOnce();
+    } else if (Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4) {
+      this.ensureAnimationLoop();
     }
   }
 
   public isExploded(): boolean {
     return this.explodedTarget > 0.5;
+  }
+
+  public getExplodeFactor(): number {
+    return this.explodeFactor;
+  }
+
+  public getProjectedRigAnchors(): Map<string, ProjectedRigAnchor> {
+    const anchors = new Map<string, ProjectedRigAnchor>();
+    const { width, height } = this.getViewportSize();
+    if (width <= 0 || height <= 0) {
+      return anchors;
+    }
+
+    this.assemblyGroup.updateMatrixWorld(true);
+    const cam = this.camera;
+    const worldPoint = new THREE.Vector3();
+
+    const projectEntry = (rigKey: string, obj: THREE.Object3D, localAnchor: THREE.Vector3) => {
+      worldPoint.copy(localAnchor).applyMatrix4(obj.matrixWorld);
+      worldPoint.project(cam);
+      const x = (worldPoint.x * 0.5 + 0.5) * width;
+      const y = (-worldPoint.y * 0.5 + 0.5) * height;
+      const visible =
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        worldPoint.z >= -1 &&
+        worldPoint.z <= 1;
+      anchors.set(rigKey, { rigKey, x, y, visible });
+    };
+
+    if (this.rootVisual) {
+      projectEntry('', this.rootVisual.group, this.rootAnchorLocal);
+    }
+    for (const sub of this.subRigs) {
+      projectEntry(rigPathKey(sub.mountPath), sub.wrapper, sub.anchorLocal);
+    }
+
+    return anchors;
   }
 
   public setTheme(theme: ThemeMode): void {
@@ -5489,6 +5608,7 @@ export class StudioViewport {
       startPerspDistance: this.activePerspDistance,
       targetPerspDistance: goal.perspDistance,
     };
+    this.ensureAnimationLoop();
   }
 
   private stepCameraAnimation(now: number): boolean {
@@ -5674,13 +5794,23 @@ export class StudioViewport {
     this.viewCube?.setOrientation(this.azimuth, this.elevation);
   }
 
-  private startLoop(): void {
-    if (this.destroyed || this.paused || this.rafId !== null) return;
+  private hasActiveAnimation(): boolean {
+    return (
+      this.cameraAnim !== null || Math.abs(this.explodeFactor - this.explodedTarget) > 1e-4
+    );
+  }
+
+  private ensureAnimationLoop(): void {
+    if (this.destroyed || this.rafId !== null) return;
     if (typeof requestAnimationFrame === 'undefined') return;
     this.lastFrameTime = performance.now();
 
     const tick = (now: number) => {
-      if (this.destroyed || this.paused) {
+      if (this.destroyed) {
+        this.rafId = null;
+        return;
+      }
+      if (this.paused && !this.hasActiveAnimation()) {
         this.rafId = null;
         return;
       }
@@ -5702,15 +5832,39 @@ export class StudioViewport {
       }
 
       this.renderOnce();
-      this.rafId = requestAnimationFrame(tick);
+
+      const keepRunning =
+        this.hasActiveAnimation() || (!this.paused && (!this.readOnly || this.isDragOverActive));
+      if (keepRunning) {
+        this.rafId = requestAnimationFrame(tick);
+      } else {
+        this.rafId = null;
+      }
     };
 
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private startLoop(): void {
+    if (this.destroyed || this.paused) return;
+    if (this.readOnly && !this.hasActiveAnimation()) {
+      this.renderOnce();
+      return;
+    }
+    this.ensureAnimationLoop();
+  }
+
   public renderOnce(): void {
-    if (this.destroyed || !this.renderer) return;
-    this.renderer.render(this.scene, this.camera);
+    if (this.destroyed) return;
+    if (this.renderer) {
+      this.renderer.render(this.scene, this.camera);
+    }
+    if (this.callbacks.onRenderFrame) {
+      this.callbacks.onRenderFrame({
+        explodeFactor: this.explodeFactor,
+        anchors: this.getProjectedRigAnchors(),
+      });
+    }
   }
 
   public dispose(): void {

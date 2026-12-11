@@ -1,8 +1,11 @@
 import { RibcageFlowGraph, type RibcageFlowGraphOptions } from '../flow/FlowGraph';
 import { isWidgetMounted } from '../shared/dom';
 import {
+  DEFAULT_DRIVER_ENVS,
   RibcageRigViewer,
+  parseBoolAttribute,
   parseCameraProjectionMode,
+  parseDriverEnvsAttribute,
   parseFloorGridStyle,
   parseTfAttribute,
   parseWheelZoomMode,
@@ -40,6 +43,10 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   const cameraProjection = parseCameraProjectionMode(el.getAttribute('data-camera'));
   const title = el.getAttribute('data-title')?.trim();
   const studioUrl = el.getAttribute('data-studio-url')?.trim();
+  const hoverExplode = parseBoolAttribute(el.getAttribute('data-hover-explode'));
+  const callouts = parseBoolAttribute(el.getAttribute('data-callouts'));
+  const showcase = parseBoolAttribute(el.getAttribute('data-showcase'));
+  const driverEnvs = parseDriverEnvsAttribute(el.getAttribute('data-driver-envs'));
   const opts: RibcageRigViewerOptions = {};
   if (wheelZoom) opts.wheelZoom = wheelZoom;
   if (renderStyle) opts.renderStyle = renderStyle;
@@ -48,6 +55,10 @@ function mountViewerElement(el: HTMLElement): RibcageRigViewer {
   if (cameraProjection) opts.cameraProjection = cameraProjection;
   if (title) opts.title = title;
   if (studioUrl) opts.studioUrl = studioUrl;
+  if (hoverExplode !== undefined) opts.hoverExplode = hoverExplode;
+  if (callouts !== undefined) opts.callouts = callouts;
+  if (showcase !== undefined) opts.showcase = showcase;
+  if (driverEnvs !== undefined) opts.driverEnvs = driverEnvs;
   const instance = new RibcageRigViewer(el, opts);
   mountedInstances.set(el, instance);
   return instance;
@@ -165,7 +176,7 @@ export type {
   FloorGridStyle,
   TfVisibilityMode,
 };
-export { RibcageRigViewer, RibcageFlowGraph };
+export { RibcageRigViewer, RibcageFlowGraph, DEFAULT_DRIVER_ENVS, parseDriverEnvsAttribute };
 
 if (typeof window !== 'undefined') {
   (window as unknown as { RibcageWidgets?: typeof RibcageWidgets }).RibcageWidgets =

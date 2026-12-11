@@ -1,6 +1,6 @@
 import { loadRigSpec } from '../spec/loader';
 import { rehydrateRemoteUrdfSpecTree } from '../spec/remoteUrdfHydration';
-import type { RigSpec, ThemeMode, WorldKey } from '../spec/types';
+import type { DriverSpec, RigSpec, ThemeMode, WorldKey } from '../spec/types';
 import {
   createEl,
   markWidgetMounted,
@@ -21,6 +21,8 @@ import {
   StudioViewport,
   type CameraProjectionMode,
   type FloorGridStyle,
+  type ProjectedRigAnchor,
+  type ViewportRenderFrameInfo,
   type WheelZoomMode,
 } from '../studio/StudioViewport';
 import type { TfVisibilityMode } from '../studio/tfTree';
@@ -37,6 +39,18 @@ import '../viewer/viewer.css';
 export type { CameraProjectionMode, FloorGridStyle, WheelZoomMode, TfVisibilityMode };
 export { parseCameraProjectionMode, parseFloorGridStyle, parseWheelZoomMode };
 
+export const DEFAULT_DRIVER_ENVS: readonly string[] = ['mujoco', 'real'];
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const DRIVER_ENV_LABELS: Record<string, string> = {
+  mujoco: 'MuJoCo',
+  real: 'Real',
+  replay: 'Replay',
+  toy: 'Toy',
+  sim: 'Sim',
+};
+
 export interface RibcageRigViewerOptions {
   spec?: RigSpec | string;
   baseUrl?: string;
@@ -46,6 +60,10 @@ export interface RibcageRigViewerOptions {
   height?: number | string;
   title?: string;
   exploded?: boolean;
+  hoverExplode?: boolean;
+  callouts?: boolean;
+  driverEnvs?: string[];
+  showcase?: boolean;
   wheelZoom?: WheelZoomMode;
   renderStyle?: RigRenderStyle;
   tfMode?: TfVisibilityMode;
@@ -55,6 +73,18 @@ export interface RibcageRigViewerOptions {
   /** Disable IntersectionObserver lazy WebGL mounting (defaults to true when IntersectionObserver exists). */
   lazy?: boolean;
   onThemeChange?: (theme: ThemeMode) => void;
+}
+
+interface CalloutCardEntry {
+  rigKey: string;
+  isSubRig: boolean;
+  side: 'left' | 'right';
+  sideIndex: number;
+  spec: RigSpec;
+  cardEl: HTMLElement;
+  leaderPathEl: SVGPathElement;
+  anchorRectEl: SVGRectElement;
+  portRectEl: SVGRectElement;
 }
 
 const RENDER_STYLE_LABELS: Record<RigRenderStyle, string> = {
@@ -79,12 +109,69 @@ export function parseTfAttribute(raw: string | null | undefined): TfVisibilityMo
   return undefined;
 }
 
-function parseBoolAttribute(raw: string | null | undefined): boolean | undefined {
+export function parseBoolAttribute(raw: string | null | undefined): boolean | undefined {
   if (raw === null || raw === undefined) return undefined;
   const normalized = raw.trim().toLowerCase();
   if (normalized === '' || normalized === 'true' || normalized === '1') return true;
   if (normalized === 'false' || normalized === '0') return false;
   return undefined;
+}
+
+export function parseDriverEnvsAttribute(raw: string | null | undefined): string[] | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === '') return undefined;
+  if (trimmed.toLowerCase() === 'none') return [];
+  const seen = new Set<string>();
+  const envs: string[] = [];
+  for (const part of trimmed.split(',')) {
+    const env = part.trim().toLowerCase();
+    if (env.length > 0 && !seen.has(env)) {
+      seen.add(env);
+      envs.push(env);
+    }
+  }
+  return envs.length > 0 ? envs : undefined;
+}
+
+function normalizeDriverEnvs(envs: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of envs) {
+    const env = raw.trim().toLowerCase();
+    if (env.length > 0 && !seen.has(env)) {
+      seen.add(env);
+      out.push(env);
+    }
+  }
+  return out;
+}
+
+function formatDriverEnvLabel(env: string): string {
+  const lower = env.toLowerCase();
+  return DRIVER_ENV_LABELS[lower] ?? (lower.charAt(0).toUpperCase() + lower.slice(1));
+}
+
+function findDriverForEnv(
+  drivers: Record<string, DriverSpec> | undefined,
+  env: string,
+): DriverSpec | undefined {
+  if (!drivers) return undefined;
+  if (env in drivers) return drivers[env];
+  const lower = env.toLowerCase();
+  for (const [key, value] of Object.entries(drivers)) {
+    if (key.toLowerCase() === lower) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function shortDriverName(driver: DriverSpec | undefined): string {
+  if (!driver) return '';
+  const target = typeof driver === 'string' ? driver : driver.target;
+  const idx = target.lastIndexOf(':');
+  return idx >= 0 ? target.slice(idx + 1) : target;
 }
 
 function countMountedSubRigs(spec: RigSpec | null): number {
@@ -112,6 +199,9 @@ export class RibcageRigViewer {
   private floorGridStyle: FloorGridStyle;
   private cameraProjection: CameraProjectionMode;
   private exploded: boolean;
+  private readonly hoverExplode: boolean;
+  private readonly callouts: boolean;
+  private readonly driverEnvs: string[];
   private title: string;
   private studioUrl: string;
 
@@ -121,8 +211,22 @@ export class RibcageRigViewer {
   private destroyed = false;
   private loadGeneration = 0;
 
+  // Hover-explode & callouts state
+  private isStageHovered = false;
+  private isCardHovered = false;
+  private activeCardRigKey: string | null = null;
+  private activeViewportRigKey: string | null = null;
+  private lastExplodeFactor = 0;
+  private lastProjectedAnchors = new Map<string, ProjectedRigAnchor>();
+
   // DOM elements
   private stageEl!: HTMLElement;
+  private viewportHostEl!: HTMLElement;
+  private leadersSvgEl: SVGSVGElement | null = null;
+  private cardsLayerEl: HTMLElement | null = null;
+  private leftColEl: HTMLElement | null = null;
+  private rightColEl: HTMLElement | null = null;
+  private calloutEntries: CalloutCardEntry[] = [];
   private hintEl!: HTMLElement;
   private styleButtons = new Map<RigRenderStyle, HTMLButtonElement>();
   private tfBtnEl!: HTMLButtonElement;
@@ -185,6 +289,38 @@ export class RibcageRigViewer {
       parseBoolAttribute(container.getAttribute('data-exploded')) ??
       false;
     this.container.setAttribute('data-exploded', String(this.exploded));
+    this.lastExplodeFactor = this.exploded ? 1 : 0;
+
+    const showcase =
+      options.showcase ??
+      parseBoolAttribute(container.getAttribute('data-showcase')) ??
+      false;
+    const explicitHoverExplode =
+      options.hoverExplode ?? parseBoolAttribute(container.getAttribute('data-hover-explode'));
+    const explicitCallouts =
+      options.callouts ?? parseBoolAttribute(container.getAttribute('data-callouts'));
+
+    this.hoverExplode = explicitHoverExplode ?? showcase;
+    this.callouts = explicitCallouts ?? showcase;
+    this.driverEnvs = normalizeDriverEnvs(
+      options.driverEnvs ??
+        parseDriverEnvsAttribute(container.getAttribute('data-driver-envs')) ??
+        DEFAULT_DRIVER_ENVS,
+    );
+
+    if (this.hoverExplode) {
+      this.container.setAttribute('data-hover-explode', 'true');
+    } else if (container.hasAttribute('data-hover-explode')) {
+      this.container.setAttribute('data-hover-explode', 'false');
+    }
+    if (this.callouts) {
+      this.container.setAttribute('data-callouts', 'true');
+    } else if (container.hasAttribute('data-callouts')) {
+      this.container.setAttribute('data-callouts', 'false');
+    }
+    if (this.callouts || options.driverEnvs !== undefined || container.hasAttribute('data-driver-envs')) {
+      this.container.setAttribute('data-driver-envs', this.driverEnvs.join(','));
+    }
 
     this.title = (options.title ?? container.getAttribute('data-title') ?? '').trim();
     this.studioUrl = (options.studioUrl ?? container.getAttribute('data-studio-url') ?? '').trim();
@@ -221,12 +357,30 @@ export class RibcageRigViewer {
     this.container.innerHTML = '';
 
     this.stageEl = createEl('div', 'rc-embed-stage');
+    this.viewportHostEl = createEl('div', 'rc-embed-viewport-host');
+    this.stageEl.appendChild(this.viewportHostEl);
     this.container.appendChild(this.stageEl);
+
+    if (this.callouts) {
+      this.container.classList.toggle('is-callouts-always', !this.hoverExplode);
+      this.container.classList.toggle('has-embed-title', this.title.length > 0);
+      this.leadersSvgEl = document.createElementNS(SVG_NS, 'svg');
+      this.leadersSvgEl.setAttribute('class', 'rc-viewer-leaders');
+      this.leadersSvgEl.setAttribute('aria-hidden', 'true');
+      this.stageEl.appendChild(this.leadersSvgEl);
+    }
 
     if (this.title.length > 0) {
       const titleBadgeEl = createEl('div', 'rc-embed-title', this.title);
       titleBadgeEl.setAttribute('data-embed-title', 'true');
-      this.container.appendChild(titleBadgeEl);
+      this.stageEl.appendChild(titleBadgeEl);
+    }
+
+    if (this.hoverExplode) {
+      this.container.addEventListener('pointerenter', this.handleContainerPointerEnter);
+      this.container.addEventListener('pointerleave', this.handleContainerPointerLeave);
+      this.stageEl.addEventListener('pointerenter', this.handleStagePointerEnter);
+      this.stageEl.addEventListener('pointerleave', this.handleStagePointerLeave);
     }
 
     const footerOverlay = createEl('div', 'rc-embed-overlay-bar');
@@ -320,19 +474,29 @@ export class RibcageRigViewer {
     }
 
     footerOverlay.append(this.hintEl, controls);
-    this.container.appendChild(footerOverlay);
+    this.stageEl.appendChild(footerOverlay);
+
+    if (this.callouts) {
+      this.cardsLayerEl = createEl('div', 'rc-cards-layer');
+      this.leftColEl = createEl('div', 'rc-cards-col is-left');
+      this.rightColEl = createEl('div', 'rc-cards-col is-right');
+      this.cardsLayerEl.append(this.leftColEl, this.rightColEl);
+      this.container.appendChild(this.cardsLayerEl);
+    }
 
     this.syncToolbarState();
+    this.syncCalloutChoreography(this.lastExplodeFactor);
   }
 
   private getHintText(): string {
+    const hoverPrefix = this.hoverExplode && countMountedSubRigs(this.spec) > 0 ? 'HOVER EXPLODE · ' : '';
     if (this.wheelZoom === 'always') {
-      return 'DRAG ORBIT · SCROLL ZOOM';
+      return `${hoverPrefix}DRAG ORBIT · SCROLL ZOOM`;
     }
     if (this.wheelZoom === 'none') {
-      return 'DRAG ORBIT';
+      return `${hoverPrefix}DRAG ORBIT`;
     }
-    return 'DRAG ORBIT · CTRL+SCROLL ZOOM';
+    return `${hoverPrefix}DRAG ORBIT · CTRL+SCROLL ZOOM`;
   }
 
   private syncToolbarState(): void {
@@ -400,7 +564,7 @@ export class RibcageRigViewer {
   private mountViewport(): void {
     if (this.destroyed || this.viewport) return;
 
-    this.viewport = new StudioViewport(this.stageEl, {
+    this.viewport = new StudioViewport(this.viewportHostEl, {
       readOnly: true,
       transparentBackground: true,
       theme: this.theme,
@@ -408,11 +572,27 @@ export class RibcageRigViewer {
       tfMode: this.tfMode,
       floorGridStyle: this.floorGridStyle,
       cameraProjection: this.cameraProjection,
-      exploded: this.exploded,
+      exploded: this.getEffectiveExplodeTarget(),
       wheelZoom: this.wheelZoom,
       paused: !this.isIntersecting,
       baseUrl: this.resolvedBaseUrl,
       fetchImpl: this.options.fetchImpl,
+      hoverFocusDim: this.callouts,
+      includeExplodedFraming: this.hoverExplode || this.callouts,
+      framingHorizontalInsetPx: this.callouts ? 252 : 0,
+      callbacks: this.callouts || this.hoverExplode
+        ? {
+            onHoverRigChange: (rigKey) => {
+              if (this.destroyed) return;
+              this.activeViewportRigKey = rigKey;
+              this.syncCalloutHoverState();
+            },
+            onRenderFrame: (info) => {
+              if (this.destroyed) return;
+              this.handleViewportRenderFrame(info);
+            },
+          }
+        : undefined,
     });
 
     if (this.spec) {
@@ -428,10 +608,385 @@ export class RibcageRigViewer {
 
   private async applySpecToViewport(spec: RigSpec, baseUrl?: string): Promise<void> {
     if (!this.viewport || this.destroyed) return;
-    this.viewport.setExploded(this.exploded, { immediate: true });
+    const effectiveExploded = this.getEffectiveExplodeTarget();
+    this.viewport.setExploded(effectiveExploded, { immediate: true });
     await this.viewport.setSpec(spec, { resetCamera: true, baseUrl });
     if (this.destroyed) return;
+    if (this.callouts) {
+      this.rebuildCallouts(spec);
+    }
     this.viewport.renderOnce();
+  }
+
+  private getEffectiveExplodeTarget(): boolean {
+    if (this.exploded) return true;
+    if (this.hoverExplode && (this.isStageHovered || this.isCardHovered)) {
+      return true;
+    }
+    return false;
+  }
+
+  private syncHoverExplodeTarget(immediate = false): void {
+    const target = this.getEffectiveExplodeTarget();
+    if (this.viewport) {
+      this.viewport.setExploded(target, { immediate });
+    }
+    if (!this.hoverExplode || countMountedSubRigs(this.spec) === 0) {
+      this.syncCalloutChoreography(this.viewport?.getExplodeFactor() ?? (target ? 1 : 0));
+    } else {
+      this.syncCalloutChoreography(this.lastExplodeFactor);
+    }
+  }
+
+  private readonly handleContainerPointerEnter = (): void => {
+    if (this.destroyed || !this.hoverExplode) return;
+    if (this.isStageHovered) return;
+    this.isStageHovered = true;
+    this.syncHoverExplodeTarget(false);
+  };
+
+  private readonly handleContainerPointerLeave = (): void => {
+    if (this.destroyed || !this.hoverExplode) return;
+    this.isStageHovered = false;
+    this.isCardHovered = false;
+    if (this.activeCardRigKey !== null) {
+      this.activeCardRigKey = null;
+      this.viewport?.setHoveredRigKey(null, { notify: false });
+      this.syncCalloutHoverState();
+    }
+    this.syncHoverExplodeTarget(false);
+  };
+
+  private readonly handleStagePointerEnter = (): void => {
+    if (this.destroyed || !this.hoverExplode) return;
+    if (this.isStageHovered) return;
+    this.isStageHovered = true;
+    this.syncHoverExplodeTarget(false);
+  };
+
+  private readonly handleStagePointerLeave = (e: PointerEvent): void => {
+    if (this.destroyed || !this.hoverExplode) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && this.container.contains(related)) {
+      return;
+    }
+    this.isStageHovered = false;
+    this.syncHoverExplodeTarget(false);
+  };
+
+  private clearCallouts(): void {
+    this.calloutEntries = [];
+    if (this.leftColEl) this.leftColEl.innerHTML = '';
+    if (this.rightColEl) this.rightColEl.innerHTML = '';
+    if (this.leadersSvgEl) this.leadersSvgEl.innerHTML = '';
+    this.activeCardRigKey = null;
+  }
+
+  private rebuildCallouts(spec: RigSpec): void {
+    if (!this.callouts || !this.leftColEl || !this.rightColEl || !this.leadersSvgEl) return;
+    this.clearCallouts();
+
+    this.registerCalloutCard({
+      rigKey: '',
+      isSubRig: false,
+      side: 'left',
+      sideIndex: 0,
+      spec,
+      roleLabel: 'ROOT',
+    });
+
+    let rightIndex = 0;
+    const walkMounts = (parentSpec: RigSpec, parentPath: string[]) => {
+      for (const mount of parentSpec.mounts) {
+        const mountPath = [...parentPath, mount.name];
+        const mountKey = mountPath.join('/');
+        this.registerCalloutCard({
+          rigKey: mountKey,
+          isSubRig: true,
+          side: 'right',
+          sideIndex: rightIndex++,
+          spec: mount.rig,
+          roleLabel: `MOUNT · ${mountKey}`,
+        });
+        walkMounts(mount.rig, mountPath);
+      }
+    };
+    walkMounts(spec, []);
+
+    this.syncCalloutHoverState();
+    this.syncCalloutChoreography(this.lastExplodeFactor);
+    if (this.lastProjectedAnchors.size > 0) {
+      this.updateLeaders(this.lastProjectedAnchors, this.lastExplodeFactor);
+    }
+  }
+
+  private registerCalloutCard(params: {
+    rigKey: string;
+    isSubRig: boolean;
+    side: 'left' | 'right';
+    sideIndex: number;
+    spec: RigSpec;
+    roleLabel: string;
+  }): void {
+    if (!this.leftColEl || !this.rightColEl || !this.leadersSvgEl) return;
+    const { rigKey, isSubRig, side, sideIndex, spec, roleLabel } = params;
+
+    const inputs = spec.contract?.inputs ?? [];
+    const outputs = spec.contract?.outputs ?? [];
+    const hasContract = Boolean(spec.contract) || inputs.length > 0 || outputs.length > 0;
+    const hasAnyDriver = Object.keys(spec.drivers ?? {}).length > 0;
+    const isPassive = !hasContract && !hasAnyDriver;
+
+    const cardEl = createEl(
+      'article',
+      `rc-rig-card${isSubRig ? ' is-subrig' : ''}${isPassive ? ' is-passive' : ''}`,
+    );
+    cardEl.setAttribute('data-rig-key', rigKey);
+    cardEl.setAttribute('data-rig-name', spec.name);
+
+    const head = createEl('div', 'rc-card-head');
+    const titleRow = createEl('div', 'rc-card-title-row');
+    const nameEl = createEl('span', 'rc-card-name', spec.name);
+    const roleEl = createEl('span', 'rc-card-role', roleLabel);
+    titleRow.append(nameEl, roleEl);
+    head.appendChild(titleRow);
+
+    if (isPassive) {
+      head.appendChild(createEl('div', 'rc-card-passive-meta', 'MECHANICAL MOUNT'));
+      cardEl.appendChild(head);
+    } else {
+      if (spec.contract?.name) {
+        head.appendChild(createEl('div', 'rc-card-contract', spec.contract.name));
+      }
+
+      if (this.driverEnvs.length > 0) {
+        const driversRow = createEl('div', 'rc-card-drivers');
+        driversRow.setAttribute('aria-label', 'Driver environments');
+        for (const env of this.driverEnvs) {
+          const drv = findDriverForEnv(spec.drivers, env);
+          const present = drv !== undefined;
+          const label = formatDriverEnvLabel(env);
+          const badge = createEl(
+            'span',
+            `rc-driver-badge ${present ? 'is-present' : 'is-absent'}`,
+          );
+          badge.setAttribute('data-driver-env', env);
+          badge.setAttribute('data-present', String(present));
+          badge.title = present
+            ? `${label} driver: ${shortDriverName(drv)}`
+            : `No ${label} driver`;
+          const dot = createEl('span', 'rc-driver-dot');
+          dot.setAttribute('aria-hidden', 'true');
+          const text = createEl('span', 'rc-driver-label', label);
+          badge.append(dot, text);
+          driversRow.appendChild(badge);
+        }
+        head.appendChild(driversRow);
+      }
+
+      cardEl.appendChild(head);
+
+      if (outputs.length > 0 || inputs.length > 0) {
+        const portsWrap = createEl('div', 'rc-card-ports');
+        for (const out of outputs) {
+          const row = createEl('div', 'rc-port-row is-out');
+          row.setAttribute('data-port-dir', 'out');
+          row.setAttribute('data-port-name', out.port);
+          const left = createEl('span', 'rc-port-name');
+          const arrow = createEl('span', 'rc-port-arrow', '→');
+          arrow.setAttribute('aria-hidden', 'true');
+          left.append(arrow, out.port);
+          const typeEl = createEl('span', 'rc-port-type', out.type);
+          typeEl.title = out.type;
+          row.append(left, typeEl);
+          portsWrap.appendChild(row);
+        }
+        for (const inp of inputs) {
+          const row = createEl('div', 'rc-port-row is-in');
+          row.setAttribute('data-port-dir', 'in');
+          row.setAttribute('data-port-name', inp.port);
+          const left = createEl('span', 'rc-port-name');
+          const arrow = createEl('span', 'rc-port-arrow', '←');
+          arrow.setAttribute('aria-hidden', 'true');
+          left.append(arrow, inp.port);
+          const typeEl = createEl('span', 'rc-port-type', inp.type);
+          typeEl.title = inp.type;
+          row.append(left, typeEl);
+          portsWrap.appendChild(row);
+        }
+        cardEl.appendChild(portsWrap);
+      }
+    }
+
+    cardEl.addEventListener('pointerenter', () => {
+      if (this.destroyed) return;
+      this.isCardHovered = true;
+      this.activeCardRigKey = rigKey;
+      if (this.hoverExplode) {
+        this.syncHoverExplodeTarget(false);
+      }
+      this.viewport?.setHoveredRigKey(rigKey, { notify: false });
+      this.syncCalloutHoverState();
+    });
+
+    cardEl.addEventListener('pointerleave', () => {
+      if (this.destroyed) return;
+      this.isCardHovered = false;
+      if (this.activeCardRigKey === rigKey) {
+        this.activeCardRigKey = null;
+        this.viewport?.setHoveredRigKey(null, { notify: false });
+      }
+      if (this.hoverExplode) {
+        this.syncHoverExplodeTarget(false);
+      }
+      this.syncCalloutHoverState();
+    });
+
+    if (side === 'left') {
+      this.leftColEl.appendChild(cardEl);
+    } else {
+      this.rightColEl.appendChild(cardEl);
+    }
+
+    const leaderPathEl = document.createElementNS(SVG_NS, 'path');
+    leaderPathEl.setAttribute('class', `rc-leader-path${isSubRig ? ' is-subrig' : ''}`);
+    leaderPathEl.setAttribute('data-rig-key', rigKey);
+
+    const anchorRectEl = document.createElementNS(SVG_NS, 'rect');
+    anchorRectEl.setAttribute('width', '5');
+    anchorRectEl.setAttribute('height', '5');
+    anchorRectEl.setAttribute('class', `rc-leader-anchor${isSubRig ? ' is-subrig' : ''}`);
+    anchorRectEl.setAttribute('data-rig-key', rigKey);
+
+    const portRectEl = document.createElementNS(SVG_NS, 'rect');
+    portRectEl.setAttribute('width', '5');
+    portRectEl.setAttribute('height', '5');
+    portRectEl.setAttribute('class', `rc-leader-anchor rc-leader-port${isSubRig ? ' is-subrig' : ''}`);
+    portRectEl.setAttribute('data-rig-key', rigKey);
+
+    this.leadersSvgEl.append(leaderPathEl, anchorRectEl, portRectEl);
+
+    this.calloutEntries.push({
+      rigKey,
+      isSubRig,
+      side,
+      sideIndex,
+      spec,
+      cardEl,
+      leaderPathEl,
+      anchorRectEl,
+      portRectEl,
+    });
+  }
+
+  private syncCalloutHoverState(): void {
+    if (!this.callouts) return;
+    const activeKey = this.activeCardRigKey ?? this.activeViewportRigKey;
+    for (const entry of this.calloutEntries) {
+      const isHighlighted = activeKey !== null && entry.rigKey === activeKey;
+      const isDimmed = activeKey !== null && entry.rigKey !== activeKey;
+      entry.cardEl.classList.toggle('is-highlighted', isHighlighted);
+      entry.cardEl.classList.toggle('is-dimmed', isDimmed);
+      entry.leaderPathEl.classList.toggle('is-highlighted', isHighlighted);
+      entry.leaderPathEl.classList.toggle('is-dimmed', isDimmed);
+      entry.anchorRectEl.classList.toggle('is-highlighted', isHighlighted);
+      entry.anchorRectEl.classList.toggle('is-dimmed', isDimmed);
+      entry.portRectEl.classList.toggle('is-highlighted', isHighlighted);
+      entry.portRectEl.classList.toggle('is-dimmed', isDimmed);
+    }
+  }
+
+  private getEffectiveCalloutReveal(explodeFactor: number): number {
+    if (!this.callouts) return 0;
+    if (!this.hoverExplode) return 1;
+    if (countMountedSubRigs(this.spec) === 0) {
+      return this.exploded || this.isStageHovered || this.isCardHovered ? 1 : 0;
+    }
+    const raw = (explodeFactor - 0.06) / 0.86;
+    return Math.max(0, Math.min(1, raw));
+  }
+
+  private syncCalloutChoreography(explodeFactor: number): void {
+    if (!this.callouts) return;
+    const reveal = this.getEffectiveCalloutReveal(explodeFactor);
+    const isOpen = !this.hoverExplode || this.getEffectiveExplodeTarget() || reveal > 0.04;
+    this.container.style.setProperty('--rc-explode-progress', reveal.toFixed(4));
+    this.container.classList.toggle('is-callouts-open', isOpen);
+  }
+
+  private handleViewportRenderFrame(info: ViewportRenderFrameInfo): void {
+    this.lastExplodeFactor = info.explodeFactor;
+    this.lastProjectedAnchors = info.anchors;
+    if (this.callouts) {
+      this.syncCalloutChoreography(info.explodeFactor);
+      this.updateLeaders(info.anchors, info.explodeFactor);
+    }
+  }
+
+  private updateLeaders(
+    anchors: Map<string, ProjectedRigAnchor>,
+    explodeFactor: number,
+  ): void {
+    if (!this.callouts || this.calloutEntries.length === 0 || !this.leadersSvgEl) return;
+    const stageRect = this.stageEl.getBoundingClientRect();
+    if (stageRect.width <= 760 || stageRect.width === 0 || stageRect.height === 0) {
+      return;
+    }
+
+    const reveal = this.getEffectiveCalloutReveal(explodeFactor);
+
+    for (const entry of this.calloutEntries) {
+      const anchor = anchors.get(entry.rigKey);
+      if (!anchor || !anchor.visible || reveal <= 0.005) {
+        entry.leaderPathEl.style.visibility = 'hidden';
+        entry.anchorRectEl.style.visibility = 'hidden';
+        entry.portRectEl.style.visibility = 'hidden';
+        continue;
+      }
+
+      const cardRect = entry.cardEl.getBoundingClientRect();
+      if (cardRect.width === 0 || cardRect.height === 0) {
+        entry.leaderPathEl.style.visibility = 'hidden';
+        entry.anchorRectEl.style.visibility = 'hidden';
+        entry.portRectEl.style.visibility = 'hidden';
+        continue;
+      }
+
+      const ax = anchor.x;
+      const ay = anchor.y;
+      const cx =
+        entry.side === 'left'
+          ? cardRect.right - stageRect.left
+          : cardRect.left - stageRect.left;
+      const cy = cardRect.top - stageRect.top + Math.min(20, cardRect.height * 0.35);
+
+      const elbowRatio =
+        entry.side === 'right' ? 0.42 + (entry.sideIndex % 3) * 0.08 : 0.46;
+      const midX = cx + (ax - cx) * elbowRatio;
+
+      // Path originates at the 3D rig anchor and routes orthogonally out to its side card
+      const d = `M ${ax.toFixed(1)} ${ay.toFixed(1)} L ${midX.toFixed(1)} ${ay.toFixed(1)} L ${midX.toFixed(1)} ${cy.toFixed(1)} L ${cx.toFixed(1)} ${cy.toFixed(1)}`;
+      entry.leaderPathEl.setAttribute('d', d);
+      entry.leaderPathEl.style.visibility = 'visible';
+
+      if (reveal < 0.99) {
+        const pathLen =
+          Math.abs(midX - ax) + Math.abs(cy - ay) + Math.abs(cx - midX);
+        entry.leaderPathEl.style.strokeDasharray = `${pathLen.toFixed(1)}`;
+        entry.leaderPathEl.style.strokeDashoffset = `${((1 - reveal) * pathLen).toFixed(1)}`;
+      } else {
+        entry.leaderPathEl.style.strokeDasharray = '';
+        entry.leaderPathEl.style.strokeDashoffset = '';
+      }
+
+      entry.anchorRectEl.setAttribute('x', (ax - 2.5).toFixed(1));
+      entry.anchorRectEl.setAttribute('y', (ay - 2.5).toFixed(1));
+      entry.anchorRectEl.style.visibility = 'visible';
+
+      entry.portRectEl.setAttribute('x', (cx - 2.5).toFixed(1));
+      entry.portRectEl.setAttribute('y', (cy - 2.5).toFixed(1));
+      entry.portRectEl.style.visibility = reveal >= 0.96 ? 'visible' : 'hidden';
+    }
   }
 
   private applyThemeAttribute(): void {
@@ -593,8 +1148,13 @@ export class RibcageRigViewer {
   public setExploded(exploded: boolean, options?: { immediate?: boolean }): void {
     this.exploded = exploded;
     this.container.setAttribute('data-exploded', String(exploded));
-    this.viewport?.setExploded(exploded, options);
+    const effective = this.getEffectiveExplodeTarget();
+    this.viewport?.setExploded(effective, options);
+    if (options?.immediate) {
+      this.lastExplodeFactor = effective ? 1 : 0;
+    }
     this.syncToolbarState();
+    this.syncCalloutChoreography(this.viewport?.getExplodeFactor() ?? this.lastExplodeFactor);
     this.container.dispatchEvent(
       new CustomEvent('ribcage:explode-change', { detail: { exploded }, bubbles: true }),
     );
@@ -604,8 +1164,24 @@ export class RibcageRigViewer {
     return this.exploded;
   }
 
+  public isHoverExplodeEnabled(): boolean {
+    return this.hoverExplode;
+  }
+
+  public isCalloutsEnabled(): boolean {
+    return this.callouts;
+  }
+
+  public getDriverEnvs(): string[] {
+    return [...this.driverEnvs];
+  }
+
+  public getExplodeFactor(): number {
+    return this.viewport?.getExplodeFactor() ?? this.lastExplodeFactor;
+  }
+
   public getHoveredRigId(): string | null {
-    return this.viewport?.getHoveredRigKey() ?? null;
+    return this.activeCardRigKey ?? this.viewport?.getHoveredRigKey() ?? null;
   }
 
   public getOrbitAngles(): { azimuth: number; elevation: number } {
@@ -638,6 +1214,13 @@ export class RibcageRigViewer {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.hoverExplode) {
+      this.container.removeEventListener('pointerenter', this.handleContainerPointerEnter);
+      this.container.removeEventListener('pointerleave', this.handleContainerPointerLeave);
+      this.stageEl?.removeEventListener('pointerenter', this.handleStagePointerEnter);
+      this.stageEl?.removeEventListener('pointerleave', this.handleStagePointerLeave);
+    }
+    this.clearCallouts();
     this.intersectionObserver?.disconnect();
     this.intersectionObserver = null;
     this.stopThemeObserver?.();
@@ -645,6 +1228,10 @@ export class RibcageRigViewer {
     this.viewport?.destroy();
     this.viewport = null;
     this.statusEl = null;
+    this.leadersSvgEl = null;
+    this.cardsLayerEl = null;
+    this.leftColEl = null;
+    this.rightColEl = null;
     this.styleButtons.clear();
     unmarkWidgetMounted(this.container);
   }
