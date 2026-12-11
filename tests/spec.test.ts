@@ -496,12 +496,12 @@ describe('rig.spec.v1 loader & validator', () => {
     );
     expect(schemaBaseKinds).toEqual(new Set(['preset', 'catalog', 'urdf', 'mjcf', 'primitives']));
 
-    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
+    expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(145);
     const seenIds = new Set<string>();
     const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
     const lazyEntries = catalogDoc.entries.filter((e) => Boolean(e.lazy));
     expect(bundledEntries.length).toBe(16);
-    expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
+    expect(lazyEntries.length).toBeGreaterThanOrEqual(130);
 
     const presetRefPattern = /^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -546,7 +546,17 @@ describe('rig.spec.v1 loader & validator', () => {
     }>) {
       expect(entry.spec).toBe('');
       expect(entry.python_attr).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
-      expect(entry.urdf_source?.urdf_url).toMatch(/^https:\/\//);
+      const urdfUrl = entry.urdf_source?.urdf_url ?? '';
+      if (/^https:\/\//.test(urdfUrl)) {
+        expect(urdfUrl).toMatch(/^https:\/\//);
+      } else {
+        expect(urdfUrl).toMatch(/^(?:\.\/catalog\/|catalog\/)?urdf\/[A-Za-z0-9_.-]+\.urdf$/);
+        const relUnderCatalog = urdfUrl.replace(/^(?:\.\/)?catalog\//, '').replace(/^\.\//, '');
+        const bakedPath = path.join(catalogDir, relUnderCatalog);
+        expect(fs.existsSync(bakedPath), `missing baked URDF for ${entry.id}: ${bakedPath}`).toBe(
+          true,
+        );
+      }
       expect(entry.urdf_source?.raw_base_url).toMatch(/^https:\/\//);
       expect(entry.urdf_source?.commit.length).toBeGreaterThan(0);
     }

@@ -585,7 +585,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Optional mapping from secondary ROS package names (e.g. `irobot_create_description`) to their pinned upstream raw base URLs."
+          "description": "Optional mapping from secondary ROS package name to pinned raw-file base URL for multi-repo URDFs."
         }
       }
     }

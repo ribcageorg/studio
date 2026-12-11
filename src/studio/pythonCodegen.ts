@@ -74,6 +74,8 @@ const KNOWN_PRESETS: Record<string, KnownPresetMeta> = {
     builtinMounts: [GO2_MID360_BUILTIN_MOUNT],
   },
   'hardware.mid360.rig:Mid360': { defaultName: 'mid360', acceptsName: true },
+  'hardware.go2_compute.rig:Go2Compute': { defaultName: 'go2_compute', acceptsName: true },
+  'hardware.respeaker.rig:ReSpeaker': { defaultName: 'respeaker', acceptsName: true },
   'rigs.rover:Rover': {
     defaultName: 'rover',
     acceptsName: false,
@@ -271,6 +273,26 @@ function formatDriverArg(driver: DriverSpec, imports: Set<string>): string {
   return `rc.DriverSpec(${parts.join(', ')})`;
 }
 
+function normalizeCatalogUrdfRef(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const bakedMatch = parsed.pathname.match(/\/catalog\/(urdf\/[^/?#]+)$/i);
+      if (bakedMatch) return bakedMatch[1]!.toLowerCase();
+      return trimmed;
+    } catch {
+      return trimmed;
+    }
+  }
+  const stripped = trimmed
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '')
+    .replace(/^catalog\//i, '');
+  return stripped.toLowerCase();
+}
+
 function resolveCatalogPythonAttr(
   spec: RigSpec,
   options?: GenerateRigPythonOptions,
@@ -284,18 +306,37 @@ function resolveCatalogPythonAttr(
     if (fromSpec && PY_IDENT_RE.test(fromSpec)) {
       return fromSpec;
     }
-    const urdfCandidates = new Set<string>([
+    const specUrdfSource = spec.urdf_source ?? spec.assets?.urdf_source;
+    const rawCandidates = [
       spec.base.path,
       ...(spec.assets?.urdf ? [spec.assets.urdf] : []),
-      ...(spec.urdf_source?.urdf_url ? [spec.urdf_source.urdf_url] : []),
-    ]);
+      ...(specUrdfSource?.urdf_url ? [specUrdfSource.urdf_url] : []),
+    ];
+    const urdfCandidates = new Set<string>(rawCandidates);
+    const normalizedCandidates = new Set<string>(
+      rawCandidates.map(normalizeCatalogUrdfRef).filter((v) => v.length > 0),
+    );
     if (options?.catalog) {
       for (const entry of options.catalog) {
         const attr = entry.python_attr?.trim();
         if (!attr || !PY_IDENT_RE.test(attr)) continue;
         if (
-          (entry.urdf && urdfCandidates.has(entry.urdf)) ||
-          (entry.urdf_source?.urdf_url && urdfCandidates.has(entry.urdf_source.urdf_url))
+          (entry.urdf &&
+            (urdfCandidates.has(entry.urdf) ||
+              normalizedCandidates.has(normalizeCatalogUrdfRef(entry.urdf)))) ||
+          (entry.urdf_source?.urdf_url &&
+            (urdfCandidates.has(entry.urdf_source.urdf_url) ||
+              normalizedCandidates.has(normalizeCatalogUrdfRef(entry.urdf_source.urdf_url))))
+        ) {
+          return attr;
+        }
+        if (
+          specUrdfSource &&
+          entry.urdf_source &&
+          specUrdfSource.repo &&
+          specUrdfSource.urdf_path &&
+          specUrdfSource.repo === entry.urdf_source.repo &&
+          specUrdfSource.urdf_path === entry.urdf_source.urdf_path
         ) {
           return attr;
         }

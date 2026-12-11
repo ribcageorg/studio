@@ -901,14 +901,15 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     document.body.innerHTML = '';
   });
 
-  it('validates >= 110 unique catalog entries covering all 108 ribcage.robots and compact disk footprint (< 10 MiB / urdf_meshes < 1 MiB)', () => {
+  it('validates >= 145 unique catalog entries, baked relative URDFs, zero mesh binaries under urdf/, and compact disk footprint (< 10 MiB / urdf_meshes < 1 MiB)', () => {
     const entries = loadStarterCatalogEntries();
-    expect(entries.length).toBeGreaterThanOrEqual(110);
+    expect(entries.length).toBeGreaterThanOrEqual(145);
 
     const ids = new Set<string>();
     const pythonAttrs = new Set<string>();
     const bundled: CatalogEntry[] = [];
     const lazy: CatalogEntry[] = [];
+    const bakedLazy: CatalogEntry[] = [];
 
     for (const entry of entries) {
       expect(ids.has(entry.id), `duplicate entry id "${entry.id}"`).toBe(false);
@@ -920,7 +921,21 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
       if (entry.lazy) {
         lazy.push(entry);
         expect(entry.urdf_source).toBeDefined();
-        expect(entry.urdf_source?.urdf_url).toMatch(/^https:\/\//);
+        const urdfUrl = entry.urdf_source?.urdf_url ?? '';
+        if (/^https:\/\//.test(urdfUrl)) {
+          expect(urdfUrl).toMatch(/^https:\/\//);
+        } else {
+          bakedLazy.push(entry);
+          expect(urdfUrl).toMatch(/^(?:\.\/catalog\/|catalog\/)?urdf\/[A-Za-z0-9_.-]+\.urdf$/);
+          const relUnderCatalog = urdfUrl.replace(/^(?:\.\/)?catalog\//, '').replace(/^\.\//, '');
+          const urdfFilePath = path.join(CATALOG_DIR, relUnderCatalog);
+          expect(
+            fs.existsSync(urdfFilePath),
+            `baked urdf_url for ${entry.id} missing on disk: ${urdfFilePath}`,
+          ).toBe(true);
+          const xml = fs.readFileSync(urdfFilePath, 'utf-8');
+          expect(xml).toContain('<robot');
+        }
         expect(entry.urdf_source?.raw_base_url).toMatch(/^https:\/\//);
         expect(entry.python_attr).toBeTruthy();
         expect(formatCatalogEntryTierBadge(entry)).toEqual({
@@ -937,8 +952,31 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     }
 
     expect(bundled.length).toBe(16);
-    expect(lazy.length).toBeGreaterThanOrEqual(95);
-    expect(pythonAttrs.size).toBeGreaterThanOrEqual(108);
+    expect(lazy.length).toBeGreaterThanOrEqual(130);
+    expect(bakedLazy.length).toBeGreaterThanOrEqual(7);
+    expect(pythonAttrs.size).toBeGreaterThanOrEqual(140);
+
+    // Zero bundled upstream mesh binaries under public/catalog/urdf/
+    const urdfDir = path.join(CATALOG_DIR, 'urdf');
+    const meshBinaryExts = new Set(['.stl', '.dae', '.obj', '.glb', '.gltf', '.ply', '.fbx']);
+    const walkFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, item.name);
+        if (item.isDirectory()) out.push(...walkFiles(full));
+        else out.push(full);
+      }
+      return out;
+    };
+    const urdfDirFiles = walkFiles(urdfDir);
+    expect(urdfDirFiles.length).toBeGreaterThanOrEqual(20);
+    for (const f of urdfDirFiles) {
+      const ext = path.extname(f).toLowerCase();
+      expect(meshBinaryExts.has(ext), `unexpected mesh binary under public/catalog/urdf/: ${f}`).toBe(
+        false,
+      );
+      expect(ext, `expected .urdf file under public/catalog/urdf/: ${f}`).toBe('.urdf');
+    }
 
     // Verify sorting puts bundled starters first even when input is mixed
     const mixed = [lazy[0]!, bundled[0]!, lazy[1]!, bundled[1]!];
@@ -952,9 +990,132 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
 
     // Verify disk footprint constraints
     const totalCatalogBytes = dirSizeBytes(CATALOG_DIR);
+    const urdfDirBytes = dirSizeBytes(urdfDir);
     const urdfMeshesBytes = dirSizeBytes(path.join(CATALOG_DIR, 'urdf_meshes'));
     expect(totalCatalogBytes).toBeLessThan(10 * 1024 * 1024);
+    expect(urdfDirBytes).toBeLessThan(1 * 1024 * 1024);
     expect(urdfMeshesBytes).toBeLessThan(1 * 1024 * 1024);
+  });
+
+  it('covers all 5 URDF loading mechanisms in public/catalog/catalog.json and emits clean Python snippets across every batch (#423)', () => {
+    const entries = loadStarterCatalogEntries();
+    const byId = new Map(entries.map((e) => [e.id, e]));
+
+    // Representative entries across all 5 URDF loading mechanisms + updated starters
+    const expectedRemoteCases: Array<{
+      id: string;
+      attr: string;
+      mechanism: string;
+      expectBaked?: boolean;
+      expectExtraRawBase?: string;
+    }> = [
+      // 1. OEM static
+      { id: 'robot_unitree_r1', attr: 'unitree_r1', mechanism: 'oem-static' },
+      { id: 'robot_lekiwi', attr: 'lekiwi', mechanism: 'oem-static' },
+      { id: 'robot_microduck', attr: 'microduck', mechanism: 'oem-static' },
+      // 2. Static mirror
+      { id: 'robot_ur5e', attr: 'ur5e', mechanism: 'static-mirror' },
+      { id: 'robot_fr3', attr: 'fr3', mechanism: 'static-mirror' },
+      // 3. GitHub LFS
+      { id: 'robot_reachy_mini', attr: 'reachy_mini', mechanism: 'github-lfs' },
+      // 4. package:///
+      { id: 'robot_open_duck_mini_v2', attr: 'open_duck_mini_v2', mechanism: 'package-triple-slash' },
+      // 5. Xacro-baked OEM
+      { id: 'robot_xarm6', attr: 'xarm6', mechanism: 'xacro-baked', expectBaked: true },
+      { id: 'robot_reachy2', attr: 'reachy2', mechanism: 'xacro-baked', expectBaked: true },
+      { id: 'robot_husky', attr: 'husky', mechanism: 'xacro-baked', expectBaked: true },
+      {
+        id: 'robot_turtlebot4',
+        attr: 'turtlebot4',
+        mechanism: 'xacro-baked',
+        expectBaked: true,
+        expectExtraRawBase: 'irobot_create_description',
+      },
+      { id: 'robot_lite6', attr: 'lite6', mechanism: 'xacro-baked', expectBaked: true },
+      { id: 'robot_koch_v1_1', attr: 'koch_v1_1', mechanism: 'xacro-baked', expectBaked: true },
+      { id: 'robot_openarm_v2', attr: 'openarm_v2', mechanism: 'xacro-baked', expectBaked: true },
+    ];
+
+    for (const tc of expectedRemoteCases) {
+      const entry = byId.get(tc.id);
+      expect(entry, `missing catalog entry ${tc.id} (${tc.mechanism})`).toBeDefined();
+      expect(entry!.python_attr).toBe(tc.attr);
+      expect(entry!.urdf_source).toBeDefined();
+      expect(entry!.urdf_source!.raw_base_url).toMatch(/^https:\/\//);
+
+      if (tc.expectBaked) {
+        expect(entry!.urdf_source!.urdf_url).toBe(`./catalog/urdf/${tc.attr}.urdf`);
+        const bakedPath = path.join(CATALOG_DIR, 'urdf', `${tc.attr}.urdf`);
+        expect(fs.existsSync(bakedPath), `missing baked file ${bakedPath}`).toBe(true);
+      } else {
+        expect(entry!.urdf_source!.urdf_url).toMatch(/^https:\/\//);
+      }
+
+      if (tc.expectExtraRawBase) {
+        expect(entry!.urdf_source!.extra_raw_bases?.[tc.expectExtraRawBase]).toMatch(/^https:\/\//);
+      }
+
+      // Direct python_attr on RigSpec emits clean `rc.Rig.from_urdf(robots.<attr>)`
+      const directSpec: RigSpec = {
+        schema_version: 'rig.spec.v1',
+        name: tc.attr,
+        root_link: 'base_link',
+        base: { kind: 'urdf', path: entry!.urdf_source!.urdf_url },
+        python_attr: entry!.python_attr,
+        urdf_source: entry!.urdf_source,
+        links: ['base_link'],
+        frames: [],
+        mounts: [],
+      };
+      const pyDirect = generateRigPythonCode(directSpec, 'rig', { catalog: entries });
+      expect(pyDirect).toContain('import ribcage as rc');
+      expect(pyDirect).toContain('from ribcage import robots');
+      expect(pyDirect).toContain(`rig = rc.Rig.from_urdf(robots.${tc.attr})`);
+      expect(pyDirect).not.toContain('http://');
+      expect(pyDirect).not.toContain('https://');
+      expect(pyDirect).not.toContain('./catalog/urdf/');
+
+      // Fallback catalog lookup without python_attr (including resolved baked URL) also resolves cleanly
+      const resolvedUrl = tc.expectBaked
+        ? `https://studio.ribcage.dev/catalog/urdf/${tc.attr}.urdf`
+        : entry!.urdf_source!.urdf_url;
+      const fallbackSpec: RigSpec = {
+        schema_version: 'rig.spec.v1',
+        name: tc.attr,
+        root_link: 'base_link',
+        base: { kind: 'urdf', path: resolvedUrl },
+        urdf_source: { ...entry!.urdf_source!, urdf_url: resolvedUrl },
+        links: ['base_link'],
+        frames: [],
+        mounts: [],
+      };
+      const pyFallback = generateRigPythonCode(fallbackSpec, 'rig', { catalog: entries });
+      expect(pyFallback).toContain(`rig = rc.Rig.from_urdf(robots.${tc.attr})`);
+    }
+
+    // Updated starter hardware rigs: go2_compute & respeaker
+    const go2ComputeSpec = JSON.parse(
+      fs.readFileSync(path.join(CATALOG_DIR, 'go2_compute.rig.json'), 'utf-8'),
+    ) as RigSpec;
+    const respeakerSpec = JSON.parse(
+      fs.readFileSync(path.join(CATALOG_DIR, 'respeaker.rig.json'), 'utf-8'),
+    ) as RigSpec;
+    expect(byId.get('go2_compute')).toBeDefined();
+    expect(byId.get('respeaker')).toBeDefined();
+
+    const pyGo2ComputeDefault = generateRigPythonCode(go2ComputeSpec);
+    expect(pyGo2ComputeDefault).toContain('from hardware.go2_compute.rig import Go2Compute');
+    expect(pyGo2ComputeDefault).toContain('rig = Go2Compute()');
+
+    const pyGo2ComputeRenamed = generateRigPythonCode({ ...go2ComputeSpec, name: 'compute' });
+    expect(pyGo2ComputeRenamed).toContain('rig = Go2Compute(name="compute")');
+
+    const pyReSpeakerDefault = generateRigPythonCode(respeakerSpec);
+    expect(pyReSpeakerDefault).toContain('from hardware.respeaker.rig import ReSpeaker');
+    expect(pyReSpeakerDefault).toContain('rig = ReSpeaker()');
+
+    const pyReSpeakerRenamed = generateRigPythonCode({ ...respeakerSpec, name: 'mic_array' });
+    expect(pyReSpeakerRenamed).toContain('rig = ReSpeaker(name="mic_array")');
   });
 
   it('threads onProgress across concurrent listeners, caches remote URDF rigs, and recovers cleanly from fetch errors', async () => {
