@@ -55,6 +55,80 @@ import {
   type RibcageGraphViewerOptions,
 } from './GraphViewerEmbed';
 import {
+  DEFAULT_RERUN_AUTOLOAD,
+  DEFAULT_RERUN_HEIGHT,
+  DEFAULT_RERUN_LOOP,
+  DEFAULT_RERUN_MEMORY_LIMIT,
+  DEFAULT_RERUN_VIEWER_RELATIVE_PATH,
+  PUBLISHED_RERUN_VIEWER_FALLBACK_URLS,
+  PUBLISHED_RERUN_VIEWER_PACKAGE,
+  RERUN_VIEWER_VERSION,
+  RibcageRerunViewer,
+  SCRIPT_RELATIVE_RERUN_VIEWER_PATH,
+  SYNC_RERUN_VENDOR_CMD,
+  VENDOR_SIBLING_RERUN_VIEWER_PATH,
+  clearRerunViewerModuleCache,
+  destroyAllRerunViewers,
+  detectRerunEmbedScriptUrl,
+  detectRerunGraphicsSupport,
+  detectRerunHostTheme,
+  filenameFromRrdUrl,
+  getRerunViewerModuleOverride,
+  loadRerunViewerModule,
+  normalizeRerunHeight,
+  parseRerunExplicitHeight,
+  parseRerunRenderBackend,
+  parseRerunThemeAttribute,
+  resolveDefaultRerunViewerModuleUrl,
+  resolveRrdUrl,
+  resolveRerunAutoloadMode,
+  resolveRerunLoopEnabled,
+  resolveRerunViewerModuleCandidates,
+  resolveRerunViewerModuleUrl,
+  withBlueprintLoopMode,
+  type GraphicsSupportResult,
+  type LoadedRerunViewerModule,
+  type RerunAutoloadMode,
+  type RerunBlueprintResult,
+  type RerunCandidateSource,
+  type RerunModuleCandidate,
+  type RerunModuleImporter,
+  type RerunRecordingOpenEvent,
+  type RerunRenderBackend,
+  type RerunThemeSetting,
+  type RerunViewerState,
+  type RerunViewerStateSnapshot,
+  type RerunWebViewerInstance,
+  type RerunWebViewerModule,
+  type RibcageRerunViewerOptions,
+} from './RerunViewerEmbed';
+import {
+  DEFAULT_DIAGRAM_BRANCH,
+  DEFAULT_DIAGRAM_REPO,
+  RibcageDiagram,
+  buildDiagramGrid,
+  highlightDiagramPython,
+  linkCodeBlockFilenames,
+  parseDiagramDsl,
+  parseDiagramThemeAttribute,
+  resolveDiagramLink,
+  type DiagramBoxNode,
+  type DiagramCodeChild,
+  type DiagramCodeNode,
+  type DiagramContainerChild,
+  type DiagramContainerNode,
+  type DiagramEdge,
+  type DiagramEdgePort,
+  type DiagramGroup,
+  type DiagramNode,
+  type DiagramPortDirection,
+  type DiagramRowChild,
+  type DiagramThemeSetting,
+  type DiagramViewerChild,
+  type ParsedDiagram,
+  type RibcageDiagramOptions,
+} from './DiagramEmbed';
+import {
   GraphSpecParseError,
   formatSchemaFields,
   formatSchemaShort,
@@ -82,9 +156,33 @@ import {
 import { loadRigSpec, parseRigSpecJson, validateRigSpec } from '../spec/loader';
 import '../styles/widgets.css';
 
-export type MountedWidgetInstance = RibcageRigViewer | RibcageTerminal | RibcageGraphViewer;
+export type MountedWidgetInstance =
+  | RibcageRigViewer
+  | RibcageTerminal
+  | RibcageGraphViewer
+  | RibcageRerunViewer
+  | RibcageDiagram;
 
 const mountedInstances = new WeakMap<HTMLElement, MountedWidgetInstance>();
+
+function mountRerunViewerElement(
+  el: HTMLElement,
+  opts?: RibcageRerunViewerOptions,
+): RibcageRerunViewer {
+  const existing = mountedInstances.get(el);
+  if (existing instanceof RibcageRerunViewer) return existing;
+  const instance = new RibcageRerunViewer(el, opts);
+  mountedInstances.set(el, instance);
+  return instance;
+}
+
+function mountDiagramElement(el: HTMLElement, opts?: RibcageDiagramOptions): RibcageDiagram {
+  const existing = mountedInstances.get(el);
+  if (existing instanceof RibcageDiagram) return existing;
+  const instance = new RibcageDiagram(el, opts);
+  mountedInstances.set(el, instance);
+  return instance;
+}
 
 function mountGraphViewerElement(el: HTMLElement): RibcageGraphViewer {
   const existing = mountedInstances.get(el);
@@ -283,9 +381,33 @@ function upgradeAnsiCodeBlock(
 export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
   const mounted: MountedWidgetInstance[] = [];
 
+  // 1. Mount declarative architecture diagrams (.rc-graph) FIRST so nested
+  //    .ribcage-rig-viewer (or other .ribcage-* widgets) inside `viewer` blocks
+  //    get discovered and mounted automatically in the same pass.
   if (root instanceof HTMLElement) {
-    if (root.matches('.ribcage-rig-viewer') && !mountedInstances.has(root) && !isWidgetMounted(root)) {
+    if (root.matches('.rc-graph') && !mountedInstances.has(root) && !isWidgetMounted(root)) {
+      mounted.push(mountDiagramElement(root));
+    }
+  }
+  root.querySelectorAll<HTMLElement>('.rc-graph').forEach((el) => {
+    if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
+      mounted.push(mountDiagramElement(el));
+    }
+  });
+
+  if (root instanceof HTMLElement) {
+    if (
+      root.matches('.ribcage-rig-viewer') &&
+      !mountedInstances.has(root) &&
+      !isWidgetMounted(root)
+    ) {
       mounted.push(mountViewerElement(root));
+    } else if (
+      root.matches('.ribcage-rrd-viewer') &&
+      !mountedInstances.has(root) &&
+      !isWidgetMounted(root)
+    ) {
+      mounted.push(mountRerunViewerElement(root));
     } else if (
       root.matches('.ribcage-terminal') &&
       !mountedInstances.has(root) &&
@@ -304,6 +426,12 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
   root.querySelectorAll<HTMLElement>('.ribcage-rig-viewer').forEach((el) => {
     if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
       mounted.push(mountViewerElement(el));
+    }
+  });
+
+  root.querySelectorAll<HTMLElement>('.ribcage-rrd-viewer').forEach((el) => {
+    if (!mountedInstances.has(el) && !isWidgetMounted(el)) {
+      mounted.push(mountRerunViewerElement(el));
     }
   });
 
@@ -332,7 +460,12 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
 
   const upgradedOuters = new WeakSet<HTMLElement>();
   for (const candidate of ansiCandidates) {
-    if (candidate !== root && !candidate.isConnected && root instanceof Node && !root.contains(candidate)) {
+    if (
+      candidate !== root &&
+      !candidate.isConnected &&
+      root instanceof Node &&
+      !root.contains(candidate)
+    ) {
       continue;
     }
     const instance = upgradeAnsiCodeBlock(candidate, upgradedOuters);
@@ -340,6 +473,8 @@ export function mountAll(root: ParentNode = document): MountedWidgetInstance[] {
       mounted.push(instance);
     }
   }
+
+  linkCodeBlockFilenames(root);
 
   return mounted;
 }
@@ -356,7 +491,14 @@ export function unmount(el: HTMLElement): void {
   }
 }
 
+const WIDGET_UNMOUNT_SELECTOR =
+  '.ribcage-rig-viewer, .ribcage-terminal, .ribcage-graph-viewer, .ribcage-rrd-viewer, .rc-graph';
+
 let observerStarted = false;
+
+interface WindowWithDocumentStream extends Window {
+  document$?: { subscribe?: (cb: () => void) => void };
+}
 
 export function startAutoMount(): void {
   if (typeof document === 'undefined' || observerStarted) return;
@@ -376,7 +518,7 @@ export function startAutoMount(): void {
           if (node instanceof HTMLElement) {
             unmount(node);
             node
-              .querySelectorAll<HTMLElement>('.ribcage-rig-viewer, .ribcage-terminal, .ribcage-graph-viewer')
+              .querySelectorAll<HTMLElement>(WIDGET_UNMOUNT_SELECTOR)
               .forEach((child) => unmount(child));
           }
         }
@@ -390,18 +532,72 @@ export function startAutoMount(): void {
   } else {
     init();
   }
+
+  if (typeof window !== 'undefined') {
+    const win = window as WindowWithDocumentStream;
+    if (win.document$ && typeof win.document$.subscribe === 'function') {
+      win.document$.subscribe(() => {
+        mountAll(document);
+      });
+    }
+    window.addEventListener('pagehide', destroyAllRerunViewers);
+    window.addEventListener('beforeunload', destroyAllRerunViewers);
+    window.addEventListener('pageshow', (ev) => {
+      if (ev && ev.persisted) {
+        mountAll(document);
+      }
+    });
+  }
 }
 
 export const RibcageWidgets = {
   RibcageRigViewer,
   RibcageTerminal,
   RibcageGraphViewer,
+  RibcageRerunViewer,
+  RibcageDiagram,
   parseAnsiSgr,
   stripAnsi,
   ansi256ToColor,
   ansiColorToCss,
   renderAnsiToFragment,
   parseTerminalThemeAttribute,
+  parseDiagramDsl,
+  buildDiagramGrid,
+  resolveDiagramLink,
+  highlightDiagramPython,
+  linkCodeBlockFilenames,
+  parseDiagramThemeAttribute,
+  RERUN_VIEWER_VERSION,
+  PUBLISHED_RERUN_VIEWER_PACKAGE,
+  PUBLISHED_RERUN_VIEWER_FALLBACK_URLS,
+  DEFAULT_RERUN_VIEWER_RELATIVE_PATH,
+  SCRIPT_RELATIVE_RERUN_VIEWER_PATH,
+  VENDOR_SIBLING_RERUN_VIEWER_PATH,
+  SYNC_RERUN_VENDOR_CMD,
+  DEFAULT_RERUN_HEIGHT,
+  DEFAULT_RERUN_MEMORY_LIMIT,
+  DEFAULT_RERUN_AUTOLOAD,
+  DEFAULT_RERUN_LOOP,
+  detectRerunEmbedScriptUrl,
+  resolveDefaultRerunViewerModuleUrl,
+  resolveRerunViewerModuleUrl,
+  resolveRerunViewerModuleCandidates,
+  resolveRrdUrl,
+  resolveRerunAutoloadMode,
+  resolveRerunLoopEnabled,
+  withBlueprintLoopMode,
+  parseRerunExplicitHeight,
+  normalizeRerunHeight,
+  parseRerunThemeAttribute,
+  parseRerunRenderBackend,
+  filenameFromRrdUrl,
+  detectRerunGraphicsSupport,
+  detectRerunHostTheme,
+  getRerunViewerModuleOverride,
+  loadRerunViewerModule,
+  clearRerunViewerModuleCache,
+  destroyAllRerunViewers,
   mountAll,
   getInstance,
   unmount,
@@ -434,6 +630,36 @@ export type {
   RibcageRigViewerOptions,
   RibcageRigViewerChromeOptions,
   RibcageGraphViewerOptions,
+  RibcageRerunViewerOptions,
+  RibcageDiagramOptions,
+  RerunAutoloadMode,
+  RerunRenderBackend,
+  RerunThemeSetting,
+  RerunViewerState,
+  RerunCandidateSource,
+  RerunModuleCandidate,
+  RerunRecordingOpenEvent,
+  RerunBlueprintResult,
+  RerunViewerStateSnapshot,
+  RerunWebViewerInstance,
+  RerunWebViewerModule,
+  RerunModuleImporter,
+  LoadedRerunViewerModule,
+  GraphicsSupportResult,
+  DiagramThemeSetting,
+  DiagramPortDirection,
+  DiagramCodeChild,
+  DiagramViewerChild,
+  DiagramRowChild,
+  DiagramContainerChild,
+  DiagramContainerNode,
+  DiagramCodeNode,
+  DiagramBoxNode,
+  DiagramNode,
+  DiagramGroup,
+  DiagramEdgePort,
+  DiagramEdge,
+  ParsedDiagram,
   GraphSelection,
   GraphThemePreference,
   GraphDirection,
@@ -463,6 +689,46 @@ export {
   RibcageRigViewer,
   RibcageTerminal,
   RibcageGraphViewer,
+  RibcageRerunViewer,
+  RibcageDiagram,
+  DEFAULT_DIAGRAM_REPO,
+  DEFAULT_DIAGRAM_BRANCH,
+  parseDiagramDsl,
+  buildDiagramGrid,
+  resolveDiagramLink,
+  highlightDiagramPython,
+  linkCodeBlockFilenames,
+  parseDiagramThemeAttribute,
+  RERUN_VIEWER_VERSION,
+  PUBLISHED_RERUN_VIEWER_PACKAGE,
+  PUBLISHED_RERUN_VIEWER_FALLBACK_URLS,
+  DEFAULT_RERUN_VIEWER_RELATIVE_PATH,
+  SCRIPT_RELATIVE_RERUN_VIEWER_PATH,
+  VENDOR_SIBLING_RERUN_VIEWER_PATH,
+  SYNC_RERUN_VENDOR_CMD,
+  DEFAULT_RERUN_HEIGHT,
+  DEFAULT_RERUN_MEMORY_LIMIT,
+  DEFAULT_RERUN_AUTOLOAD,
+  DEFAULT_RERUN_LOOP,
+  detectRerunEmbedScriptUrl,
+  resolveDefaultRerunViewerModuleUrl,
+  resolveRerunViewerModuleUrl,
+  resolveRerunViewerModuleCandidates,
+  resolveRrdUrl,
+  resolveRerunAutoloadMode,
+  resolveRerunLoopEnabled,
+  withBlueprintLoopMode,
+  parseRerunExplicitHeight,
+  normalizeRerunHeight,
+  parseRerunThemeAttribute,
+  parseRerunRenderBackend,
+  filenameFromRrdUrl,
+  detectRerunGraphicsSupport,
+  detectRerunHostTheme,
+  getRerunViewerModuleOverride,
+  loadRerunViewerModule,
+  clearRerunViewerModuleCache,
+  destroyAllRerunViewers,
   parseAnsiSgr,
   stripAnsi,
   ansi256ToColor,
