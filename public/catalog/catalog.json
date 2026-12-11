@@ -737,6 +737,160 @@
       "python_import": "from hardware.respeaker.rig import ReSpeaker"
     },
     {
+      "id": "realsense_d435i",
+      "title": "Intel RealSense D435i",
+      "category": "sensor",
+      "description": "Intel RealSense D435i RGB-D stereo depth camera with integrated BMI055 IMU (`RealSenseContract`, 640x480, 0.28-10 m).",
+      "spec": "realsense_d435i.rig.json",
+      "glb": "realsense_d435i.glb",
+      "glb_bytes": 80376,
+      "source_hash": "4da4e69151cdc6d346f0edcade277e4e950a3e54402103ed17afb1050771aee0",
+      "link_count": 15,
+      "mount_count": 0,
+      "maker": "Intel",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "camera",
+        "rgbd",
+        "depth",
+        "imu",
+        "realsense",
+        "d435i"
+      ],
+      "attachable": true,
+      "urdf": "urdf/realsense_d435i.urdf",
+      "urdf_meshes": {
+        "meshes/d435i.glb": "urdf_meshes/realsense_d435i/meshes/d435i.glb"
+      },
+      "default_name": "realsense_d435i",
+      "accepts_name": true,
+      "default_mount_name": "realsense",
+      "mount_hints": [
+        {
+          "parent": "camera_mount",
+          "mount_name": "realsense",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "front_camera",
+          "mount_name": "realsense",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "head",
+          "mount_name": "realsense",
+          "xyz": [
+            0.06,
+            0.0,
+            0.03
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.realsense.rig:RealSenseD435i",
+      "python_import": "from hardware.realsense.rig import RealSenseD435i"
+    },
+    {
+      "id": "realsense_d455",
+      "title": "Intel RealSense D455",
+      "category": "sensor",
+      "description": "Intel RealSense D455 wide-FOV RGB-D stereo depth camera with integrated BMI055 IMU (`RealSenseContract`, 95 mm baseline, 0.4-10 m).",
+      "spec": "realsense_d455.rig.json",
+      "glb": "realsense_d455.glb",
+      "glb_bytes": 45260,
+      "source_hash": "ff7b522785c8cbade688c4150c9b2d35fd773438c1fc3c8173be869eada46446",
+      "link_count": 15,
+      "mount_count": 0,
+      "maker": "Intel",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "camera",
+        "rgbd",
+        "depth",
+        "imu",
+        "realsense",
+        "d455"
+      ],
+      "attachable": true,
+      "urdf": "urdf/realsense_d455.urdf",
+      "urdf_meshes": {
+        "meshes/d455.glb": "urdf_meshes/realsense_d455/meshes/d455.glb"
+      },
+      "default_name": "realsense_d455",
+      "accepts_name": true,
+      "default_mount_name": "realsense",
+      "mount_hints": [
+        {
+          "parent": "camera_mount",
+          "mount_name": "realsense",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "front_camera",
+          "mount_name": "realsense",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "head",
+          "mount_name": "realsense",
+          "xyz": [
+            0.06,
+            0.0,
+            0.03
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.realsense.rig:RealSenseD455",
+      "python_import": "from hardware.realsense.rig import RealSenseD455"
+    },
+    {
       "id": "robot_a1",
       "title": "UNITREE Robotics A1",
       "category": "quadruped",

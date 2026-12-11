@@ -948,7 +948,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort();
-    expect(topDirs).toEqual(['go2_compute', 'mid360', 'respeaker']);
+    expect(topDirs).toEqual(['go2_compute', 'mid360', 'realsense_d435i', 'realsense_d455', 'respeaker']);
 
     const forbiddenUpstreamDirs = [
       'go2_dds',
@@ -986,7 +986,13 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'so_arm100',
       'cf2',
     ]);
-    const customHardwareIds = new Set(['go2_compute', 'mid360']);
+    const customHardwareIds = new Set([
+      'go2_compute',
+      'mid360',
+      'respeaker',
+      'realsense_d435i',
+      'realsense_d455',
+    ]);
 
     for (const entry of rawCatalog.entries) {
       if (upstreamRobotIds.has(entry.id)) {
@@ -1049,6 +1055,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'cf2',
       'go2_compute',
       'respeaker',
+      'realsense_d435i',
+      'realsense_d455',
     ]);
     const upstreamRobotIds = new Set([
       'go2_webrtc',
@@ -1061,10 +1069,16 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'so_arm100',
       'cf2',
     ]);
-    const customHardwareIds = new Set(['go2_compute', 'mid360', 'respeaker']);
+    const customHardwareIds = new Set([
+      'go2_compute',
+      'mid360',
+      'respeaker',
+      'realsense_d435i',
+      'realsense_d455',
+    ]);
 
     const bundledEntries = catalog.entries.filter((e) => !e.lazy);
-    expect(bundledEntries.length).toBe(16);
+    expect(bundledEntries.length).toBe(18);
 
     for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });

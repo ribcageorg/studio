@@ -72,10 +72,10 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
   const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
   const catalogFiles = bundledEntries.map((e) => e.spec);
 
-  it('loads and losslessly round-trips every real synced catalog *.rig.json (15 bundled starters + 100+ library entries)', () => {
+  it('loads and losslessly round-trips every real synced catalog *.rig.json (18 bundled starters + 100+ library entries)', () => {
     expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
     expect(new Set(catalogDoc.entries.map((e) => e.id)).size).toBe(catalogDoc.entries.length);
-    expect(bundledEntries.length).toBe(16);
+    expect(bundledEntries.length).toBe(18);
     for (const entry of bundledEntries) {
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);

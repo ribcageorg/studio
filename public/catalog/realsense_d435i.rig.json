@@ -1,0 +1,157 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "realsense_d435i",
+  "root_link": "bottom_screw_frame",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.realsense.rig:RealSenseD435i",
+    "urdf_ref": "hardware/realsense/data/urdf/d435i.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "hardware.realsense.mujoco:MujocoRealSenseSensor",
+      "kwargs": {
+        "color_fovy_deg": 42.5,
+        "depth_fovy_deg": 58.0,
+        "height": 480,
+        "hz": 15.0,
+        "imu_hz": 100.0,
+        "max_depth_m": 10.0,
+        "min_depth_m": 0.28,
+        "model_name": "d435i",
+        "width": 640
+      }
+    }
+  },
+  "links": [
+    "bottom_screw_frame",
+    "camera_link",
+    "depth_frame",
+    "depth_optical_frame",
+    "infra1_frame",
+    "infra1_optical_frame",
+    "infra2_frame",
+    "infra2_optical_frame",
+    "color_frame",
+    "color_optical_frame",
+    "accel_frame",
+    "accel_optical_frame",
+    "gyro_frame",
+    "gyro_optical_frame",
+    "imu_optical_frame"
+  ],
+  "contract": {
+    "name": "RealSenseContract",
+    "ref": "hardware.realsense.contract:RealSenseContract",
+    "inputs": [],
+    "outputs": [
+      {
+        "port": "color",
+        "type": "Image"
+      },
+      {
+        "port": "depth",
+        "type": "Image"
+      },
+      {
+        "port": "imu",
+        "type": "Imu"
+      }
+    ]
+  },
+  "category": "sensor",
+  "default_name": "realsense_d435i",
+  "accepts_name": true,
+  "default_mount_name": "realsense",
+  "mount_hints": [
+    {
+      "parent": "camera_mount",
+      "mount_name": "realsense",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "front_camera",
+      "mount_name": "realsense",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "head",
+      "mount_name": "realsense",
+      "xyz": [
+        0.06,
+        0.0,
+        0.03
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.realsense.rig:RealSenseD435i",
+  "python_import": "from hardware.realsense.rig import RealSenseD435i",
+  "assets": {
+    "glb": "realsense_d435i.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "4da4e69151cdc6d346f0edcade277e4e950a3e54402103ed17afb1050771aee0",
+    "link_nodes": [
+      "bottom_screw_frame",
+      "camera_link",
+      "depth_frame",
+      "depth_optical_frame",
+      "infra1_frame",
+      "infra1_optical_frame",
+      "infra2_frame",
+      "infra2_optical_frame",
+      "color_frame",
+      "color_optical_frame",
+      "accel_frame",
+      "accel_optical_frame",
+      "gyro_frame",
+      "gyro_optical_frame",
+      "imu_optical_frame"
+    ],
+    "center": [
+      0.002268,
+      0.012994,
+      0.00011
+    ],
+    "bounds": {
+      "min": [
+        -0.010454,
+        -6.1e-05,
+        -0.04541
+      ],
+      "max": [
+        0.01499,
+        0.026048,
+        0.045631
+      ]
+    },
+    "urdf": "urdf/realsense_d435i.urdf",
+    "urdf_meshes": {
+      "meshes/d435i.glb": "urdf_meshes/realsense_d435i/meshes/d435i.glb"
+    }
+  }
+}

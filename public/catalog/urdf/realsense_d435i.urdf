@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Intel RealSense D435i URDF baked from IntelRealSense/realsense-ros
+  (realsense2_description @ 960306819f45006ca3f903aa046bed32c509679a,
+  test_d435i_camera.urdf.xacro with use_nominal_extrinsics:=true, add_plug:=false).
+  Licensed under the Apache License, Version 2.0 (see LICENSE).
+-->
+<robot name="realsense_d435i">
+  <link name="bottom_screw_frame" />
+
+  <joint name="camera_link_joint" type="fixed">
+    <origin xyz="0.0106 0.0175 0.0125" rpy="0 0 0" />
+    <parent link="bottom_screw_frame" />
+    <child link="camera_link" />
+  </joint>
+
+  <link name="camera_link">
+    <inertial>
+      <origin xyz="-0.008225 -0.0175 0" rpy="0 0 0" />
+      <mass value="0.072" />
+      <inertia
+        ixx="0.00005235"
+        ixy="0.0"
+        ixz="0.0"
+        iyy="0.00000752"
+        iyz="0.0"
+        izz="0.00005237"
+      />
+    </inertial>
+    <visual name="d435i_housing">
+      <origin xyz="0.0043 -0.0175 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/d435i.glb" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="-0.008225 -0.0175 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.02505 0.090 0.025" />
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- Depth sensor frame and optical frame (+X right, +Y down, +Z forward) -->
+  <joint name="depth_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="depth_frame" />
+  </joint>
+  <link name="depth_frame" />
+
+  <joint name="depth_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="depth_frame" />
+    <child link="depth_optical_frame" />
+  </joint>
+  <link name="depth_optical_frame" />
+
+  <!-- Left infrared sensor (infra1) -->
+  <joint name="infra1_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="infra1_frame" />
+  </joint>
+  <link name="infra1_frame" />
+
+  <joint name="infra1_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="infra1_frame" />
+    <child link="infra1_optical_frame" />
+  </joint>
+  <link name="infra1_optical_frame" />
+
+  <!-- Right infrared sensor (infra2, 50 mm stereo baseline) -->
+  <joint name="infra2_joint" type="fixed">
+    <origin xyz="0 -0.050 0" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="infra2_frame" />
+  </joint>
+  <link name="infra2_frame" />
+
+  <joint name="infra2_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="infra2_frame" />
+    <child link="infra2_optical_frame" />
+  </joint>
+  <link name="infra2_optical_frame" />
+
+  <!-- RGB color sensor (+15 mm Y from depth origin) -->
+  <joint name="color_joint" type="fixed">
+    <origin xyz="0 0.015 0" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="color_frame" />
+  </joint>
+  <link name="color_frame" />
+
+  <joint name="color_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="color_frame" />
+    <child link="color_optical_frame" />
+  </joint>
+  <link name="color_optical_frame" />
+
+  <!-- Integrated BMI055 IMU (nominal extrinsics from _d435i_imu_modules.urdf.xacro) -->
+  <joint name="accel_joint" type="fixed">
+    <origin xyz="-0.01174 -0.00552 0.0051" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="accel_frame" />
+  </joint>
+  <link name="accel_frame" />
+
+  <joint name="accel_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="accel_frame" />
+    <child link="accel_optical_frame" />
+  </joint>
+  <link name="accel_optical_frame" />
+
+  <joint name="gyro_joint" type="fixed">
+    <origin xyz="-0.01174 -0.00552 0.0051" rpy="0 0 0" />
+    <parent link="camera_link" />
+    <child link="gyro_frame" />
+  </joint>
+  <link name="gyro_frame" />
+
+  <joint name="gyro_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
+    <parent link="gyro_frame" />
+    <child link="gyro_optical_frame" />
+  </joint>
+  <link name="gyro_optical_frame" />
+
+  <joint name="imu_optical_joint" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="gyro_optical_frame" />
+    <child link="imu_optical_frame" />
+  </joint>
+  <link name="imu_optical_frame" />
+</robot>

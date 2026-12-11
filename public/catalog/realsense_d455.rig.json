@@ -1,0 +1,157 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "realsense_d455",
+  "root_link": "bottom_screw_frame",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.realsense.rig:RealSenseD455",
+    "urdf_ref": "hardware/realsense/data/urdf/d455.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "hardware.realsense.mujoco:MujocoRealSenseSensor",
+      "kwargs": {
+        "color_fovy_deg": 65.0,
+        "depth_fovy_deg": 58.0,
+        "height": 480,
+        "hz": 15.0,
+        "imu_hz": 100.0,
+        "max_depth_m": 10.0,
+        "min_depth_m": 0.4,
+        "model_name": "d455",
+        "width": 640
+      }
+    }
+  },
+  "links": [
+    "bottom_screw_frame",
+    "camera_link",
+    "depth_frame",
+    "depth_optical_frame",
+    "infra1_frame",
+    "infra1_optical_frame",
+    "infra2_frame",
+    "infra2_optical_frame",
+    "color_frame",
+    "color_optical_frame",
+    "accel_frame",
+    "accel_optical_frame",
+    "gyro_frame",
+    "gyro_optical_frame",
+    "imu_optical_frame"
+  ],
+  "contract": {
+    "name": "RealSenseContract",
+    "ref": "hardware.realsense.contract:RealSenseContract",
+    "inputs": [],
+    "outputs": [
+      {
+        "port": "color",
+        "type": "Image"
+      },
+      {
+        "port": "depth",
+        "type": "Image"
+      },
+      {
+        "port": "imu",
+        "type": "Imu"
+      }
+    ]
+  },
+  "category": "sensor",
+  "default_name": "realsense_d455",
+  "accepts_name": true,
+  "default_mount_name": "realsense",
+  "mount_hints": [
+    {
+      "parent": "camera_mount",
+      "mount_name": "realsense",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "front_camera",
+      "mount_name": "realsense",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "head",
+      "mount_name": "realsense",
+      "xyz": [
+        0.06,
+        0.0,
+        0.03
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.realsense.rig:RealSenseD455",
+  "python_import": "from hardware.realsense.rig import RealSenseD455",
+  "assets": {
+    "glb": "realsense_d455.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "ff7b522785c8cbade688c4150c9b2d35fd773438c1fc3c8173be869eada46446",
+    "link_nodes": [
+      "bottom_screw_frame",
+      "camera_link",
+      "depth_frame",
+      "depth_optical_frame",
+      "infra1_frame",
+      "infra1_optical_frame",
+      "infra2_frame",
+      "infra2_optical_frame",
+      "color_frame",
+      "color_optical_frame",
+      "accel_frame",
+      "accel_optical_frame",
+      "gyro_frame",
+      "gyro_optical_frame",
+      "imu_optical_frame"
+    ],
+    "center": [
+      0.002801,
+      0.014508,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.010199,
+        -1e-06,
+        -0.061977
+      ],
+      "max": [
+        0.015801,
+        0.029018,
+        0.061977
+      ]
+    },
+    "urdf": "urdf/realsense_d455.urdf",
+    "urdf_meshes": {
+      "meshes/d455.glb": "urdf_meshes/realsense_d455/meshes/d455.glb"
+    }
+  }
+}
