@@ -48,27 +48,57 @@ export interface StudioFloorGrid {
   dispose: () => void;
 }
 
-const FLOOR_RADIUS = 6.0;
-const MINOR_STEP = 0.25;
-const MAJOR_EVERY = 4; // 1.0 m major intervals
-const GRID_STEPS = Math.round(FLOOR_RADIUS / MINOR_STEP);
+export const FLOOR_RADIUS = 6.0;
+export const FLOOR_FADE_INNER_RADIUS = 1.4;
+export const FLOOR_MINOR_STEP = 0.25;
+export const FLOOR_MAJOR_EVERY = 2; // 0.5 m major intervals
+export const FLOOR_MAJOR_STEP = FLOOR_MINOR_STEP * FLOOR_MAJOR_EVERY;
+const GRID_STEPS = Math.round(FLOOR_RADIUS / FLOOR_MINOR_STEP);
 
-function radialFade(x: number, z: number, radius: number): number {
+export const FLOOR_CROSS_MINOR_ARM = 0.024;
+export const FLOOR_CROSS_MAJOR_ARM = 0.045;
+export const FLOOR_CROSS_ORIGIN_ARM = 0.068;
+
+// KiCad / Nostromo-style 5x5 two-tier sharp square dot matrix
+export const FLOOR_DOT_MINOR_STEP = 0.1;
+export const FLOOR_DOT_MAJOR_EVERY = 5;
+export const FLOOR_DOT_MAJOR_STEP = FLOOR_DOT_MINOR_STEP * FLOOR_DOT_MAJOR_EVERY; // 0.5 m
+export const FLOOR_DOT_MAJOR_RADIUS = FLOOR_RADIUS;
+export const FLOOR_DOT_MAJOR_FADE_INNER = FLOOR_FADE_INNER_RADIUS;
+export const FLOOR_DOT_MINOR_RADIUS = 3.2;
+export const FLOOR_DOT_MINOR_FADE_INNER = 1.2;
+export const FLOOR_DOT_MAJOR_SIZE = 4.8;
+export const FLOOR_DOT_MINOR_SIZE = 1.8;
+
+/**
+ * Plateaued radial fade: stays at full 1.0 opacity across the core workspace
+ * (r <= innerRadius) around the robot, then smoothly feathers (C1 smoothstep)
+ * to 0.0 at outerRadius so transparent borderless embeds blend with zero cutoff.
+ */
+export function radialFade(
+  x: number,
+  z: number,
+  outerRadius: number,
+  innerRadius = FLOOR_FADE_INNER_RADIUS,
+): number {
   const r = Math.hypot(x, z);
-  if (r >= radius) return 0;
-  const u = 1 - r / radius;
-  return u * u;
+  if (r >= outerRadius) return 0;
+  if (r <= innerRadius) return 1;
+  const span = Math.max(outerRadius - innerRadius, 1e-6);
+  const u = 1 - (r - innerRadius) / span;
+  return u * u * (3 - 2 * u);
 }
 
 function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const minorBase = new THREE.Color(palette.border2Hex);
-  const majorBase = new THREE.Color(palette.border3Hex);
+  const minorBase = new THREE.Color(palette.text3Hex);
+  const majorBase = new THREE.Color(palette.text2Hex);
   const axisXBase = new THREE.Color(palette.axesHex.x);
   const axisYBase = new THREE.Color(palette.axesHex.y);
 
-  const minorStrength = isLight ? 0.55 : 0.48;
-  const majorStrength = isLight ? 0.85 : 0.78;
+  const minorStrength = isLight ? 0.62 : 0.62;
+  const majorStrength = isLight ? 0.9 : 0.9;
+  const axisAlpha = isLight ? 0.85 : 0.84;
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -86,18 +116,17 @@ function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
   };
 
   for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
-    const x = ix * MINOR_STEP;
+    const x = ix * FLOOR_MINOR_STEP;
     for (let iz = -GRID_STEPS; iz <= GRID_STEPS; iz++) {
-      const z = iz * MINOR_STEP;
-      const fade = radialFade(x, z, FLOOR_RADIUS);
+      const z = iz * FLOOR_MINOR_STEP;
+      const fade = radialFade(x, z, FLOOR_RADIUS, FLOOR_FADE_INNER_RADIUS);
       if (fade < 0.015) continue;
 
       const isOrigin = ix === 0 && iz === 0;
-      const isMajor = ix % MAJOR_EVERY === 0 && iz % MAJOR_EVERY === 0;
+      const isMajor = ix % FLOOR_MAJOR_EVERY === 0 && iz % FLOOR_MAJOR_EVERY === 0;
 
       if (isOrigin) {
-        const arm = 0.065;
-        const axisAlpha = isLight ? 0.6 : 0.55;
+        const arm = FLOOR_CROSS_ORIGIN_ARM;
         // +X forward (ROS X) & +Y left (Three -Z) subtle tinted origin cross
         pushSeg(0, 0, arm, 0, axisXBase, axisAlpha);
         pushSeg(-arm, 0, 0, 0, majorBase, majorStrength);
@@ -107,7 +136,7 @@ function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
         continue;
       }
 
-      const arm = isMajor ? 0.036 : 0.015;
+      const arm = isMajor ? FLOOR_CROSS_MAJOR_ARM : FLOOR_CROSS_MINOR_ARM;
       const alpha = (isMajor ? majorStrength : minorStrength) * fade;
       const col = isMajor ? majorBase : minorBase;
 
@@ -124,13 +153,14 @@ function buildCrossGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
 function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const minorBase = new THREE.Color(palette.border1Hex);
-  const majorBase = new THREE.Color(palette.border2Hex);
+  const minorBase = new THREE.Color(palette.text3Hex);
+  const majorBase = new THREE.Color(palette.text2Hex);
   const axisXBase = new THREE.Color(palette.axesHex.x);
   const axisYBase = new THREE.Color(palette.axesHex.y);
 
-  const minorStrength = isLight ? 0.55 : 0.45;
-  const majorStrength = isLight ? 0.85 : 0.72;
+  const minorStrength = isLight ? 0.42 : 0.42;
+  const majorStrength = isLight ? 0.68 : 0.68;
+  const axisStrength = isLight ? 0.75 : 0.72;
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -143,8 +173,8 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
     base: THREE.Color,
     strength: number,
   ) => {
-    const f1 = radialFade(x1, z1, FLOOR_RADIUS);
-    const f2 = radialFade(x2, z2, FLOOR_RADIUS);
+    const f1 = radialFade(x1, z1, FLOOR_RADIUS, FLOOR_FADE_INNER_RADIUS);
+    const f2 = radialFade(x2, z2, FLOOR_RADIUS, FLOOR_FADE_INNER_RADIUS);
     if (f1 < 0.01 && f2 < 0.01) return;
     positions.push(x1, 0, z1, x2, 0, z2);
     colors.push(base.r, base.g, base.b, strength * f1, base.r, base.g, base.b, strength * f2);
@@ -152,42 +182,30 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
   // Lines parallel to X (constant z)
   for (let iz = -GRID_STEPS; iz <= GRID_STEPS; iz++) {
-    const z = iz * MINOR_STEP;
-    const isMajor = iz % MAJOR_EVERY === 0;
+    const z = iz * FLOOR_MINOR_STEP;
+    const isMajor = iz % FLOOR_MAJOR_EVERY === 0;
     const isAxis = iz === 0;
     for (let ix = -GRID_STEPS; ix < GRID_STEPS; ix++) {
-      const x1 = ix * MINOR_STEP;
-      const x2 = (ix + 1) * MINOR_STEP;
+      const x1 = ix * FLOOR_MINOR_STEP;
+      const x2 = (ix + 1) * FLOOR_MINOR_STEP;
       const useAxisTint = isAxis && x1 >= 0;
       const base = useAxisTint ? axisXBase : isMajor ? majorBase : minorBase;
-      const strength = useAxisTint
-        ? isLight
-          ? 0.45
-          : 0.42
-        : isMajor
-          ? majorStrength
-          : minorStrength;
+      const strength = useAxisTint ? axisStrength : isMajor ? majorStrength : minorStrength;
       pushGradSeg(x1, z, x2, z, base, strength);
     }
   }
 
   // Lines parallel to Z (constant x)
   for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
-    const x = ix * MINOR_STEP;
-    const isMajor = ix % MAJOR_EVERY === 0;
+    const x = ix * FLOOR_MINOR_STEP;
+    const isMajor = ix % FLOOR_MAJOR_EVERY === 0;
     const isAxis = ix === 0;
     for (let iz = -GRID_STEPS; iz < GRID_STEPS; iz++) {
-      const z1 = iz * MINOR_STEP;
-      const z2 = (iz + 1) * MINOR_STEP;
+      const z1 = iz * FLOOR_MINOR_STEP;
+      const z2 = (iz + 1) * FLOOR_MINOR_STEP;
       const useAxisTint = isAxis && z2 <= 0; // ROS +Y maps to Three -Z
       const base = useAxisTint ? axisYBase : isMajor ? majorBase : minorBase;
-      const strength = useAxisTint
-        ? isLight
-          ? 0.45
-          : 0.42
-        : isMajor
-          ? majorStrength
-          : minorStrength;
+      const strength = useAxisTint ? axisStrength : isMajor ? majorStrength : minorStrength;
       pushGradSeg(x, z1, x, z2, base, strength);
     }
   }
@@ -198,25 +216,55 @@ function buildLinesGeometry(palette: ThemePalette): THREE.BufferGeometry {
   return geo;
 }
 
-function buildDotsGeometry(palette: ThemePalette): THREE.BufferGeometry {
+function buildDotMajorGeometry(palette: ThemePalette): THREE.BufferGeometry {
   const isLight = palette.theme === 'light';
-  const minorBase = new THREE.Color(palette.border2Hex);
-  const majorBase = new THREE.Color(palette.text3Hex);
+  const majorBase = new THREE.Color(palette.text2Hex)
+    .lerp(new THREE.Color(palette.text1Hex), isLight ? 0.25 : 0.35)
+    .lerp(new THREE.Color(palette.accent2Hex), isLight ? 0.08 : 0.12);
+  const majorStrength = isLight ? 0.88 : 0.9;
 
+  const majorSteps = Math.round(FLOOR_DOT_MAJOR_RADIUS / FLOOR_DOT_MAJOR_STEP);
   const positions: number[] = [];
   const colors: number[] = [];
 
-  for (let ix = -GRID_STEPS; ix <= GRID_STEPS; ix++) {
-    const x = ix * MINOR_STEP;
-    for (let iz = -GRID_STEPS; iz <= GRID_STEPS; iz++) {
-      const z = iz * MINOR_STEP;
-      const fade = radialFade(x, z, FLOOR_RADIUS);
+  for (let ix = -majorSteps; ix <= majorSteps; ix++) {
+    const x = Math.round(ix * FLOOR_DOT_MAJOR_STEP * 10000) / 10000;
+    for (let iz = -majorSteps; iz <= majorSteps; iz++) {
+      const z = Math.round(iz * FLOOR_DOT_MAJOR_STEP * 10000) / 10000;
+      const fade = radialFade(x, z, FLOOR_DOT_MAJOR_RADIUS, FLOOR_DOT_MAJOR_FADE_INNER);
       if (fade < 0.015) continue;
-      const isMajor = ix % MAJOR_EVERY === 0 && iz % MAJOR_EVERY === 0;
-      const alpha = (isMajor ? (isLight ? 0.85 : 0.78) : isLight ? 0.5 : 0.42) * fade;
-      const col = isMajor ? majorBase : minorBase;
       positions.push(x, 0, z);
-      colors.push(col.r, col.g, col.b, alpha);
+      colors.push(majorBase.r, majorBase.g, majorBase.b, majorStrength * fade);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  return geo;
+}
+
+function buildDotMinorGeometry(palette: ThemePalette): THREE.BufferGeometry {
+  const isLight = palette.theme === 'light';
+  const minorBase = isLight
+    ? new THREE.Color(palette.text3Hex)
+    : new THREE.Color(palette.text3Hex).lerp(new THREE.Color(palette.text2Hex), 0.25);
+  const minorStrength = isLight ? 0.36 : 0.38;
+
+  const minorSteps = Math.round(FLOOR_DOT_MINOR_RADIUS / FLOOR_DOT_MINOR_STEP);
+  const positions: number[] = [];
+  const colors: number[] = [];
+
+  for (let ix = -minorSteps; ix <= minorSteps; ix++) {
+    const x = Math.round(ix * FLOOR_DOT_MINOR_STEP * 10000) / 10000;
+    const isMajorX = ix % FLOOR_DOT_MAJOR_EVERY === 0;
+    for (let iz = -minorSteps; iz <= minorSteps; iz++) {
+      if (isMajorX && iz % FLOOR_DOT_MAJOR_EVERY === 0) continue;
+      const z = Math.round(iz * FLOOR_DOT_MINOR_STEP * 10000) / 10000;
+      const fade = radialFade(x, z, FLOOR_DOT_MINOR_RADIUS, FLOOR_DOT_MINOR_FADE_INNER);
+      if (fade < 0.015) continue;
+      positions.push(x, 0, z);
+      colors.push(minorBase.r, minorBase.g, minorBase.b, minorStrength * fade);
     }
   }
 
@@ -228,9 +276,9 @@ function buildDotsGeometry(palette: ThemePalette): THREE.BufferGeometry {
 
 /**
  * Creates a lightweight, theme-aware CAD studio floor with switchable styles:
- * - `'cross'`: ultra-light `+ +` crosshairs at grid intersections (zero line clutter)
- * - `'grid'`: soft radially-faded CAD floor grid with major/minor lines
- * - `'dots'`: minimalist micro-dots at grid intersections
+ * - `'cross'`: crisp `+ +` crosshairs at 0.25 m minor / 0.5 m major intersections
+ * - `'grid'`: plateau-faded CAD floor grid with 0.25 m minor / 0.5 m major lines
+ * - `'dots'`: KiCad/Nostromo-style 5x5 two-tier sharp square dot matrix (0.5 m major + 0.1 m minor)
  * - `'off'`: hidden (raycast floor placement remains active)
  */
 export function createStudioFloorGrid(
@@ -245,22 +293,22 @@ export function createStudioFloorGrid(
   let elevationY = 0;
 
   let activeObj: THREE.Object3D | null = null;
-  let activeGeo: THREE.BufferGeometry | null = null;
-  let activeMat: THREE.Material | null = null;
+  let activeGeos: THREE.BufferGeometry[] = [];
+  let activeMats: THREE.Material[] = [];
 
   const disposeActive = () => {
     if (activeObj) {
       group.remove(activeObj);
       activeObj = null;
     }
-    if (activeGeo) {
-      activeGeo.dispose();
-      activeGeo = null;
+    for (const geo of activeGeos) {
+      geo.dispose();
     }
-    if (activeMat) {
-      activeMat.dispose();
-      activeMat = null;
+    activeGeos = [];
+    for (const mat of activeMats) {
+      mat.dispose();
     }
+    activeMats = [];
   };
 
   const rebuild = () => {
@@ -281,7 +329,7 @@ export function createStudioFloorGrid(
       const mat = new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: currentPalette.theme === 'light' ? 0.9 : 0.85,
+        opacity: 1,
         depthWrite: false,
       });
       const lines = new THREE.LineSegments(geo, mat);
@@ -290,26 +338,45 @@ export function createStudioFloorGrid(
       lines.raycast = () => {};
       group.add(lines);
       activeObj = lines;
-      activeGeo = geo;
-      activeMat = mat;
+      activeGeos = [geo];
+      activeMats = [mat];
     } else if (currentStyle === 'dots') {
-      const geo = buildDotsGeometry(currentPalette);
-      const mat = new THREE.PointsMaterial({
+      const dotsGroup = new THREE.Group();
+      dotsGroup.name = 'studio:floor_dots';
+
+      const minorGeo = buildDotMinorGeometry(currentPalette);
+      const minorMat = new THREE.PointsMaterial({
         vertexColors: true,
-        size: 2.5,
+        size: FLOOR_DOT_MINOR_SIZE,
         sizeAttenuation: false,
         transparent: true,
-        opacity: currentPalette.theme === 'light' ? 0.88 : 0.82,
+        opacity: 1,
         depthWrite: false,
       });
-      const points = new THREE.Points(geo, mat);
-      points.name = 'studio:floor_dots';
-      points.renderOrder = -10;
-      points.raycast = () => {};
-      group.add(points);
-      activeObj = points;
-      activeGeo = geo;
-      activeMat = mat;
+      const minorPoints = new THREE.Points(minorGeo, minorMat);
+      minorPoints.name = 'studio:floor_dots_minor';
+      minorPoints.renderOrder = -11;
+      minorPoints.raycast = () => {};
+
+      const majorGeo = buildDotMajorGeometry(currentPalette);
+      const majorMat = new THREE.PointsMaterial({
+        vertexColors: true,
+        size: FLOOR_DOT_MAJOR_SIZE,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      });
+      const majorPoints = new THREE.Points(majorGeo, majorMat);
+      majorPoints.name = 'studio:floor_dots_major';
+      majorPoints.renderOrder = -10;
+      majorPoints.raycast = () => {};
+
+      dotsGroup.add(minorPoints, majorPoints);
+      group.add(dotsGroup);
+      activeObj = dotsGroup;
+      activeGeos = [minorGeo, majorGeo];
+      activeMats = [minorMat, majorMat];
     }
   };
 
