@@ -21,6 +21,7 @@ import {
   ViewCube,
   type ViewCubeTargetId,
 } from '../viewer/ViewCube';
+import { RigContourPass } from '../viewer/contourPass';
 import {
   applyStudioRendererToneMapping,
   buildLineArtRigVisual,
@@ -737,6 +738,7 @@ export class StudioViewport {
 
   // Three.js
   private renderer: THREE.WebGLRenderer | null = null;
+  private contourPass: RigContourPass | null = null;
   private scene = new THREE.Scene();
   private lightingRig: StudioLightingRig | null = null;
   private studioEnv: StudioEnvironmentHandle | null = null;
@@ -1258,6 +1260,8 @@ export class StudioViewport {
     this.rosAxesGroup.visible = false;
     this.hoverRosAxesGroup.visible = false;
     this.rebuildRosTriads(palette.axesHex);
+    this.contourPass = new RigContourPass(palette, this.renderStyle);
+    this.contourPass.attachToScene(this.scene);
 
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -5879,6 +5883,7 @@ export class StudioViewport {
     this.rebuildTetherVisuals();
     this.rebuildSnapGuides();
     this.syncSelectionVisuals(false);
+    this.contourPass?.updateAppearance(palette, this.renderStyle);
     this.viewCube?.setTheme(theme);
     this.renderOnce();
   }
@@ -5895,6 +5900,7 @@ export class StudioViewport {
     this.renderStyle = style;
     this.syncStyleButtons();
     this.syncSelectionVisuals(false);
+    this.contourPass?.updateAppearance(getThemePalette(this.theme), this.renderStyle);
     this.renderOnce();
     this.callbacks.onRenderStyleChange?.(style);
   }
@@ -6429,7 +6435,25 @@ export class StudioViewport {
   public renderOnce(): void {
     if (this.destroyed) return;
     if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.contourPass) {
+        const { width, height } = this.getViewportSize();
+        const dpr =
+          typeof this.renderer.getPixelRatio === 'function'
+            ? this.renderer.getPixelRatio()
+            : Math.min(window.devicePixelRatio || 1, 2);
+        this.contourPass.renderFrame({
+          renderer: this.renderer,
+          scene: this.scene,
+          camera: this.camera,
+          renderStyle: this.renderStyle,
+          palette: getThemePalette(this.theme),
+          width,
+          height,
+          dpr,
+        });
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
     if (this.callbacks.onRenderFrame) {
       this.callbacks.onRenderFrame({
@@ -6478,6 +6502,8 @@ export class StudioViewport {
       this.transformControls.dispose();
       this.transformControls = null;
     }
+    this.contourPass?.dispose();
+    this.contourPass = null;
     this.renderer?.dispose();
     this.renderer = null;
     this.container.innerHTML = '';

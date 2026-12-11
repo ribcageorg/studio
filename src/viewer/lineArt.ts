@@ -28,6 +28,11 @@ import type {
   Vec3,
 } from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
+import {
+  assignRigContourMetadata,
+  computeContourNormals,
+  setRigContourState,
+} from './contourPass';
 
 export type RigHighlightState = 'normal' | 'highlighted' | 'dimmed' | 'ghosted';
 
@@ -651,6 +656,7 @@ function addRigMeshParts(
   if (!geometry.getAttribute('normal')) {
     geometry.computeVertexNormals();
   }
+  computeContourNormals(geometry);
   disposables.push(geometry);
 
   const { pbrMaterial, pbrRecords } = buildOwnedPbrBinding(
@@ -668,6 +674,7 @@ function addRigMeshParts(
     fillMesh.userData.linkName = options.linkName;
     fillMesh.name = options.linkName;
   }
+  assignRigContourMetadata(fillMesh, rigId, options.linkName);
   parent.add(fillMesh);
   pickMeshes.push(fillMesh);
   collections.fillBindings.push({
@@ -1145,6 +1152,10 @@ export async function buildLineArtRigVisual(
     const isDimmed = state === 'dimmed';
     const isLight = nextPalette.theme === 'light';
 
+    for (const binding of collections.fillBindings) {
+      setRigContourState(binding.mesh, state);
+    }
+
     if (style === 'shaded') {
       applyPbrMaterials(nextPalette, state);
 
@@ -1161,35 +1172,16 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.edgeLines, isGhosted);
       setGroupVisibility(collections.wireMeshes, false);
     } else if (style === 'cad') {
+      // Calm PBR shaded surfaces; crisp outer silhouettes & part/crease contours are rendered
+      // by RigContourPass (never noisy EdgesGeometry(33) triangle spiderwebbing).
       applyPbrMaterials(nextPalette, state, { cadCalm: true });
 
-      // Subtle SolidWorks/Onshape-style dark-graphite seam/feature creases over calm PBR shaded materials
-      // (switches to soft light hint only during hover X-ray ghosting in Dark mode).
-      const cadEdgeCol = isGhosted
-        ? new THREE.Color(nextPalette.text2Hex)
-        : isLight
-          ? mixPaletteColor(nextPalette.text1Hex, nextPalette.text2Hex, 0.35)
-          : mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg3Hex, 0.42);
-      sharedMats.edgeMat.color.copy(cadEdgeCol);
-      sharedMats.edgeMat.transparent = true;
-      sharedMats.edgeMat.depthWrite = false;
-      sharedMats.edgeMat.opacity = isGhosted
-        ? 0.12
-        : isHighlighted
-          ? isLight
-            ? 0.52
-            : 0.58
-          : isDimmed
-            ? 0.18
-            : isLight
-              ? 0.36
-              : 0.44;
-
-      setGroupVisibility(collections.edgeLines, true);
+      setGroupVisibility(collections.edgeLines, false);
       setGroupVisibility(collections.wireMeshes, false);
     } else if (style === 'muted') {
-      // Calm matte monochrome surface + crisp soft ~33 deg feature creases.
-      // In Dark Mode, lift clay to a clean cool light-silver matte body with crisp dark creases
+      // Calm matte monochrome surface; crisp outer silhouettes & part/crease contours are rendered
+      // by RigContourPass (never noisy EdgesGeometry(33) triangle spiderwebbing).
+      // In Dark Mode, lift clay to a clean cool light-silver matte body with crisp dark contours
       // so Dark Mode matches Light Mode's high-contrast CAD clarity.
       setSharedFillMaterial(sharedMats.mutedMat);
       const mutedCol = isLight
@@ -1218,27 +1210,7 @@ export async function buildLineArtRigVisual(
       sharedMats.mutedMat.opacity = isGhosted ? 0.06 : 1.0;
       sharedMats.mutedMat.depthWrite = !isGhosted;
 
-      // In Dark mode, dark charcoal creases over the lifted light-silver matte clay mirror
-      // Light mode's crisp technical drawing readability (switch to soft light hint when ghosted).
-      const mutedEdgeCol = isGhosted
-        ? new THREE.Color(nextPalette.text2Hex)
-        : isLight
-          ? new THREE.Color(nextPalette.text2Hex)
-          : mixPaletteColor(nextPalette.bg0Hex, nextPalette.bg2Hex, 0.3);
-      sharedMats.edgeMat.color.copy(mutedEdgeCol);
-      sharedMats.edgeMat.transparent = true;
-      sharedMats.edgeMat.depthWrite = false;
-      sharedMats.edgeMat.opacity = isGhosted
-        ? 0.12
-        : isHighlighted
-          ? 0.56
-          : isDimmed
-            ? 0.24
-            : isLight
-              ? 0.38
-              : 0.46;
-
-      setGroupVisibility(collections.edgeLines, true);
+      setGroupVisibility(collections.edgeLines, false);
       setGroupVisibility(collections.wireMeshes, false);
     } else {
       // 'wireframe': global crisp hover-style wireframe — subtle depth-tinted translucent body fill

@@ -968,12 +968,13 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
     expect(shadedMat.color.b).toBeCloseTo(expectedColor.b, 2);
 
     // 3. Dark Mode 'muted' is lifted well above dark bg3 for high contrast (comparable to Light Mode)
+    //    and hides legacy EdgesGeometry(33) line overlays (contours come from RigContourPass)
     visual.applyStyle(dark, 'normal', 'muted');
     const mutedDarkMat = parts.fillMesh.material as THREE.MeshStandardMaterial;
     const mutedDarkL = mutedDarkMat.color.clone().getHSL({ h: 0, s: 0, l: 0 }).l;
     const bg3DarkL = new THREE.Color(dark.bg3Hex).getHSL({ h: 0, s: 0, l: 0 }).l;
     expect(mutedDarkL).toBeGreaterThan(bg3DarkL + 0.2);
-    expect(parts.softEdge.visible).toBe(true);
+    expect(parts.softEdge.visible).toBe(false);
     expect(parts.wireMesh.visible).toBe(false);
 
     // 4. All 4 styles transition cleanly across normal, highlighted, dimmed, ghosted and restore accurately
@@ -990,16 +991,14 @@ describe('buildLineArtRigVisual linkTransforms & pickMesh linkName tagging', () 
           expect((parts.fillMesh.material as THREE.MeshStandardMaterial).depthWrite).toBe(true);
         } else if (style === 'cad') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.softEdge.visible).toBe(true);
+          expect(parts.softEdge.visible).toBe(false);
           expect(parts.wireMesh.visible).toBe(false);
-          expect(parts.softEdgeMat.opacity).toBeGreaterThan(0.2);
-          expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.5);
+          expect(parts.fillMesh.geometry.getAttribute('aContourNormal')).toBeDefined();
         } else if (style === 'muted') {
           expect(parts.fillMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-          expect(parts.softEdge.visible).toBe(true);
+          expect(parts.softEdge.visible).toBe(false);
           expect(parts.wireMesh.visible).toBe(false);
-          expect(parts.softEdgeMat.opacity).toBeGreaterThan(0.2);
-          expect(parts.softEdgeMat.opacity).toBeLessThanOrEqual(0.5);
+          expect(parts.fillMesh.geometry.getAttribute('aContourNormal')).toBeDefined();
         } else {
           // wireframe: translucent depth-tinted fill (~12-16%) + wireframe overlay + crisp feature creases
           const wireFill = parts.fillMesh.material as THREE.MeshStandardMaterial;
