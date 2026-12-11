@@ -1034,7 +1034,8 @@ body.is-catalog-dragging *,
   background: var(--rc-bg0);
 }
 
-.studio-snap-node.is-frame {
+.studio-snap-node.is-frame,
+.studio-snap-node.is-subrig-mount {
   border-color: var(--rc-tf);
   background: var(--rc-tf-tint);
 }

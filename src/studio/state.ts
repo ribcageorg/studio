@@ -395,6 +395,124 @@ export function resolveMountPlacement(
   };
 }
 
+export interface ResolvedMountTarget {
+  targetRigPath: string[];
+  placement: ResolvedMountPlacement;
+}
+
+export interface ResolveMountTargetAcrossRigsOptions {
+  /** Explicit target rig path (e.g. from drop target, quick-attach, or explicit selection). */
+  explicitRigPath?: readonly string[] | null;
+  /** Explicit parent frame requested (e.g. drop target or selected link/frame). */
+  preferredParent?: string | null;
+  /** Optional fallback mount hints from catalog metadata if `childRig.mount_hints` is absent. */
+  catalogMountHints?: readonly MountHintSpec[] | null;
+  /** Optional fallback default mount name from catalog metadata if `childRig.default_mount_name` is absent. */
+  catalogDefaultMountName?: string | null;
+  /** Explicit translation override (e.g. from drag-and-drop placement). */
+  xyzOverride?: Vec3;
+  /** Explicit rotation override (e.g. from drag-and-drop placement). */
+  rpyOverride?: Vec3;
+}
+
+/**
+ * Resolves the target rig path and mount placement for attaching `childRig` into `rootSpec`.
+ *
+ * - When `explicitRigPath` or `preferredParent` is provided, honors that explicit target.
+ * - Otherwise, evaluates `childRig.mount_hints` (with catalog fallback) in priority order
+ *   across the root rig and all mounted sub-rigs in breadth-first (BFS) order so sub-rig
+ *   attachment frames (e.g. `compute.top_mount` for `ReSpeaker`, `compute.lidar_mount` for
+ *   `Mid360`) are automatically targeted when present.
+ */
+export function resolveMountTargetAcrossRigs(
+  rootSpec: RigSpec,
+  childRig: RigSpec,
+  options?: ResolveMountTargetAcrossRigsOptions,
+): ResolvedMountTarget {
+  const hasExplicitRig = options?.explicitRigPath !== undefined && options?.explicitRigPath !== null;
+  const explicitParent = options?.preferredParent?.trim() || null;
+
+  if (hasExplicitRig || explicitParent) {
+    const requestedPath = hasExplicitRig ? [...options!.explicitRigPath!] : [];
+    const resolvedRig = getRigSpecAtPath(rootSpec, requestedPath);
+    const targetRigPath = resolvedRig ? requestedPath : [];
+    const targetRig = resolvedRig ?? rootSpec;
+    return {
+      targetRigPath,
+      placement: resolveMountPlacement(targetRig, childRig, {
+        preferredParent: explicitParent,
+        isRootTarget: targetRigPath.length === 0,
+        catalogMountHints: options?.catalogMountHints,
+        catalogDefaultMountName: options?.catalogDefaultMountName,
+        xyzOverride: options?.xyzOverride,
+        rpyOverride: options?.rpyOverride,
+      }),
+    };
+  }
+
+  const hints =
+    childRig.mount_hints && childRig.mount_hints.length > 0
+      ? childRig.mount_hints
+      : (options?.catalogMountHints ?? []);
+
+  if (hints.length > 0) {
+    // Collect root rig + all mounted sub-rigs in breadth-first order
+    const queue: Array<{ rigPath: string[]; spec: RigSpec }> = [{ rigPath: [], spec: rootSpec }];
+    const candidates: Array<{
+      rigPath: string[];
+      spec: RigSpec;
+      isRoot: boolean;
+      validParents: Set<string>;
+    }> = [];
+
+    for (let i = 0; i < queue.length; i++) {
+      const current = queue[i]!;
+      candidates.push({
+        rigPath: current.rigPath,
+        spec: current.spec,
+        isRoot: current.rigPath.length === 0,
+        validParents: new Set(getAllConnectionPoints(current.spec)),
+      });
+      for (const mount of current.spec.mounts) {
+        queue.push({
+          rigPath: [...current.rigPath, mount.name],
+          spec: mount.rig,
+        });
+      }
+    }
+
+    for (const hint of hints) {
+      for (const cand of candidates) {
+        if (hint.root_only && !cand.isRoot) continue;
+        if (cand.validParents.has(hint.parent)) {
+          return {
+            targetRigPath: cand.rigPath,
+            placement: resolveMountPlacement(cand.spec, childRig, {
+              preferredParent: hint.parent,
+              isRootTarget: cand.isRoot,
+              catalogMountHints: options?.catalogMountHints,
+              catalogDefaultMountName: options?.catalogDefaultMountName,
+              xyzOverride: options?.xyzOverride,
+              rpyOverride: options?.rpyOverride,
+            }),
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    targetRigPath: [],
+    placement: resolveMountPlacement(rootSpec, childRig, {
+      isRootTarget: true,
+      catalogMountHints: options?.catalogMountHints,
+      catalogDefaultMountName: options?.catalogDefaultMountName,
+      xyzOverride: options?.xyzOverride,
+      rpyOverride: options?.rpyOverride,
+    }),
+  };
+}
+
 export function attachSubRig(
   spec: RigSpec,
   childRig: RigSpec,

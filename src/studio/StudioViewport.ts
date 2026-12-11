@@ -82,12 +82,14 @@ import {
   makeFloorRigKey,
   makeFloorTfFrameId,
   makeTfFrameId,
+  parseTfFrameId,
   resolveWireConnection,
   type FloorItemTfInput,
   type MagneticTetherCandidate,
   type RigRuntimeTfData,
   type TfFrameId,
   type TfFrameNode,
+  type TfFrameProminence,
   type TfTreeGraph,
   type TfVisibilityMode,
 } from './tfTree';
@@ -109,6 +111,23 @@ import {
 
 export type GizmoMode = 'translate' | 'rotate';
 export type CameraProjectionMode = 'ortho' | 'persp';
+
+export interface SnapTargetRef {
+  id: TfFrameId;
+  rigPath: string[];
+  frameName: string;
+}
+
+export interface ProjectedSnapTarget extends SnapTargetRef {
+  label: string;
+  x: number;
+  y: number;
+  isCustomFrame: boolean;
+  isRoot: boolean;
+  isSubRig: boolean;
+  isMountPoint: boolean;
+  prominence: TfFrameProminence;
+}
 export const CAMERA_PROJECTION_MODES: readonly CameraProjectionMode[] = ['ortho', 'persp'];
 export const DEFAULT_CAMERA_PROJECTION: CameraProjectionMode = 'ortho';
 
@@ -837,7 +856,7 @@ export class StudioViewport {
 
   // Drag-and-drop, mount reparent drag, floor drag, wire-connect, and preview states
   private isDragOverActive = false;
-  private activeSnapTarget: string | null = null;
+  private activeSnapTarget: SnapTargetRef | null = null;
   private dragDepth = 0;
   private catalogDrag: ActiveCatalogDrag | null = null;
   private catalogDragPreviewVisuals: LineArtRigVisual[] = [];
@@ -1450,7 +1469,13 @@ export class StudioViewport {
             this.catalogDrag.childQuaternion.identity();
           }
         }
-        this.activeSnapTarget = tether?.hostNode.frameName ?? null;
+        this.activeSnapTarget = tether
+          ? {
+              id: tether.hostNode.id,
+              rigPath: [...tether.hostNode.rigPath],
+              frameName: tether.hostNode.frameName,
+            }
+          : null;
       }
       this.syncCatalogDragPreviewTransform();
       this.rebuildTfTreeVisuals();
@@ -2612,8 +2637,9 @@ export class StudioViewport {
     const tether = activeDrag?.tether ?? null;
     const isFloorPlacement = Boolean(activeDrag?.floorPlacement);
 
-    let targetParent = this.activeSnapTarget;
-    let targetRigPath: string[] | undefined;
+    const activeSnap = this.activeSnapTarget;
+    let targetParent: string | null = activeSnap?.frameName ?? null;
+    let targetRigPath: string[] | undefined = activeSnap ? [...activeSnap.rigPath] : undefined;
     let dropTransform: { xyz: Vec3; rpy_deg: Vec3 } | undefined;
     let floorTransform: { xyz: Vec3; rpy_deg: Vec3 } | undefined;
 
@@ -2648,11 +2674,16 @@ export class StudioViewport {
       // preserve backwards-compatible attach to default parent; interactive drops on open
       // floor without a target place unattached onto the floor.
       if (!activeDrag && (rect.width <= 0 || rect.height <= 0)) {
-        targetParent = targetParent ?? this.getDefaultAttachParent();
+        if (!targetParent) {
+          const defaultTarget = this.getDefaultAttachTarget();
+          targetParent = defaultTarget.frameName;
+          targetRigPath = [...defaultTarget.rigPath];
+        }
       } else {
-        const directTarget = targetParent ?? this.pickDropTargetAtClientPoint(clientX, clientY);
+        const directTarget = activeSnap ?? this.pickDropTargetAtClientPoint(clientX, clientY);
         if (directTarget) {
-          targetParent = directTarget;
+          targetParent = directTarget.frameName;
+          targetRigPath = [...directTarget.rigPath];
         } else {
           const floorPt =
             this.computeFloorPointForClientPoint(clientX, clientY) ??
@@ -2681,7 +2712,10 @@ export class StudioViewport {
       if (this.callbacks.onDropCatalogItemOnFloor) {
         this.callbacks.onDropCatalogItemOnFloor(catalogId, floorTransform);
       } else if (this.spec) {
-        this.callbacks.onDropCatalogItem?.(catalogId, this.getDefaultAttachParent(), {});
+        const defaultTarget = this.getDefaultAttachTarget();
+        this.callbacks.onDropCatalogItem?.(catalogId, defaultTarget.frameName, {
+          targetRigPath: [...defaultTarget.rigPath],
+        });
       }
       return;
     }
@@ -2806,7 +2840,13 @@ export class StudioViewport {
       tether,
       floorPlacement,
     };
-    this.activeSnapTarget = tether?.hostNode.frameName ?? null;
+    this.activeSnapTarget = tether
+      ? {
+          id: tether.hostNode.id,
+          rigPath: [...tether.hostNode.rigPath],
+          frameName: tether.hostNode.frameName,
+        }
+      : null;
 
     this.syncCatalogDragPreviewTransform();
     if (this.spec && tether) {
@@ -3063,14 +3103,15 @@ export class StudioViewport {
     const ly = clientY - rect.top;
     let anchorWorld = this.orbitTarget.clone();
     if (this.tfGraph) {
-      let bestDist = Infinity;
+      let bestScore = Infinity;
       for (const node of this.tfGraph.nodes) {
         if (node.floorItemId) continue;
         const proj = this.projectToStage(node.worldPosition, rect);
         if (!proj) continue;
         const d = Math.hypot(proj.x - lx, proj.y - ly);
-        if (d < bestDist) {
-          bestDist = d;
+        const score = d - (node.prominence === 'primary' ? 4 : 0);
+        if (score < bestScore) {
+          bestScore = score;
           anchorWorld = node.worldPosition.clone();
         }
       }
@@ -3340,15 +3381,80 @@ export class StudioViewport {
 
   // ==================== SNAP OVERLAY HELPERS ====================
 
-  private getDefaultAttachParent(): string {
-    if (!this.spec) return 'base';
-    if (this.selection?.kind === 'link' || this.selection?.kind === 'frame') {
-      return this.selection.name;
+  private static readonly MOUNT_POINT_FRAME_PATTERN =
+    /(^|[._-])(mount|bracket|flange|ee|end_effector|tcp|gripper|tool)($|[._-])/i;
+
+  private getDefaultAttachTarget(): SnapTargetRef {
+    if (!this.spec) {
+      return { id: makeTfFrameId([], 'base'), rigPath: [], frameName: 'base' };
     }
-    return this.spec.root_link;
+    if (this.selection?.kind === 'link' || this.selection?.kind === 'frame') {
+      const rigPath = [...(this.selection.rigPath ?? [])];
+      return {
+        id: makeTfFrameId(rigPath, this.selection.name),
+        rigPath,
+        frameName: this.selection.name,
+      };
+    }
+    if (this.selection?.kind === 'mount') {
+      const mountPath = getSelectionMountPath(this.selection);
+      const mountedRig = getRigSpecAtPath(this.spec, mountPath);
+      if (mountedRig) {
+        return {
+          id: makeTfFrameId(mountPath, mountedRig.root_link),
+          rigPath: mountPath,
+          frameName: mountedRig.root_link,
+        };
+      }
+    }
+    return {
+      id: makeTfFrameId([], this.spec.root_link),
+      rigPath: [],
+      frameName: this.spec.root_link,
+    };
   }
 
-  private pickDropTargetAtClientPoint(clientX: number, clientY: number): string | null {
+  private resolveForcedSnapTarget(
+    forcedTarget?: SnapTargetRef | TfFrameId | string,
+  ): SnapTargetRef | null {
+    if (!forcedTarget) return null;
+    if (typeof forcedTarget !== 'string') {
+      return {
+        id: forcedTarget.id,
+        rigPath: [...forcedTarget.rigPath],
+        frameName: forcedTarget.frameName,
+      };
+    }
+    const trimmed = forcedTarget.trim();
+    if (!trimmed) return null;
+    if (trimmed.includes('::')) {
+      const parsed = parseTfFrameId(trimmed);
+      return {
+        id: trimmed,
+        rigPath: parsed.rigPath,
+        frameName: parsed.frameName,
+      };
+    }
+    if (this.tfGraph) {
+      for (const node of this.tfGraph.nodes) {
+        if (node.floorItemId) continue;
+        if (formatQualifiedFrameLabel(node.rigPath, node.frameName) === trimmed) {
+          return {
+            id: node.id,
+            rigPath: [...node.rigPath],
+            frameName: node.frameName,
+          };
+        }
+      }
+    }
+    return {
+      id: makeTfFrameId([], trimmed),
+      rigPath: [],
+      frameName: trimmed,
+    };
+  }
+
+  private pickDropTargetAtClientPoint(clientX: number, clientY: number): SnapTargetRef | null {
     if (!this.spec) return null;
     const rect = this.container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -3356,97 +3462,230 @@ export class StudioViewport {
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
     const candidates = this.computeProjectedConnectionPoints(rect);
-    let best: { name: string; dist: number } | null = null;
+    let best: { candidate: ProjectedSnapTarget; score: number } | null = null;
     for (const c of candidates) {
       const dist = Math.hypot(c.x - lx, c.y - ly);
-      if (dist <= 40 && (!best || dist < best.dist)) {
-        best = { name: c.name, dist };
+      if (dist <= 40) {
+        const bonus = c.isCustomFrame ? 6 : c.isMountPoint ? 5 : c.prominence === 'primary' ? 3 : 0;
+        const score = dist - bonus;
+        if (!best || score < best.score) {
+          best = { candidate: c, score };
+        }
       }
     }
-    if (best) return best.name;
+    if (best) {
+      return {
+        id: best.candidate.id,
+        rigPath: [...best.candidate.rigPath],
+        frameName: best.candidate.frameName,
+      };
+    }
 
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.allPickMeshes, false);
     for (const hit of hits) {
-      const linkName = (hit.object as THREE.Mesh).userData.linkName as string | undefined;
-      if (linkName && this.frameTransforms.has(linkName)) {
-        return linkName;
+      const mesh = hit.object as THREE.Mesh;
+      const linkName = mesh.userData.linkName as string | undefined;
+      if (!linkName) continue;
+      const rigKey = (mesh.userData.rigKey as string | undefined) ?? '';
+      if (isFloorRigKey(rigKey)) continue;
+      const rigPath = rigKey.length > 0 ? rigKey.split('/') : [];
+      const id = makeTfFrameId(rigPath, linkName);
+      if (this.tfGraph?.nodeById.has(id)) {
+        return { id, rigPath, frameName: linkName };
+      }
+      if (rigPath.length === 0 && this.frameTransforms.has(linkName)) {
+        return { id, rigPath: [], frameName: linkName };
       }
     }
 
-    return this.getDefaultAttachParent();
+    return this.getDefaultAttachTarget();
   }
 
   private computeProjectedConnectionPoints(
     rect: DOMRect,
-  ): Array<{ name: string; x: number; y: number; isCustomFrame: boolean }> {
+    pinnedTargetId?: TfFrameId | null,
+  ): ProjectedSnapTarget[] {
     if (!this.spec) return [];
-    const customFrameSet = new Set(this.spec.frames.map((f) => f.name));
-    const allNames = getAllConnectionPoints(this.spec);
 
-    const prioritized = [...allNames].sort((a, b) => {
-      const score = (n: string) => {
-        if (customFrameSet.has(n)) return 0;
-        if (n === this.spec!.root_link) return 1;
-        if (/camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(n)) return 2;
-        if (/rotor|calflower/i.test(n)) return 5;
-        return 3;
-      };
-      return score(a) - score(b);
+    interface RawSnapCandidate {
+      id: TfFrameId;
+      rigPath: string[];
+      frameName: string;
+      worldPosition: THREE.Vector3;
+      isCustomFrame: boolean;
+      isRoot: boolean;
+      isSubRig: boolean;
+      isMountPoint: boolean;
+      prominence: TfFrameProminence;
+      isPinned: boolean;
+      priority: number;
+    }
+
+    const rawCandidates: RawSnapCandidate[] = [];
+
+    if (this.tfGraph) {
+      for (const node of this.tfGraph.nodes) {
+        // Unattached floor items are not valid mounted-rig attachment targets
+        if (node.floorItemId) continue;
+        const isCustomFrame = node.kind === 'custom';
+        const isRoot = node.kind === 'root';
+        const isSubRig = node.rigPath.length > 0;
+        const isMountPoint =
+          !isRoot && StudioViewport.MOUNT_POINT_FRAME_PATTERN.test(node.frameName);
+        const isPinned = Boolean(pinnedTargetId && node.id === pinnedTargetId);
+        let priority: number;
+        if (isPinned) priority = -1;
+        else if (isCustomFrame) priority = 0;
+        else if (isMountPoint) priority = 1;
+        else if (node.prominence === 'primary' && !isRoot) priority = 2;
+        else if (isRoot && !isSubRig) priority = 3;
+        else if (isRoot && isSubRig) priority = 4;
+        else if (node.prominence === 'primary') priority = 4;
+        else priority = 5;
+
+        rawCandidates.push({
+          id: node.id,
+          rigPath: [...node.rigPath],
+          frameName: node.frameName,
+          worldPosition: node.worldPosition,
+          isCustomFrame,
+          isRoot,
+          isSubRig,
+          isMountPoint,
+          prominence: node.prominence,
+          isPinned,
+          priority,
+        });
+      }
+    } else {
+      const customFrameSet = new Set(this.spec.frames.map((f) => f.name));
+      const allNames = getAllConnectionPoints(this.spec);
+      for (const name of allNames) {
+        const mat = this.frameTransforms.get(name);
+        if (!mat) continue;
+        const id = makeTfFrameId([], name);
+        const isCustomFrame = customFrameSet.has(name);
+        const isRoot = name === this.spec.root_link;
+        const isMountPoint = !isRoot && StudioViewport.MOUNT_POINT_FRAME_PATTERN.test(name);
+        const isPinned = Boolean(pinnedTargetId && id === pinnedTargetId);
+        const isPrimary =
+          isCustomFrame ||
+          isRoot ||
+          isMountPoint ||
+          /camera|head|lidar|hand|tcp|gripper|imu|radar/i.test(name);
+        const priority = isPinned
+          ? -1
+          : isCustomFrame
+            ? 0
+            : isMountPoint
+              ? 1
+              : isPrimary && !isRoot
+                ? 2
+                : isRoot
+                  ? 3
+                  : 5;
+        rawCandidates.push({
+          id,
+          rigPath: [],
+          frameName: name,
+          worldPosition: new THREE.Vector3().setFromMatrixPosition(mat),
+          isCustomFrame,
+          isRoot,
+          isSubRig: false,
+          isMountPoint,
+          prominence: isPrimary ? 'primary' : 'auxiliary',
+          isPinned,
+          priority,
+        });
+      }
+    }
+
+    rawCandidates.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (a.rigPath.length !== b.rigPath.length) return a.rigPath.length - b.rigPath.length;
+      return a.id.localeCompare(b.id);
     });
 
-    const projected: Array<{ name: string; x: number; y: number; isCustomFrame: boolean }> = [];
-    for (const name of prioritized) {
-      const mat = this.frameTransforms.get(name);
-      if (!mat) continue;
-      const pos = new THREE.Vector3().setFromMatrixPosition(mat);
-      const pt = this.projectToStage(pos, rect);
+    const projected: ProjectedSnapTarget[] = [];
+    for (const c of rawCandidates) {
+      const pt = this.projectToStage(c.worldPosition, rect);
       if (!pt) continue;
-      if (pt.x < 12 || pt.x > rect.width - 12 || pt.y < 12 || pt.y > rect.height - 12) continue;
-      const isCustomFrame = customFrameSet.has(name);
+      const margin = c.isPinned ? 0 : 12;
       if (
-        !isCustomFrame &&
-        projected.some((existing) => Math.hypot(existing.x - pt.x, existing.y - pt.y) < 18)
+        pt.x < margin ||
+        pt.x > rect.width - margin ||
+        pt.y < margin ||
+        pt.y > rect.height - margin
       ) {
         continue;
       }
-      projected.push({ name, x: pt.x, y: pt.y, isCustomFrame });
+      if (!c.isPinned && !c.isCustomFrame) {
+        const minSeparationPx = c.isMountPoint || c.prominence === 'primary' ? 10 : 18;
+        if (
+          projected.some(
+            (existing) => Math.hypot(existing.x - pt.x, existing.y - pt.y) < minSeparationPx,
+          )
+        ) {
+          continue;
+        }
+      }
+      projected.push({
+        id: c.id,
+        rigPath: c.rigPath,
+        frameName: c.frameName,
+        label: formatQualifiedFrameLabel(c.rigPath, c.frameName),
+        x: pt.x,
+        y: pt.y,
+        isCustomFrame: c.isCustomFrame,
+        isRoot: c.isRoot,
+        isSubRig: c.isSubRig,
+        isMountPoint: c.isMountPoint,
+        prominence: c.prominence,
+      });
     }
     return projected;
   }
 
-  private renderSnapTargets(clientX?: number, clientY?: number, forcedTarget?: string): void {
+  private renderSnapTargets(
+    clientX?: number,
+    clientY?: number,
+    forcedTarget?: SnapTargetRef | TfFrameId | string,
+  ): void {
     const rect = this.container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const points = this.computeProjectedConnectionPoints(rect);
-    let snapped: string | null = forcedTarget ?? null;
-
+    let snapped = this.resolveForcedSnapTarget(forcedTarget);
     if (!snapped && clientX !== undefined && clientY !== undefined) {
       snapped = this.pickDropTargetAtClientPoint(clientX, clientY);
     }
     this.activeSnapTarget = snapped;
 
+    const points = this.computeProjectedConnectionPoints(rect, snapped?.id ?? null);
+
     this.snapOverlayEl.innerHTML = '';
     this.snapOverlayEl.classList.add('is-active');
 
     for (const pt of points) {
-      const isSnapped = pt.name === snapped;
+      const isSnapped = snapped !== null && pt.id === snapped.id;
+      const isSubRigMount = pt.isSubRig && pt.prominence === 'primary' && !pt.isRoot;
       const node = createEl(
         'div',
-        `studio-snap-node${pt.isCustomFrame ? ' is-frame' : ''}${isSnapped ? ' is-snapped' : ''}`,
+        `studio-snap-node${pt.isCustomFrame ? ' is-frame' : ''}${isSubRigMount ? ' is-subrig-mount' : ''}${isSnapped ? ' is-snapped' : ''}`,
       );
       node.style.left = `${pt.x.toFixed(1)}px`;
       node.style.top = `${pt.y.toFixed(1)}px`;
-      node.setAttribute('data-snap-node', pt.name);
+      node.setAttribute('data-snap-node', pt.label);
+      node.setAttribute('data-snap-frame-id', pt.id);
+      node.setAttribute('data-snap-rig-path', pt.rigPath.join('/'));
 
-      if (isSnapped || pt.isCustomFrame) {
+      if (isSnapped || pt.isCustomFrame || isSubRigMount) {
         const label = createEl(
           'span',
           'studio-snap-label',
-          isSnapped ? `SNAP · ${pt.name}` : pt.name,
+          isSnapped ? `SNAP · ${pt.label}` : pt.label,
         );
         node.appendChild(label);
       }
@@ -3454,7 +3693,10 @@ export class StudioViewport {
     }
   }
 
-  public setSnapPreviewActive(active: boolean, highlightTarget?: string): void {
+  public setSnapPreviewActive(
+    active: boolean,
+    highlightTarget?: SnapTargetRef | TfFrameId | string,
+  ): void {
     if (!active) {
       this.clearSnapOverlay();
       return;

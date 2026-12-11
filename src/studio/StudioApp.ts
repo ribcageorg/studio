@@ -65,6 +65,7 @@ import {
   reparentMount,
   resolveActiveMountForSelection,
   resolveMountPlacement,
+  resolveMountTargetAcrossRigs,
   rigPathKey,
   selectionsEqual,
   updateCustomFrameAtPath,
@@ -1178,21 +1179,27 @@ export class RibcageStudioApp {
         return;
       }
 
-      const targetRigPath =
-        dropOptions?.targetRigPath ??
-        (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
-          ? [...(this.selection.rigPath ?? [])]
-          : []);
-      const targetRig = getRigSpecAtPath(this.spec, targetRigPath) ?? this.spec;
-      const explicitParent =
-        parentFrame ||
-        (this.selection && (this.selection.kind === 'link' || this.selection.kind === 'frame')
-          ? this.selection.name
-          : undefined);
+      const hasExplicitDropTarget =
+        Boolean(parentFrame) || dropOptions?.targetRigPath !== undefined;
+      const sel = this.selection;
+      const hasExplicitFrameSelection =
+        !hasExplicitDropTarget &&
+        sel !== null &&
+        (sel.kind === 'frame' ||
+          (sel.kind === 'link' &&
+            ((sel.rigPath?.length ?? 0) > 0 || sel.name !== this.spec.root_link)));
 
-      const placement = resolveMountPlacement(targetRig, childSpec, {
-        preferredParent: explicitParent,
-        isRootTarget: targetRigPath.length === 0,
+      const { targetRigPath, placement } = resolveMountTargetAcrossRigs(this.spec, childSpec, {
+        explicitRigPath: hasExplicitDropTarget
+          ? (dropOptions?.targetRigPath ?? [])
+          : hasExplicitFrameSelection
+            ? [...(sel.rigPath ?? [])]
+            : undefined,
+        preferredParent: hasExplicitDropTarget
+          ? parentFrame
+          : hasExplicitFrameSelection
+            ? sel.name
+            : undefined,
         catalogMountHints: entry.mount_hints,
         catalogDefaultMountName: entry.default_mount_name,
         xyzOverride: dropOptions?.xyz,
@@ -3177,13 +3184,17 @@ export class RibcageStudioApp {
       actions.appendChild(seatBtn);
 
       if (this.spec) {
-        const placement = resolveMountPlacement(this.spec, floorItem.spec, { isRootTarget: true });
+        const { targetRigPath, placement } = resolveMountTargetAcrossRigs(this.spec, floorItem.spec);
         const attachXyz: Vec3 = placement.matchedHint ? placement.xyz : [0, 0, 0.02];
         const attachRpy: Vec3 = placement.matchedHint ? placement.rpy_deg : [0, 0, 0];
-        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${placement.parent}`);
+        const targetLabel =
+          targetRigPath.length > 0
+            ? `${targetRigPath.join('.')}.${placement.parent}`
+            : placement.parent;
+        const attachBtn = createEl('button', 'st-btn is-accent', `Attach → ${targetLabel}`);
         attachBtn.type = 'button';
         attachBtn.addEventListener('click', () => {
-          void this.handleAttachFloorItemToFrame(floorItem.id, [], placement.parent, {
+          void this.handleAttachFloorItemToFrame(floorItem.id, targetRigPath, placement.parent, {
             xyz: attachXyz,
             rpy_deg: attachRpy,
           });
