@@ -8,9 +8,9 @@
       "description": "Stock Unitree Go2 quadruped bound to Wi-Fi high-level WebRTC (`Go2WebRtcContract`).",
       "spec": "go2_webrtc.rig.json",
       "glb": "go2_webrtc.glb",
-      "glb_bytes": 623832,
-      "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
-      "link_count": 43,
+      "glb_bytes": 4406992,
+      "source_hash": "4296776c17d3bc6ee281e53323d6306573e756e6e87ed999bd9167e50f45941c",
+      "link_count": 42,
       "mount_count": 0,
       "maker": "UNITREE Robotics",
       "dof": 12,
@@ -51,9 +51,9 @@
       "description": "Stock Unitree Go2 quadruped bound to wired-LAN low-level DDS (`Go2DdsContract`).",
       "spec": "go2_dds.rig.json",
       "glb": "go2_dds.glb",
-      "glb_bytes": 623832,
-      "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
-      "link_count": 43,
+      "glb_bytes": 4406992,
+      "source_hash": "4296776c17d3bc6ee281e53323d6306573e756e6e87ed999bd9167e50f45941c",
+      "link_count": 42,
       "mount_count": 0,
       "maker": "UNITREE Robotics",
       "dof": 12,
@@ -94,8 +94,8 @@
       "description": "Standalone Livox Mid-360 3D LiDAR rig (`Mid360Contract`) with mounting base and optical frame.",
       "spec": "mid360.rig.json",
       "glb": "mid360.glb",
-      "glb_bytes": 91708,
-      "source_hash": "dcb00bf73a290d7500976e59c87eb800df57161568a89c8ecf302fc999b2af68",
+      "glb_bytes": 105500,
+      "source_hash": "bc972b15f8119b70e823feab3c733fe6e2b9591dffe856ff81fab94b49cc1e30",
       "link_count": 2,
       "mount_count": 0,
       "maker": "Livox",
@@ -154,9 +154,9 @@
       "description": "Unitree Go2 (WebRTC) with bracket-mounted Livox Mid-360 on `front_camera`.",
       "spec": "go2_webrtc_mid360.rig.json",
       "glb": "go2_webrtc_mid360.glb",
-      "glb_bytes": 623832,
-      "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
-      "link_count": 43,
+      "glb_bytes": 4406992,
+      "source_hash": "4296776c17d3bc6ee281e53323d6306573e756e6e87ed999bd9167e50f45941c",
+      "link_count": 42,
       "mount_count": 1,
       "maker": "UNITREE Robotics",
       "dof": 12,
@@ -190,7 +190,7 @@
       "accepts_name": true,
       "builtin_mounts": [
         {
-          "name": "lidar",
+          "name": "mid360",
           "parent": "front_camera",
           "child_name": "mid360",
           "child_ref": "hardware.mid360.rig:Mid360",
@@ -219,8 +219,8 @@
       "description": "6-DoF AgileX PiPER desktop manipulator from `ribcage.robots.piper`.",
       "spec": "piper.rig.json",
       "glb": "piper.glb",
-      "glb_bytes": 892104,
-      "source_hash": "2dfbe54b705cffff03ff40b76d953f24ab05b6eebbc81042bec22ade757241b2",
+      "glb_bytes": 12366104,
+      "source_hash": "a93759f75c755e3f32eb25d19061a775c0f1506ae2dafdf6637e444ed047ea58",
       "link_count": 11,
       "mount_count": 0,
       "maker": "AgileX",
@@ -261,8 +261,8 @@
       "description": "7-DoF Franka Emika Panda manipulator from `ribcage.robots.panda`.",
       "spec": "panda.rig.json",
       "glb": "panda.glb",
-      "glb_bytes": 707628,
-      "source_hash": "1903434737809c1a9956a77bfb6afe57f586aad2bbfa8980880b84e0cfa341b7",
+      "glb_bytes": 10451936,
+      "source_hash": "f25fa5dcef26a4d672241ca4338c48da15a2dcef55618c42dace898cdf6374e8",
       "link_count": 13,
       "mount_count": 0,
       "maker": "Franka Robotics",
@@ -312,8 +312,8 @@
       "description": "Primitive-body planar rover chassis with roof-mounted 2D LiDAR turret.",
       "spec": "rover.rig.json",
       "glb": "rover.glb",
-      "glb_bytes": 3204,
-      "source_hash": "83890e12a25e73384e0f3e6312c8e5e019155bd2765bc6fb423fe6ea060b640d",
+      "glb_bytes": 3200,
+      "source_hash": "b69c4e78d4eaed26b175bae6c39ff7e0e1224b673f072992a2b4ac4802b68faf",
       "link_count": 1,
       "mount_count": 1,
       "maker": "Ribcage",
@@ -354,8 +354,8 @@
       "description": "6-DoF Unitree Z1 manipulator arm from `ribcage.robots.z1`.",
       "spec": "z1.rig.json",
       "glb": "z1.glb",
-      "glb_bytes": 328948,
-      "source_hash": "cc3207b261308aba39cabb3815a50511310c6791363ee0bdc09f14144ade1f62",
+      "glb_bytes": 14585520,
+      "source_hash": "664390e3990150eaa31553ecd6a964803b53e4d1a596573b62be1b93cf5f49d4",
       "link_count": 8,
       "mount_count": 0,
       "maker": "UNITREE Robotics",
@@ -393,8 +393,8 @@
       "description": "Robotiq 2F-85 adaptive 2-finger gripper from `ribcage.robots.robotiq_2f85`.",
       "spec": "robotiq_2f85.rig.json",
       "glb": "robotiq_2f85.glb",
-      "glb_bytes": 245232,
-      "source_hash": "0dbb375c0a9df45c23a55dc19c4c914e3fa509ffbd30583057e40f25a00a235a",
+      "glb_bytes": 3084764,
+      "source_hash": "40c20e493a99273ffe34476c0b5d7bb0e6021332af375aeffdd4b7780fa273a8",
       "link_count": 9,
       "mount_count": 0,
       "maker": "Robotiq",
@@ -437,8 +437,8 @@
       "description": "Unitree G1 bipedal humanoid robot from `ribcage.robots.g1`.",
       "spec": "g1.rig.json",
       "glb": "g1.glb",
-      "glb_bytes": 2104828,
-      "source_hash": "ed1127a9dbd2d4940943ce3511d8e8c7a2827c9df5bf6627d51e693d2a974229",
+      "glb_bytes": 30608112,
+      "source_hash": "98485dc4298b633f477d5adebbc7b687f042b45cfbe4443d9b06f446f55ffd9a",
       "link_count": 40,
       "mount_count": 0,
       "maker": "UNITREE Robotics",
@@ -505,8 +505,8 @@
       "description": "Open-source SO-ARM100 desktop manipulator arm from `ribcage.robots.so_arm100`.",
       "spec": "so_arm100.rig.json",
       "glb": "so_arm100.glb",
-      "glb_bytes": 928984,
-      "source_hash": "4b9849937d348f9e4897919ce5575680af44d87454103550715d985bfbd128ce",
+      "glb_bytes": 3559548,
+      "source_hash": "0fbb23e648e626da09461b70b887024e5d65bec61c2f252bd03750e96b34fb95",
       "link_count": 7,
       "mount_count": 0,
       "maker": "The Robot Studio",
@@ -550,8 +550,8 @@
       "description": "Bitcraze Crazyflie 2.0 nano quadrotor drone from `ribcage.robots.cf2`.",
       "spec": "cf2.rig.json",
       "glb": "cf2.glb",
-      "glb_bytes": 80956,
-      "source_hash": "1267c436269ff7eae92521fccd5549436c3860cba4149c287ee87fdf33fe5f49",
+      "glb_bytes": 400916,
+      "source_hash": "e8e902f4efc64a81b4c385e1056507ec7a805b0b8d8b11e68efbe5ceee55a7cf",
       "link_count": 6,
       "mount_count": 0,
       "maker": "Bitcraze",
@@ -578,35 +578,68 @@
       "default_name": "cf2"
     },
     {
-      "id": "lidar_2d",
-      "title": "2D Planar LiDAR",
+      "id": "rplidar_a1",
+      "title": "Slamtec RPLIDAR A1",
       "category": "sensor",
-      "description": "Standalone 2D planar LiDAR turret (`Lidar2DContract`) for mobile robots.",
-      "spec": "lidar_2d.rig.json",
-      "glb": "lidar_2d.glb",
-      "glb_bytes": 4048,
-      "source_hash": "d0bc1743775cef6e58be5feb6dd41b03d37a266b0f9197cabf4a6923480a949f",
-      "link_count": 1,
+      "description": "Standalone RoboPeak / Slamtec RPLIDAR A1 (A1M8) 360\u00b0 2D planar LiDAR rig (`Lidar2DContract`, 0.15\u201312 m, 5.5 Hz).",
+      "spec": "rplidar_a1.rig.json",
+      "glb": "rplidar_a1.glb",
+      "glb_bytes": 135876,
+      "source_hash": "d91d4939d4103940304c06ddef866c7f5925f77e53f7f3a9bf6fa728ceb29779",
+      "link_count": 2,
       "mount_count": 0,
-      "maker": "Ribcage",
+      "maker": "Slamtec",
       "dof": null,
       "tags": [
         "sensor",
         "lidar",
-        "2d_lidar"
+        "2d_lidar",
+        "rplidar"
       ],
       "attachable": true,
-      "default_name": "lidar",
-      "accepts_name": false,
+      "urdf": "urdf/rplidar_a1.urdf",
+      "urdf_meshes": {
+        "meshes/rplidar_a1.glb": "urdf_meshes/rplidar_a1/meshes/rplidar_a1.glb"
+      },
+      "default_name": "rplidar_a1",
+      "accepts_name": true,
       "default_mount_name": "lidar",
       "mount_hints": [
+        {
+          "parent": "lidar_mount",
+          "mount_name": "lidar",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "top_mount",
+          "mount_name": "lidar",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
         {
           "parent": "base_link",
           "mount_name": "lidar",
           "xyz": [
             0.08,
             0.0,
-            0.175
+            0.14
           ],
           "rpy_deg": [
             0.0,
@@ -615,8 +648,82 @@
           ]
         }
       ],
-      "python_preset": "rigs.rover:Lidar2D",
-      "python_import": "from rigs.rover import Lidar2D"
+      "python_preset": "hardware.rplidar.rig:RplidarA1",
+      "python_import": "from hardware.rplidar.rig import RplidarA1"
+    },
+    {
+      "id": "rplidar_a2",
+      "title": "Slamtec RPLIDAR A2",
+      "category": "sensor",
+      "description": "Standalone Slamtec RPLIDAR A2 (A2M12) compact 360\u00b0 2D planar LiDAR rig (`Lidar2DContract`, 0.20\u201312 m, 10 Hz).",
+      "spec": "rplidar_a2.rig.json",
+      "glb": "rplidar_a2.glb",
+      "glb_bytes": 72180,
+      "source_hash": "60a55b62b758e7d2a69032f67faca92d676a4ac80a86755fe9517b7046993626",
+      "link_count": 2,
+      "mount_count": 0,
+      "maker": "Slamtec",
+      "dof": null,
+      "tags": [
+        "sensor",
+        "lidar",
+        "2d_lidar",
+        "rplidar"
+      ],
+      "attachable": true,
+      "urdf": "urdf/rplidar_a2.urdf",
+      "urdf_meshes": {
+        "meshes/rplidar_a2.glb": "urdf_meshes/rplidar_a2/meshes/rplidar_a2.glb"
+      },
+      "default_name": "rplidar_a2",
+      "accepts_name": true,
+      "default_mount_name": "lidar",
+      "mount_hints": [
+        {
+          "parent": "lidar_mount",
+          "mount_name": "lidar",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "top_mount",
+          "mount_name": "lidar",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "parent": "base_link",
+          "mount_name": "lidar",
+          "xyz": [
+            0.08,
+            0.0,
+            0.14
+          ],
+          "rpy_deg": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "python_preset": "hardware.rplidar.rig:RplidarA2",
+      "python_import": "from hardware.rplidar.rig import RplidarA2"
     },
     {
       "id": "camera",
@@ -625,8 +732,8 @@
       "description": "Standalone pinhole RGB camera sensor rig with optical frame.",
       "spec": "camera.rig.json",
       "glb": "camera.glb",
-      "glb_bytes": 1740,
-      "source_hash": "07f42b02ad3e519f4ba9577ccabc2c7c4831a8ee408a07529f1a61eb41e6d531",
+      "glb_bytes": 1736,
+      "source_hash": "171546c1c8349eb802dafcc05a31bb55d2fd7118e9360e414bbbadf9c58574e1",
       "link_count": 1,
       "mount_count": 0,
       "maker": "Ribcage",
@@ -650,8 +757,8 @@
       "description": "Go2 top-mount compute & sensor roll cage (Jetson reComputer, T-Beam LoRa, Mid-360 cradle, reSpeaker mount plate, 19V converter; aligns flush on Go2 base).",
       "spec": "go2_compute.rig.json",
       "glb": "go2_compute.glb",
-      "glb_bytes": 436436,
-      "source_hash": "53a16ac953c1980df6aa2b549d50d86920e8a1d9077c4af67e302fb7626a166c",
+      "glb_bytes": 436124,
+      "source_hash": "01231f62b2d094eba86e74c1d8f0d7aff6171434f16c5a52d077170efd8df1ff",
       "link_count": 3,
       "mount_count": 0,
       "maker": "Custom",
@@ -697,8 +804,8 @@
       "description": "Seeed Studio reSpeaker XVF3800 USB 4-mic array in enclosure (mounts flush on Go2 Compute `top_mount`).",
       "spec": "respeaker.rig.json",
       "glb": "respeaker.glb",
-      "glb_bytes": 120324,
-      "source_hash": "d11296b46c1922f0d846543ae3c0ba5eb6f2917f0f3c93970096610224325a71",
+      "glb_bytes": 120296,
+      "source_hash": "4369c72a8beb231925fef972113b68472703d47cc67a752004d7cfa3c32dd842",
       "link_count": 2,
       "mount_count": 0,
       "maker": "Seeed Studio",
@@ -740,11 +847,11 @@
       "id": "realsense_d435i",
       "title": "Intel RealSense D435i",
       "category": "sensor",
-      "description": "Intel RealSense D435i RGB-D stereo depth camera with integrated BMI055 IMU (`RealSenseContract`, 640x480, 0.28-10 m).",
+      "description": "Standalone Intel RealSense D435i RGB-D + IMU camera rig (`RealSenseContract`) with bottom mounting frame, stereo depth/color optical frames, and BMI055 IMU.",
       "spec": "realsense_d435i.rig.json",
       "glb": "realsense_d435i.glb",
-      "glb_bytes": 80376,
-      "source_hash": "4da4e69151cdc6d346f0edcade277e4e950a3e54402103ed17afb1050771aee0",
+      "glb_bytes": 2718312,
+      "source_hash": "216883f1e4f355ed99e758debad198d2f76c946a04bc55abaf943d291cda3a36",
       "link_count": 15,
       "mount_count": 0,
       "maker": "Intel",
@@ -755,8 +862,7 @@
         "rgbd",
         "depth",
         "imu",
-        "realsense",
-        "d435i"
+        "realsense"
       ],
       "attachable": true,
       "urdf": "urdf/realsense_d435i.urdf",
@@ -817,11 +923,11 @@
       "id": "realsense_d455",
       "title": "Intel RealSense D455",
       "category": "sensor",
-      "description": "Intel RealSense D455 wide-FOV RGB-D stereo depth camera with integrated BMI055 IMU (`RealSenseContract`, 95 mm baseline, 0.4-10 m).",
+      "description": "Standalone Intel RealSense D455 wide-baseline RGB-D + IMU camera rig (`RealSenseContract`) with bottom mounting frame, stereo depth/color optical frames, and BMI055 IMU.",
       "spec": "realsense_d455.rig.json",
       "glb": "realsense_d455.glb",
-      "glb_bytes": 45260,
-      "source_hash": "ff7b522785c8cbade688c4150c9b2d35fd773438c1fc3c8173be869eada46446",
+      "glb_bytes": 965820,
+      "source_hash": "1f82da6b6d3d8ef0fc7352c98d66a2ad79723a1b428cdc4dd92063c5a6faa494",
       "link_count": 15,
       "mount_count": 0,
       "maker": "Intel",
@@ -832,8 +938,7 @@
         "rgbd",
         "depth",
         "imu",
-        "realsense",
-        "d455"
+        "realsense"
       ],
       "attachable": true,
       "urdf": "urdf/realsense_d455.urdf",

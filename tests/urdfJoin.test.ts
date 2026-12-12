@@ -939,7 +939,7 @@ function collectMeshFilenames(node: XmlElement, out: string[] = []): string[] {
 }
 
 describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () => {
-  it('keeps public/catalog/urdf_meshes/ compact (< 2 MiB) with only custom Ribcage hardware and valid upstream CDN URLs', () => {
+  it('keeps public/catalog/urdf_meshes/ compact (< 8 MiB) with only custom Ribcage hardware and valid upstream CDN URLs', () => {
     const meshesDir = path.join(REAL_CATALOG_DIR, 'urdf_meshes');
     expect(fs.existsSync(meshesDir)).toBe(true);
 
@@ -948,7 +948,15 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort();
-    expect(topDirs).toEqual(['go2_compute', 'mid360', 'realsense_d435i', 'realsense_d455', 'respeaker']);
+    expect(topDirs).toEqual([
+      'go2_compute',
+      'mid360',
+      'realsense_d435i',
+      'realsense_d455',
+      'respeaker',
+      'rplidar_a1',
+      'rplidar_a2',
+    ]);
 
     const forbiddenUpstreamDirs = [
       'go2_dds',
@@ -967,7 +975,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
 
     const totalSizeBytes = getDirectorySizeBytes(meshesDir);
     expect(totalSizeBytes).toBeGreaterThan(0);
-    expect(totalSizeBytes).toBeLessThan(2 * 1024 * 1024);
+    expect(totalSizeBytes).toBeLessThan(8 * 1024 * 1024);
 
     // Verify raw catalog.json URLs: immutable GitHub raw CDN for upstream robots, local disk files for custom hardware
     const rawCatalog = JSON.parse(
@@ -992,6 +1000,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'respeaker',
       'realsense_d435i',
       'realsense_d455',
+      'rplidar_a1',
+      'rplidar_a2',
     ]);
 
     for (const entry of rawCatalog.entries) {
@@ -1057,6 +1067,8 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'respeaker',
       'realsense_d435i',
       'realsense_d455',
+      'rplidar_a1',
+      'rplidar_a2',
       'go2_compute_mid360_respeaker',
       'go2_realsense_d435i',
     ]);
@@ -1077,10 +1089,12 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
       'respeaker',
       'realsense_d435i',
       'realsense_d455',
+      'rplidar_a1',
+      'rplidar_a2',
     ]);
 
     const bundledEntries = catalog.entries.filter((e) => !e.lazy);
-    expect(bundledEntries.length).toBe(20);
+    expect(bundledEntries.length).toBe(21);
 
     for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });
@@ -1131,7 +1145,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     expect(composedJoined.summary.synthesizedRigs).toEqual([]);
     expect(composedJoined.summary.actuatedJointCount).toBe(12);
     const go2BaseRef = composedJoined.meshes.find((m) => m.archivePath === 'meshes/base.dae');
-    const mid360Ref = composedJoined.meshes.find((m) => m.archivePath === 'meshes/lidar__mid360.glb');
+    const mid360Ref = composedJoined.meshes.find((m) => m.archivePath === 'meshes/mid360__mid360.glb');
     expect(go2BaseRef?.url).toMatch(IMMUTABLE_GITHUB_RAW_RE);
     expect(mid360Ref?.url).toBe(`${REAL_CATALOG_ORIGIN}/catalog/urdf_meshes/mid360/meshes/mid360.glb`);
 

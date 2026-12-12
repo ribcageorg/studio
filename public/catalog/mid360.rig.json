@@ -72,25 +72,25 @@
   "assets": {
     "glb": "mid360.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "dcb00bf73a290d7500976e59c87eb800df57161568a89c8ecf302fc999b2af68",
+    "source_hash": "bc972b15f8119b70e823feab3c733fe6e2b9591dffe856ff81fab94b49cc1e30",
     "link_nodes": [
       "mid360_base",
       "mid360_link"
     ],
     "center": [
       -0.004002,
-      0.030083,
-      0.0
+      0.030032,
+      -7e-06
     ],
     "bounds": {
       "min": [
         -0.040298,
-        7e-05,
-        -0.032391
+        -3.7e-05,
+        -0.032406
       ],
       "max": [
         0.032295,
-        0.060097,
+        0.060101,
         0.032391
       ]
     },

@@ -845,8 +845,8 @@ function countRecursiveSpecMounts(spec: RigSpec): number {
 }
 
 /**
- * Updates a catalog entry in-place after its spec has been fetched and decimated
- * on demand so subsequent renders mark it ready/cached with live link counts.
+ * Updates a catalog entry in-place after its spec has been fetched on demand
+ * so subsequent renders mark it ready/cached with live link counts.
  */
 export function markCatalogEntryReady(entry: CatalogEntry, spec: RigSpec): CatalogEntry {
   entry.lazy = false;
@@ -879,7 +879,7 @@ export function markCatalogEntryReady(entry: CatalogEntry, spec: RigSpec): Catal
 
 /**
  * Client-side cache + in-flight request deduplicator for catalog RigSpecs.
- * Prevents duplicate on-demand URDF fetch/decimation calls on double-clicks
+ * Prevents duplicate on-demand URDF fetch calls on double-clicks
  * or concurrent drag-and-drop actions.
  */
 export class CatalogSpecLoader {

@@ -73,10 +73,10 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
   const bundledEntries = catalogDoc.entries.filter((e) => !e.lazy);
   const catalogFiles = bundledEntries.map((e) => e.spec);
 
-  it('loads and losslessly round-trips every real synced catalog *.rig.json (18 bundled starters + 100+ library entries)', () => {
+  it('loads and losslessly round-trips every real synced catalog *.rig.json (19 bundled starters + 100+ library entries)', () => {
     expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(110);
     expect(new Set(catalogDoc.entries.map((e) => e.id)).size).toBe(catalogDoc.entries.length);
-    expect(bundledEntries.length).toBe(18);
+    expect(bundledEntries.length).toBe(19);
     for (const entry of bundledEntries) {
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
@@ -129,8 +129,11 @@ describe('rig.spec.v1 schema parity & synced starter catalog round-trip', () => 
       catalog_id: 'go2',
     });
     expect(go2.contract?.ref).toBe('hardware.go2.contracts:Go2WebRtcContract');
+    const odomPort = go2.contract?.outputs.find((o) => o.port === 'odom');
+    expect(odomPort).toEqual({ port: 'odom', type: 'Odometry' });
     const frontCamPort = go2.contract?.outputs.find((o) => o.port === 'front_camera');
-    expect(frontCamPort?.optional).toBe(true);
+    expect(frontCamPort).toEqual({ port: 'front_camera', type: 'Image' });
+    expect(go2.links).not.toContain('go2.front_camera.optical');
 
     const go2Mid = loadCatalogSpecFromDisk('go2_webrtc_mid360.rig.json');
     expect(go2Mid.base).toEqual({
@@ -566,7 +569,8 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     const go2Compute = loadCatalogSpecFromDisk('go2_compute.rig.json');
     const respeaker = loadCatalogSpecFromDisk('respeaker.rig.json');
     const rover = loadCatalogSpecFromDisk('rover.rig.json');
-    const lidar2d = loadCatalogSpecFromDisk('lidar_2d.rig.json');
+    const rplidarA1 = loadCatalogSpecFromDisk('rplidar_a1.rig.json');
+    const rplidarA2 = loadCatalogSpecFromDisk('rplidar_a2.rig.json');
 
     // Synced Mid-360 onto root Go2 matches front_camera hint with root_only: true
     const midOnGo2 = resolveMountPlacement(go2, mid360, { isRootTarget: true });
@@ -606,11 +610,22 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(computeOnGo2.xyz).toEqual([0, 0, 0]);
     expect(computeOnGo2.mountName).toBe('compute');
 
-    // Lidar2D onto Rover matches base_link with [0.08, 0, 0.175]
-    const lidarOnRover = resolveMountPlacement(rover, lidar2d, { isRootTarget: true });
-    expect(lidarOnRover.parent).toBe('base_link');
-    expect(lidarOnRover.xyz).toEqual([0.08, 0, 0.175]);
-    expect(lidarOnRover.mountName).toBe('lidar');
+    // Slamtec RPLIDAR A1 & A2 onto Rover match base_link with [0.08, 0, 0.14]
+    const rplidarA1OnRover = resolveMountPlacement(rover, rplidarA1, { isRootTarget: true });
+    expect(rplidarA1OnRover.parent).toBe('base_link');
+    expect(rplidarA1OnRover.xyz).toEqual([0.08, 0, 0.14]);
+    expect(rplidarA1OnRover.mountName).toBe('lidar');
+
+    const rplidarA2OnRover = resolveMountPlacement(rover, rplidarA2, { isRootTarget: true });
+    expect(rplidarA2OnRover.parent).toBe('base_link');
+    expect(rplidarA2OnRover.xyz).toEqual([0.08, 0, 0.14]);
+    expect(rplidarA2OnRover.mountName).toBe('lidar');
+
+    // Slamtec RPLIDAR A1 onto Go2 Compute matches lidar_mount flush [0, 0, 0]
+    const rplidarOnCompute = resolveMountPlacement(go2Compute, rplidarA1, { isRootTarget: false });
+    expect(rplidarOnCompute.parent).toBe('lidar_mount');
+    expect(rplidarOnCompute.xyz).toEqual([0, 0, 0]);
+    expect(rplidarOnCompute.mountName).toBe('lidar');
 
     // Custom synthetic sensor + custom parent rig (zero hardcoded robot names)
     const customParent: RigSpec = {
@@ -710,14 +725,14 @@ describe('Deterministic Python codegen (Copy as Python)', () => {
     expect(movedCode).toContain('from hardware.mid360.rig import Mid360');
     expect(movedCode).toContain('from rigs.go2_mid360 import Go2WebRtcMid360');
     expect(movedCode).toContain('rig = Go2WebRtcMid360()');
-    expect(movedCode).toContain('rig.detach("lidar")');
+    expect(movedCode).toContain('rig.detach("mid360")');
     expect(movedCode).toContain(
-      'rig.attach(Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz")), parent="front_camera", name="lidar", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
+      'rig.attach(Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz")), parent="front_camera", name="mid360", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
     );
 
-    const detachedGo2Mid = removeMount(go2Mid, 'lidar');
+    const detachedGo2Mid = removeMount(go2Mid, 'mid360');
     expect(generateRigPythonCode(detachedGo2Mid)).toBe(
-      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\nrig.detach("lidar")\n',
+      'from rigs.go2_mid360 import Go2WebRtcMid360\n\nrig = Go2WebRtcMid360()\nrig.detach("mid360")\n',
     );
 
     const rover = loadCatalogSpecFromDisk('rover.rig.json');

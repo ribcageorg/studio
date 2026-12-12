@@ -56,7 +56,7 @@
   "assets": {
     "glb": "g1.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "ed1127a9dbd2d4940943ce3511d8e8c7a2827c9df5bf6627d51e693d2a974229",
+    "source_hash": "98485dc4298b633f477d5adebbc7b687f042b45cfbe4443d9b06f446f55ffd9a",
     "link_nodes": [
       "pelvis",
       "pelvis_contour_link",
@@ -100,20 +100,20 @@
       "right_rubber_hand"
     ],
     "center": [
-      0.146987,
-      -0.130846,
+      0.147011,
+      -0.13085,
       -5e-06
     ],
     "bounds": {
       "min": [
-        -0.079084,
-        -0.792272,
-        -0.185716
+        -0.07909,
+        -0.792273,
+        -0.185712
       ],
       "max": [
-        0.373057,
-        0.530579,
-        0.185706
+        0.373111,
+        0.530573,
+        0.185702
       ]
     },
     "urdf": "urdf/g1.urdf",

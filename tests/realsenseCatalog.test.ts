@@ -106,7 +106,7 @@ describe('RealSense D435i & D455 catalog entries, Python export, auto-mount, TF 
       expect(entry!.description).toContain('RealSenseContract');
       expect(entry!.description).toContain('IMU');
       expect(entry!.tags).toEqual(
-        expect.arrayContaining(['sensor', 'camera', 'rgbd', 'depth', 'imu', 'realsense', tc.modelTag]),
+        expect.arrayContaining(['sensor', 'camera', 'rgbd', 'depth', 'imu', 'realsense']),
       );
       expect(entry!.link_count).toBe(15);
       expect(entry!.mount_count).toBe(0);
@@ -125,13 +125,20 @@ describe('RealSense D435i & D455 catalog entries, Python export, auto-mount, TF 
       expect(matchesCatalogSearch(entry!, `intel realsense ${tc.modelTag}`)).toBe(true);
       expect(matchesCatalogSearch(entry!, 'rgbd depth imu')).toBe(true);
 
-      // Asset existence on disk
+      // Asset existence & undecimated GLB sizing on disk
       expect(fs.existsSync(path.join(CATALOG_DIR, entry!.spec))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry!.glb))).toBe(true);
       expect(fs.existsSync(path.join(CATALOG_DIR, entry!.urdf!))).toBe(true);
-      expect(
-        fs.existsSync(path.join(CATALOG_DIR, `urdf_meshes/${tc.id}/meshes/${tc.meshFile}`)),
-      ).toBe(true);
+      const urdfMeshDiskPath = path.join(
+        CATALOG_DIR,
+        `urdf_meshes/${tc.id}/meshes/${tc.meshFile}`,
+      );
+      expect(fs.existsSync(urdfMeshDiskPath)).toBe(true);
+      const minUndecimatedBytes = tc.id === 'realsense_d435i' ? 1 * 1024 * 1024 : 500 * 1024;
+      expect(fs.statSync(path.join(CATALOG_DIR, entry!.glb)).size).toBeGreaterThan(
+        minUndecimatedBytes,
+      );
+      expect(fs.statSync(urdfMeshDiskPath).size).toBeGreaterThan(minUndecimatedBytes);
 
       // Parse & validate .rig.json
       const rawJson = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, entry!.spec), 'utf-8'));

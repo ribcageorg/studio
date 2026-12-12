@@ -54,8 +54,7 @@
     "RR_foot",
     "imu",
     "radar",
-    "front_camera",
-    "go2.front_camera.optical"
+    "front_camera"
   ],
   "contract": {
     "name": "Go2WebRtcContract",
@@ -69,7 +68,7 @@
     "outputs": [
       {
         "port": "odom",
-        "type": "Pose"
+        "type": "Odometry"
       },
       {
         "port": "lidar",
@@ -77,8 +76,7 @@
       },
       {
         "port": "front_camera",
-        "type": "Image",
-        "optional": true
+        "type": "Image"
       }
     ]
   },
@@ -104,7 +102,7 @@
   "assets": {
     "glb": "go2_webrtc.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
+    "source_hash": "4296776c17d3bc6ee281e53323d6306573e756e6e87ed999bd9167e50f45941c",
     "link_nodes": [
       "base",
       "Head_upper",
@@ -147,24 +145,23 @@
       "RR_foot",
       "imu",
       "radar",
-      "front_camera",
-      "go2.front_camera.optical"
+      "front_camera"
     ],
     "center": [
-      -0.034797,
-      -0.105412,
+      -0.034808,
+      -0.105303,
       0.0
     ],
     "bounds": {
       "min": [
-        -0.401564,
-        -0.299432,
-        -0.162014
+        -0.401574,
+        -0.29944,
+        -0.162013
       ],
       "max": [
-        0.33197,
-        0.088608,
-        0.162014
+        0.331958,
+        0.088834,
+        0.162013
       ]
     },
     "urdf": "urdf/go2_webrtc.urdf",

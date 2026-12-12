@@ -114,7 +114,7 @@
   "assets": {
     "glb": "realsense_d455.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "ff7b522785c8cbade688c4150c9b2d35fd773438c1fc3c8173be869eada46446",
+    "source_hash": "1f82da6b6d3d8ef0fc7352c98d66a2ad79723a1b428cdc4dd92063c5a6faa494",
     "link_nodes": [
       "bottom_screw_frame",
       "camera_link",
@@ -133,20 +133,20 @@
       "imu_optical_frame"
     ],
     "center": [
-      0.002801,
-      0.014508,
+      0.0028,
+      0.0145,
       0.0
     ],
     "bounds": {
       "min": [
-        -0.010199,
-        -1e-06,
-        -0.061977
+        -0.0102,
+        0.0,
+        -0.061997
       ],
       "max": [
-        0.015801,
-        0.029018,
-        0.061977
+        0.0158,
+        0.029,
+        0.061997
       ]
     },
     "urdf": "urdf/realsense_d455.urdf",

@@ -1381,7 +1381,7 @@ export class RibcageStudioApp {
     const initialBannerMessage = isRemoteUrdf
       ? `Fetching ${entry.title} URDF…`
       : wasLazy
-        ? `Fetching & decimating ${entry.title}…`
+        ? `Fetching ${entry.title}…`
         : `Loading ${entry.title}…`;
     const initialCardLabel = isRemoteUrdf ? 'FETCHING URDF…' : 'LOADING…';
     const shouldShowBanner = opts?.showBanner !== false || wasLazy || isRemoteUrdf;

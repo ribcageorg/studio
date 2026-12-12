@@ -38,7 +38,7 @@
   "assets": {
     "glb": "panda.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "1903434737809c1a9956a77bfb6afe57f586aad2bbfa8980880b84e0cfa341b7",
+    "source_hash": "f25fa5dcef26a4d672241ca4338c48da15a2dcef55618c42dace898cdf6374e8",
     "link_nodes": [
       "panda_link0",
       "panda_link1",
@@ -55,20 +55,20 @@
       "panda_rightfinger"
     ],
     "center": [
-      0.047187,
-      0.389464,
-      -0.000267
+      0.047137,
+      0.389472,
+      -0.000271
     ],
     "bounds": {
       "min": [
-        -0.301123,
+        -0.301238,
         0.0,
-        -0.129929
+        -0.129935
       ],
       "max": [
-        0.395497,
-        0.778927,
-        0.129395
+        0.395512,
+        0.778945,
+        0.129392
       ]
     },
     "urdf": "urdf/panda.urdf",

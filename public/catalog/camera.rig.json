@@ -35,7 +35,7 @@
   "assets": {
     "glb": "camera.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "07f42b02ad3e519f4ba9577ccabc2c7c4831a8ee408a07529f1a61eb41e6d531",
+    "source_hash": "171546c1c8349eb802dafcc05a31bb55d2fd7118e9360e414bbbadf9c58574e1",
     "link_nodes": [
       "optical"
     ],

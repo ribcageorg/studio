@@ -23,7 +23,7 @@
   "assets": {
     "glb": "so_arm100.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "4b9849937d348f9e4897919ce5575680af44d87454103550715d985bfbd128ce",
+    "source_hash": "0fbb23e648e626da09461b70b887024e5d65bec61c2f252bd03750e96b34fb95",
     "link_nodes": [
       "base",
       "shoulder",
@@ -34,20 +34,20 @@
       "jaw"
     ],
     "center": [
-      0.000236,
+      0.0,
       0.087751,
-      0.100073
+      0.100074
     ],
     "bounds": {
       "min": [
-        -0.054989,
+        -0.055462,
         0.0,
-        -0.056847
+        -0.05685
       ],
       "max": [
         0.055462,
         0.175502,
-        0.256993
+        0.256999
       ]
     },
     "urdf": "urdf/so_arm100.urdf",

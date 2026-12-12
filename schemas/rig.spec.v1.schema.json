@@ -551,7 +551,7 @@
         "glb": {
           "type": "string",
           "minLength": 1,
-          "description": "Relative path to the exported binary glTF 2.0 (.glb) mesh bundle (meshoptimizer-decimated)."
+          "description": "Relative path to the exported undecimated binary glTF 2.0 (.glb) mesh bundle."
         },
         "coordinate_system": {
           "type": "string",
@@ -562,7 +562,7 @@
         "source_hash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "Deterministic SHA-256 content hash over source URDF/mesh inputs, target pose, and decimation parameters used for offline/startup GLB caching."
+          "description": "Deterministic SHA-256 content hash over source URDF/mesh inputs and target pose used for offline/startup GLB caching."
         },
         "link_nodes": {
           "type": "array",

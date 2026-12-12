@@ -1,0 +1,119 @@
+{
+  "schema_version": "rig.spec.v1",
+  "name": "rplidar_a2",
+  "root_link": "base_link",
+  "base": {
+    "kind": "preset",
+    "ref": "hardware.rplidar.rig:RplidarA2",
+    "urdf_ref": "hardware/rplidar/data/urdf/rplidar_a2.urdf"
+  },
+  "frames": [],
+  "mounts": [],
+  "drivers": {
+    "mujoco": {
+      "target": "hardware.rplidar.mujoco:MujocoRplidarSensor",
+      "kwargs": {
+        "frame": "laser",
+        "hz": 10.0,
+        "max_range": 12.0,
+        "min_range": 0.2,
+        "rays": 720
+      }
+    }
+  },
+  "links": [
+    "base_link",
+    "laser"
+  ],
+  "contract": {
+    "name": "Lidar2DContract",
+    "ref": "hardware.rover.contract:Lidar2DContract",
+    "inputs": [],
+    "outputs": [
+      {
+        "port": "scan",
+        "type": "PointCloud"
+      }
+    ]
+  },
+  "category": "sensor",
+  "default_name": "rplidar_a2",
+  "accepts_name": true,
+  "default_mount_name": "lidar",
+  "mount_hints": [
+    {
+      "parent": "lidar_mount",
+      "mount_name": "lidar",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "top_mount",
+      "mount_name": "lidar",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "parent": "base_link",
+      "mount_name": "lidar",
+      "xyz": [
+        0.08,
+        0.0,
+        0.14
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "python_preset": "hardware.rplidar.rig:RplidarA2",
+  "python_import": "from hardware.rplidar.rig import RplidarA2",
+  "assets": {
+    "glb": "rplidar_a2.glb",
+    "coordinate_system": "gltf_y_up",
+    "source_hash": "60a55b62b758e7d2a69032f67faca92d676a4ac80a86755fe9517b7046993626",
+    "link_nodes": [
+      "base_link",
+      "laser"
+    ],
+    "center": [
+      0.0,
+      0.02025,
+      0.0
+    ],
+    "bounds": {
+      "min": [
+        -0.038,
+        0.0,
+        -0.037894
+      ],
+      "max": [
+        0.038,
+        0.0405,
+        0.037894
+      ]
+    },
+    "urdf": "urdf/rplidar_a2.urdf",
+    "urdf_meshes": {
+      "meshes/rplidar_a2.glb": "urdf_meshes/rplidar_a2/meshes/rplidar_a2.glb"
+    }
+  }
+}

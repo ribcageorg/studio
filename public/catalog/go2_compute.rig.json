@@ -40,7 +40,7 @@
   "assets": {
     "glb": "go2_compute.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "53a16ac953c1980df6aa2b549d50d86920e8a1d9077c4af67e302fb7626a166c",
+    "source_hash": "01231f62b2d094eba86e74c1d8f0d7aff6171434f16c5a52d077170efd8df1ff",
     "link_nodes": [
       "go2_compute_base",
       "lidar_mount",

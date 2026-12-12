@@ -27,7 +27,7 @@
   "assets": {
     "glb": "piper.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "2dfbe54b705cffff03ff40b76d953f24ab05b6eebbc81042bec22ade757241b2",
+    "source_hash": "a93759f75c755e3f32eb25d19061a775c0f1506ae2dafdf6637e444ed047ea58",
     "link_nodes": [
       "dummy_link",
       "base_link",
@@ -42,20 +42,20 @@
       "link8"
     ],
     "center": [
-      -0.064233,
-      0.129265,
+      -0.064253,
+      0.129264,
       1e-06
     ],
     "bounds": {
       "min": [
-        -0.322331,
+        -0.322371,
         0.0,
-        -0.072502
+        -0.0725
       ],
       "max": [
         0.193865,
-        0.258529,
-        0.072503
+        0.258528,
+        0.072501
       ]
     },
     "urdf": "urdf/piper.urdf",

@@ -280,8 +280,8 @@ describe('generateRigPythonCode — Class mode (@rc.rig) & clean variable naming
         'class Go2WebRtcMid360Rig(Go2WebRtcMid360):',
         '    def __init__(self, name: str | None = "go2", **kwargs: Any) -> None:',
         '        super().__init__(name=name, **kwargs)',
-        '        self.detach("lidar")',
-        '        self.attach(Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz")), parent="front_camera", name="lidar", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
+        '        self.detach("mid360")',
+        '        self.attach(Mid360(occlusion_path=Path("rigs/data/go2_mid360_occlusion.npz")), parent="front_camera", name="mid360", transform=Transform.from_xyz(x=-0.05, z=0.12) * Transform.from_rpy(pitch=60.0, degrees=True))',
         '',
       ].join('\n'),
     );

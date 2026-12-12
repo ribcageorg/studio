@@ -25,7 +25,7 @@
   "assets": {
     "glb": "robotiq_2f85.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "0dbb375c0a9df45c23a55dc19c4c914e3fa509ffbd30583057e40f25a00a235a",
+    "source_hash": "40c20e493a99273ffe34476c0b5d7bb0e6021332af375aeffdd4b7780fa273a8",
     "link_nodes": [
       "robotiq_85_base_link",
       "left_outer_knuckle",
@@ -38,7 +38,7 @@
       "right_outer_finger"
     ],
     "center": [
-      -4e-06,
+      -3e-06,
       0.078082,
       0.0
     ],
@@ -46,12 +46,12 @@
       "min": [
         -0.071194,
         -0.003,
-        -0.037498
+        -0.0375
       ],
       "max": [
-        0.071186,
-        0.159164,
-        0.037498
+        0.071187,
+        0.159165,
+        0.0375
       ]
     },
     "urdf": "urdf/robotiq_2f85.urdf",

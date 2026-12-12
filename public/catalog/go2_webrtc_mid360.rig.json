@@ -10,7 +10,7 @@
   "frames": [],
   "mounts": [
     {
-      "name": "lidar",
+      "name": "mid360",
       "parent": "front_camera",
       "xyz": [
         -0.072703,
@@ -98,31 +98,31 @@
         "python_preset": "hardware.mid360.rig:Mid360",
         "python_import": "from hardware.mid360.rig import Mid360",
         "assets": {
-          "glb": "go2_webrtc_mid360_lidar.glb",
+          "glb": "go2_webrtc_mid360_mid360.glb",
           "coordinate_system": "gltf_y_up",
-          "source_hash": "dcb00bf73a290d7500976e59c87eb800df57161568a89c8ecf302fc999b2af68",
+          "source_hash": "bc972b15f8119b70e823feab3c733fe6e2b9591dffe856ff81fab94b49cc1e30",
           "link_nodes": [
             "mid360_base",
             "mid360_link"
           ],
           "center": [
             -0.004002,
-            0.030083,
-            0.0
+            0.030032,
+            -7e-06
           ],
           "bounds": {
             "min": [
               -0.040298,
-              7e-05,
-              -0.032391
+              -3.7e-05,
+              -0.032406
             ],
             "max": [
               0.032295,
-              0.060097,
+              0.060101,
               0.032391
             ]
           },
-          "urdf": "urdf/go2_webrtc_mid360__lidar.urdf",
+          "urdf": "urdf/go2_webrtc_mid360__mid360.urdf",
           "urdf_meshes": {
             "meshes/mid360.glb": "urdf_meshes/mid360/meshes/mid360.glb"
           }
@@ -176,9 +176,8 @@
     "imu",
     "radar",
     "front_camera",
-    "go2.front_camera.optical",
-    "go2.lidar.mid360_base",
-    "go2.lidar.mid360_link"
+    "go2.mid360.mid360_base",
+    "go2.mid360.mid360_link"
   ],
   "contract": {
     "name": "Go2WebRtcContract",
@@ -192,7 +191,7 @@
     "outputs": [
       {
         "port": "odom",
-        "type": "Pose"
+        "type": "Odometry"
       },
       {
         "port": "lidar",
@@ -200,8 +199,7 @@
       },
       {
         "port": "front_camera",
-        "type": "Image",
-        "optional": true
+        "type": "Image"
       }
     ]
   },
@@ -224,7 +222,7 @@
   "accepts_name": true,
   "builtin_mounts": [
     {
-      "name": "lidar",
+      "name": "mid360",
       "parent": "front_camera",
       "child_name": "mid360",
       "child_ref": "hardware.mid360.rig:Mid360",
@@ -248,7 +246,7 @@
   "assets": {
     "glb": "go2_webrtc_mid360.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "50d9ce92d4243bf61426d224b0439ec6a8e498db84691b1b006cfdcaae11e8e3",
+    "source_hash": "4296776c17d3bc6ee281e53323d6306573e756e6e87ed999bd9167e50f45941c",
     "link_nodes": [
       "base",
       "Head_upper",
@@ -291,24 +289,23 @@
       "RR_foot",
       "imu",
       "radar",
-      "front_camera",
-      "go2.front_camera.optical"
+      "front_camera"
     ],
     "center": [
-      -0.034797,
-      -0.105412,
+      -0.034808,
+      -0.105303,
       0.0
     ],
     "bounds": {
       "min": [
-        -0.401564,
-        -0.299432,
-        -0.162014
+        -0.401574,
+        -0.29944,
+        -0.162013
       ],
       "max": [
-        0.33197,
-        0.088608,
-        0.162014
+        0.331958,
+        0.088834,
+        0.162013
       ]
     },
     "urdf": "urdf/go2_webrtc_mid360.urdf",

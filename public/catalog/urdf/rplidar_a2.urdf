@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="rplidar_a2">
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0.02025" rpy="0 0 0" />
+      <mass value="0.190" />
+      <inertia ixx="0.000095" ixy="0" ixz="0" iyy="0.000095" iyz="0" izz="0.000137" />
+    </inertial>
+    <visual name="rplidar_a2_housing">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/rplidar_a2.glb" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.02025" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.038" length="0.0405" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="laser" />
+  <joint name="laser_joint" type="fixed">
+    <origin xyz="0 0 0.031" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="laser" />
+  </joint>
+</robot>

@@ -80,7 +80,7 @@
         "assets": {
           "glb": "rover_lidar.glb",
           "coordinate_system": "gltf_y_up",
-          "source_hash": "d0bc1743775cef6e58be5feb6dd41b03d37a266b0f9197cabf4a6923480a949f",
+          "source_hash": "5d493bf119b988aac5b254bdb36560d4d74f42fada3c9c492e2a6c8b081ecaf5",
           "link_nodes": [
             "lidar"
           ],
@@ -164,7 +164,7 @@
   "assets": {
     "glb": "rover.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "83890e12a25e73384e0f3e6312c8e5e019155bd2765bc6fb423fe6ea060b640d",
+    "source_hash": "b69c4e78d4eaed26b175bae6c39ff7e0e1224b673f072992a2b4ac4802b68faf",
     "link_nodes": [
       "base_link"
     ],

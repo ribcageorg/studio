@@ -39,7 +39,7 @@
   "assets": {
     "glb": "respeaker.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "d11296b46c1922f0d846543ae3c0ba5eb6f2917f0f3c93970096610224325a71",
+    "source_hash": "4369c72a8beb231925fef972113b68472703d47cc67a752004d7cfa3c32dd842",
     "link_nodes": [
       "respeaker_base",
       "respeaker_mic_array"

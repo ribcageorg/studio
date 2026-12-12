@@ -24,7 +24,7 @@
   "assets": {
     "glb": "z1.glb",
     "coordinate_system": "gltf_y_up",
-    "source_hash": "cc3207b261308aba39cabb3815a50511310c6791363ee0bdc09f14144ade1f62",
+    "source_hash": "664390e3990150eaa31553ecd6a964803b53e4d1a596573b62be1b93cf5f49d4",
     "link_nodes": [
       "world",
       "link00",
@@ -36,20 +36,20 @@
       "link06"
     ],
     "center": [
-      -0.164626,
-      0.098999,
-      4e-06
+      -0.164625,
+      0.099,
+      0.0
     ],
     "bounds": {
       "min": [
-        -0.382501,
+        -0.3825,
         0.0,
-        -0.065857
+        -0.065968
       ],
       "max": [
-        0.053249,
-        0.197998,
-        0.065865
+        0.05325,
+        0.198,
+        0.065968
       ]
     },
     "urdf": "urdf/z1.urdf",

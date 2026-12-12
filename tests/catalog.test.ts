@@ -89,7 +89,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     const bundledEntries = starterEntries.filter((e) => !e.lazy);
     const lazyEntries = starterEntries.filter((e) => Boolean(e.lazy));
     expect(starterEntries.length).toBeGreaterThanOrEqual(110);
-    expect(bundledEntries.length).toBe(18);
+    expect(bundledEntries.length).toBe(19);
     expect(lazyEntries.length).toBeGreaterThanOrEqual(95);
 
     const allPills = computeCatalogCategoryPills(starterEntries, '');
@@ -116,7 +116,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     expect(byKey.get('humanoid')!.count).toBeGreaterThanOrEqual(30);
     expect(byKey.get('arm')!.count).toBeGreaterThanOrEqual(20);
     expect(byKey.get('hand')!.count).toBeGreaterThanOrEqual(5);
-    expect(byKey.get('sensor')!.count).toBe(6);
+    expect(byKey.get('sensor')!.count).toBe(7);
     expect(byKey.get('drone')!.count).toBeGreaterThanOrEqual(2);
     expect(byKey.get('mobile')!.count).toBeGreaterThanOrEqual(10);
     expect(byKey.get('other')!.count).toBe(1);
@@ -148,7 +148,7 @@ describe('Catalog search, category taxonomy, attachable rules, and metadata form
     // Filtering keeps bundled starters cleanly sorted above on-demand library robots
     const allFiltered = filterCatalogEntries(starterEntries);
     const firstLazyIdx = allFiltered.findIndex((e) => !isBundledCatalogEntry(e));
-    expect(firstLazyIdx).toBe(18);
+    expect(firstLazyIdx).toBe(19);
     expect(allFiltered.slice(0, firstLazyIdx).every((e) => isBundledCatalogEntry(e))).toBe(true);
     expect(allFiltered.slice(firstLazyIdx).every((e) => !isBundledCatalogEntry(e))).toBe(true);
 
@@ -588,7 +588,8 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     expect(app.getSpec()?.name).toBe('go2'); // scene not wiped while fetching
     const banner = root.querySelector<HTMLElement>('[data-loading-banner]')!;
     expect(banner.classList.contains('is-visible')).toBe(true);
-    expect(banner.textContent).toContain('Fetching & decimating Boston Dynamics Spot');
+    expect(banner.textContent).toContain('Fetching Boston Dynamics Spot');
+    expect(banner.textContent).not.toContain('decimating');
     expect(
       root.querySelector('[data-catalog-id="spot"]')?.classList.contains('is-loading'),
     ).toBe(true);
@@ -909,7 +910,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
     document.body.innerHTML = '';
   });
 
-  it('validates >= 145 unique catalog entries, baked relative URDFs, zero mesh binaries under urdf/, and compact disk footprint (< 10 MiB / urdf_meshes < 1 MiB)', () => {
+  it('validates >= 145 unique catalog entries, baked relative URDFs, zero mesh binaries under urdf/, and bounded undecimated disk footprint', () => {
     const entries = loadStarterCatalogEntries();
     expect(entries.length).toBeGreaterThanOrEqual(145);
 
@@ -959,7 +960,7 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
       }
     }
 
-    expect(bundled.length).toBe(18);
+    expect(bundled.length).toBe(19);
     expect(lazy.length).toBeGreaterThanOrEqual(130);
     expect(bakedLazy.length).toBeGreaterThanOrEqual(7);
     expect(pythonAttrs.size).toBeGreaterThanOrEqual(140);
@@ -996,13 +997,13 @@ describe('Full 115+ ribcage.robots static catalog, on-demand loader, progress UX
       lazy[1]!.id,
     ]);
 
-    // Verify disk footprint constraints
+    // Verify disk footprint constraints (undecimated starter GLBs + custom hardware urdf_meshes)
     const totalCatalogBytes = dirSizeBytes(CATALOG_DIR);
     const urdfDirBytes = dirSizeBytes(urdfDir);
     const urdfMeshesBytes = dirSizeBytes(path.join(CATALOG_DIR, 'urdf_meshes'));
-    expect(totalCatalogBytes).toBeLessThan(10 * 1024 * 1024);
+    expect(totalCatalogBytes).toBeLessThan(120 * 1024 * 1024);
     expect(urdfDirBytes).toBeLessThan(1 * 1024 * 1024);
-    expect(urdfMeshesBytes).toBeLessThan(1 * 1024 * 1024);
+    expect(urdfMeshesBytes).toBeLessThan(8 * 1024 * 1024);
   });
 
   it('covers all 5 URDF loading mechanisms in public/catalog/catalog.json and emits clean Python snippets across every batch (#423)', () => {
@@ -1683,17 +1684,68 @@ describe('Canonical catalog schema & synced #432 declarative metadata integrity'
     expect(go2Mid.python_import).toBe('from rigs.go2_mid360 import Go2WebRtcMid360');
     expect(go2Mid.builtin_mounts).toHaveLength(1);
     expect(go2Mid.builtin_mounts![0]).toMatchObject({
-      name: 'lidar',
+      name: 'mid360',
       parent: 'front_camera',
       child_name: 'mid360',
       child_ref: 'hardware.mid360.rig:Mid360',
     });
 
-    // mid360, respeaker, lidar_2d, rover declarative metadata
+    // mid360, respeaker, rplidar_a1, rplidar_a2, realsense, go2, rover declarative metadata
     const mid360 = entries.find((e) => e.id === 'mid360')!;
     expect(mid360.default_mount_name).toBe('lidar');
     expect(mid360.mount_hints?.map((h) => h.parent)).toEqual(['lidar_mount', 'front_camera']);
     expect(mid360.mount_hints?.[1]?.root_only).toBe(true);
+
+    // Stale lidar_2d & go2_webrtc_mid360_lidar removed; Slamtec RPLIDAR A1 & A2 bundled
+    expect(entries.some((e) => e.id === 'lidar_2d')).toBe(false);
+    expect(fs.existsSync(path.join(CATALOG_DIR, 'lidar_2d.rig.json'))).toBe(false);
+    expect(fs.existsSync(path.join(CATALOG_DIR, 'lidar_2d.glb'))).toBe(false);
+    expect(fs.existsSync(path.join(CATALOG_DIR, 'go2_webrtc_mid360_lidar.glb'))).toBe(false);
+
+    for (const rp of [
+      { id: 'rplidar_a1', title: 'Slamtec RPLIDAR A1', preset: 'hardware.rplidar.rig:RplidarA1', hz: 5.5, rays: 360 },
+      { id: 'rplidar_a2', title: 'Slamtec RPLIDAR A2', preset: 'hardware.rplidar.rig:RplidarA2', hz: 10.0, rays: 720 },
+    ]) {
+      const entry = entries.find((e) => e.id === rp.id)!;
+      expect(entry, `missing ${rp.id}`).toBeDefined();
+      expect(entry.title).toBe(rp.title);
+      expect(entry.maker).toBe('Slamtec');
+      expect(entry.category).toBe('sensor');
+      expect(entry.attachable).toBe(true);
+      expect(entry.default_mount_name).toBe('lidar');
+      expect(entry.mount_hints?.map((h) => h.parent)).toEqual(['lidar_mount', 'top_mount', 'base_link']);
+      expect(entry.python_preset).toBe(rp.preset);
+      expect(fs.existsSync(path.join(CATALOG_DIR, entry.glb))).toBe(true);
+      expect(fs.statSync(path.join(CATALOG_DIR, entry.glb)).size).toBeGreaterThan(50 * 1024);
+      const spec = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, entry.spec), 'utf8'));
+      expect(spec.contract?.name).toBe('Lidar2DContract');
+      expect(spec.contract?.outputs).toEqual([{ port: 'scan', type: 'PointCloud' }]);
+      expect(spec.drivers?.mujoco?.kwargs?.hz).toBe(rp.hz);
+      expect(spec.drivers?.mujoco?.kwargs?.rays).toBe(rp.rays);
+    }
+
+    // Undecimated RealSense D435i & D455 GLBs
+    expect(fs.statSync(path.join(CATALOG_DIR, 'realsense_d435i.glb')).size).toBeGreaterThan(
+      1 * 1024 * 1024,
+    );
+    expect(fs.statSync(path.join(CATALOG_DIR, 'realsense_d455.glb')).size).toBeGreaterThan(
+      500 * 1024,
+    );
+
+    // Refreshed Go2 specs: odom typed as Odometry, front_camera required, no stale go2.front_camera.optical
+    for (const file of ['go2_webrtc.rig.json', 'go2_dds.rig.json', 'go2_webrtc_mid360.rig.json']) {
+      const go2Spec = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, file), 'utf8'));
+      expect(go2Spec.links).not.toContain('go2.front_camera.optical');
+      expect(go2Spec.assets?.link_nodes).not.toContain('go2.front_camera.optical');
+      const frontCam = go2Spec.contract?.outputs?.find(
+        (o: { port: string }) => o.port === 'front_camera',
+      );
+      expect(frontCam).toEqual({ port: 'front_camera', type: 'Image' });
+      if (file !== 'go2_dds.rig.json') {
+        const odom = go2Spec.contract?.outputs?.find((o: { port: string }) => o.port === 'odom');
+        expect(odom).toEqual({ port: 'odom', type: 'Odometry' });
+      }
+    }
 
     const respeaker = entries.find((e) => e.id === 'respeaker')!;
     expect(respeaker.default_mount_name).toBe('respeaker');
