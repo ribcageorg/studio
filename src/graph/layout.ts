@@ -48,8 +48,8 @@ function getMetrics(compact: boolean): LayoutMetrics {
       tbPortStripHeight: 22,
       layerGap: 68,
       nodeGap: 22,
-      canvasPadX: 28,
-      canvasPadY: 28,
+      canvasPadX: 6,
+      canvasPadY: 6,
       groupPadX: 14,
       groupPadTop: 26,
       groupPadBottom: 12,
@@ -67,8 +67,8 @@ function getMetrics(compact: boolean): LayoutMetrics {
     tbPortStripHeight: 24,
     layerGap: 92,
     nodeGap: 34,
-    canvasPadX: 32,
-    canvasPadY: 32,
+    canvasPadX: 8,
+    canvasPadY: 8,
     groupPadX: 16,
     groupPadTop: 34,
     groupPadBottom: 14,
@@ -829,14 +829,17 @@ export function layoutGraph(
     if (lg.y + lg.height > maxY) maxY = lg.y + lg.height;
   }
   for (const le of layoutEdges) {
-    if (le.labelPoint.x - 30 < minX) minX = le.labelPoint.x - 30;
-    if (le.labelPoint.y - 24 < minY) minY = le.labelPoint.y - 24;
-    if (le.labelPoint.x + 30 > maxX) maxX = le.labelPoint.x + 30;
-    if (le.labelPoint.y + 24 > maxY) maxY = le.labelPoint.y + 24;
+    const hasBadge = le.edge.kind === 'tf' || le.edge.kind === 'sampled';
+    const marginX = hasBadge || le.isBackEdge ? 28 : 6;
+    const marginY = hasBadge || le.isBackEdge ? 16 : 6;
+    if (le.labelPoint.x - marginX < minX) minX = le.labelPoint.x - marginX;
+    if (le.labelPoint.y - marginY < minY) minY = le.labelPoint.y - marginY;
+    if (le.labelPoint.x + marginX > maxX) maxX = le.labelPoint.x + marginX;
+    if (le.labelPoint.y + marginY > maxY) maxY = le.labelPoint.y + marginY;
   }
 
-  const shiftX = minX < m.canvasPadX ? Math.ceil(m.canvasPadX - minX) : 0;
-  const shiftY = minY < m.canvasPadY ? Math.ceil(m.canvasPadY - minY) : 0;
+  const shiftX = Math.ceil(m.canvasPadX - minX);
+  const shiftY = Math.ceil(m.canvasPadY - minY);
 
   if (shiftX !== 0 || shiftY !== 0) {
     for (const ln of layoutNodes) {
@@ -884,8 +887,8 @@ export function layoutGraph(
     maxY += shiftY;
   }
 
-  const width = Math.max(240, Math.ceil(maxX + m.canvasPadX));
-  const height = Math.max(160, Math.ceil(maxY + m.canvasPadY));
+  const width = Math.max(120, Math.ceil(maxX + m.canvasPadX));
+  const height = Math.max(64, Math.ceil(maxY + m.canvasPadY));
 
   return {
     direction,

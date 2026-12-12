@@ -7,6 +7,7 @@ import {
   unmount,
   type GraphSpecV1,
 } from '../src/embed/index';
+import { findGraphSample } from '../src/studio/graphSamples';
 
 function makeGo2GraphSpec(): GraphSpecV1 {
   const vec3 = {
@@ -512,6 +513,17 @@ describe('RibcageGraphViewer (.ribcage-graph-viewer) embed widget', () => {
     expect(viewer.getViewportTransform().scale).toBeLessThan(zoomedIn);
 
     fitBtn.click();
+    const fitted = viewer.getViewportTransform();
+    const layout = viewer.getLayout()!;
+    // FIT fits the entire wide graph inside the 720x420 fallback stage with tight margins
+    expect(fitted.scale).toBeLessThan(initial.scale);
+    expect(layout.width * fitted.scale).toBeLessThanOrEqual(720 - 12 + 0.5);
+    expect(layout.height * fitted.scale).toBeLessThanOrEqual(420 - 12 + 0.5);
+    expect(fitted.tx).toBeCloseTo((720 - layout.width * fitted.scale) / 2, 1);
+    expect(fitted.ty).toBeCloseTo((420 - layout.height * fitted.scale) / 2, 1);
+
+    // Calling fitInitialView() restores the boosted readable initial scale
+    viewer.fitInitialView();
     expect(viewer.getViewportTransform().scale).toBeCloseTo(initial.scale, 3);
 
     viewer.destroy();
@@ -623,5 +635,194 @@ describe('RibcageGraphViewer (.ribcage-graph-viewer) embed widget', () => {
     progViewer.destroy();
     unmount(bothEl);
     unmount(gridOnlyEl);
+  });
+
+  it('opens small 2-3 node graphs centered at readable 0.9-1.2x scale without clipping', () => {
+    const scalarSchema = {
+      name: 'ribcage.Scalar',
+      fields: [{ name: 'value', ty: { kind: 'primitive' as const, primitive: 'f32' as const }, nullable: false }],
+    };
+    const twoNodeSpec: GraphSpecV1 = {
+      version: 1,
+      name: 'small_two_node',
+      sources: {
+        cam: {
+          id: 'cam',
+          runtime: { kind: 'rust', crate_name: 'rc_cam', type_id: 'CamSource' },
+          outputs: { out: { name: 'out', schema: scalarSchema } },
+        },
+      },
+      nodes: {
+        proc: {
+          id: 'proc',
+          kind: { kind: 'node' },
+          runtime: { kind: 'python', module: 'app', qualname: 'Proc' },
+          inputs: {
+            x: { stream: { producer_id: 'cam', port: 'out' }, policy: { kind: 'trigger' } },
+          },
+          outputs: {},
+        },
+      },
+      sinks: {},
+    };
+    const threeNodeSpec: GraphSpecV1 = {
+      version: 1,
+      name: 'small_three_node',
+      sources: twoNodeSpec.sources,
+      nodes: {
+        mid: {
+          id: 'mid',
+          kind: { kind: 'node' },
+          runtime: { kind: 'python', module: 'app', qualname: 'Mid' },
+          inputs: {
+            x: { stream: { producer_id: 'cam', port: 'out' }, policy: { kind: 'trigger' } },
+          },
+          outputs: { y: { name: 'y', schema: scalarSchema } },
+        },
+        tail: {
+          id: 'tail',
+          kind: { kind: 'node' },
+          runtime: { kind: 'rust', crate_name: 'rc_tail', type_id: 'Tail' },
+          inputs: {
+            y: { stream: { producer_id: 'mid', port: 'y' }, policy: { kind: 'trigger' } },
+          },
+          outputs: {},
+        },
+      },
+      sinks: {},
+    };
+
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const viewer = new RibcageGraphViewer(el, { graph: twoNodeSpec });
+    const stage = el.querySelector<HTMLElement>('.rc-gv-stage')!;
+    Object.defineProperty(stage, 'clientWidth', { value: 720, configurable: true });
+    Object.defineProperty(stage, 'clientHeight', { value: 364, configurable: true });
+
+    // 2-node graph fits comfortably centered at <= 1.2x
+    viewer.setGraph(twoNodeSpec);
+    const l2 = viewer.getLayout()!;
+    const v2 = viewer.getViewportTransform();
+    expect(v2.scale).toBeGreaterThanOrEqual(1.0);
+    expect(v2.scale).toBeLessThanOrEqual(1.2);
+    expect(l2.width * v2.scale).toBeLessThanOrEqual(720);
+    expect(l2.height * v2.scale).toBeLessThanOrEqual(364);
+    expect(v2.tx).toBeCloseTo((720 - l2.width * v2.scale) / 2, 1);
+    expect(v2.ty).toBeCloseTo((364 - l2.height * v2.scale) / 2, 1);
+
+    // 3-node linear chain fits completely centered without clipping the rightmost node
+    viewer.setGraph(threeNodeSpec);
+    const l3 = viewer.getLayout()!;
+    const v3 = viewer.getViewportTransform();
+    expect(v3.scale).toBeGreaterThanOrEqual(0.88);
+    expect(v3.scale).toBeLessThanOrEqual(1.2);
+    expect(l3.width * v3.scale).toBeLessThanOrEqual(720);
+    expect(v3.tx).toBeCloseTo((720 - l3.width * v3.scale) / 2, 1);
+    expect(v3.ty).toBeCloseTo((364 - l3.height * v3.scale) / 2, 1);
+
+    viewer.destroy();
+  });
+
+  it('opens wide docs graphs ~1.44x+ larger with tight left-aligned entry view and clean FIT reset', () => {
+    const ch05 = findGraphSample('go2_ch05_obstacle_avoidance')!;
+    const ch06 = findGraphSample('go2_ch06_patrol_and_follow')!;
+    const realsense = findGraphSample('realsense_rgbd_imu')!;
+
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const viewer = new RibcageGraphViewer(el, { graph: ch05.spec });
+    const stage = el.querySelector<HTMLElement>('.rc-gv-stage')!;
+    Object.defineProperty(stage, 'clientWidth', { value: 720, configurable: true });
+    Object.defineProperty(stage, 'clientHeight', { value: 364, configurable: true });
+
+    // 1. go2_ch05_obstacle_avoidance at 720x364 docs stage
+    viewer.setGraph(ch05.spec);
+    const ch05Layout = viewer.getLayout()!;
+    const ch05Initial = viewer.getViewportTransform();
+    expect(ch05Initial.scale).toBeGreaterThanOrEqual(0.88);
+    expect(ch05Initial.scale).toBeLessThanOrEqual(1.05);
+    // Wider than 720px at readable scale -> left-aligned to tight 6px pad
+    expect(ch05Layout.width * ch05Initial.scale).toBeGreaterThan(720);
+    expect(ch05Initial.tx).toBe(6);
+
+    // Explicit FIT fits entire graph tightly inside 720x364 centered
+    viewer.fitToView();
+    const ch05Fit = viewer.getViewportTransform();
+    expect(ch05Initial.scale / ch05Fit.scale).toBeGreaterThanOrEqual(1.4);
+    expect(ch05Layout.width * ch05Fit.scale).toBeLessThanOrEqual(720 - 12 + 0.5);
+    expect(ch05Layout.height * ch05Fit.scale).toBeLessThanOrEqual(364 - 12 + 0.5);
+    expect(ch05Fit.tx).toBeCloseTo((720 - ch05Layout.width * ch05Fit.scale) / 2, 1);
+
+    // 2. realsense_rgbd_imu at 720x364 docs stage
+    viewer.setGraph(realsense.spec);
+    const rsInitial = viewer.getViewportTransform();
+    const rsLayout = viewer.getLayout()!;
+    expect(rsInitial.scale).toBeGreaterThanOrEqual(0.85);
+    expect(rsInitial.scale).toBeLessThanOrEqual(1.05);
+    expect(rsInitial.tx).toBe(6);
+    if (rsLayout.height * rsInitial.scale <= 364) {
+      expect(rsInitial.ty).toBeCloseTo((364 - rsLayout.height * rsInitial.scale) / 2, 1);
+    } else {
+      expect(rsInitial.ty).toBe(6);
+    }
+
+    // 3. go2_ch06_patrol_and_follow (11-node wide graph) at 720x364 docs stage
+    viewer.setGraph(ch06.spec);
+    const ch06Initial = viewer.getViewportTransform();
+    expect(ch06Initial.scale).toBeGreaterThanOrEqual(0.85);
+    expect(ch06Initial.scale).toBeLessThanOrEqual(1.05);
+    expect(ch06Initial.tx).toBe(6);
+    expect(ch06Initial.ty).toBe(6);
+
+    viewer.fitToView();
+    const ch06Fit = viewer.getViewportTransform();
+    expect(ch06Fit.scale).toBeLessThan(ch06Initial.scale);
+    expect(viewer.getLayout()!.width * ch06Fit.scale).toBeLessThanOrEqual(720 - 12 + 0.5);
+
+    // 4. Desktop Studio viewport (1060x760): ch05 fits completely centered near ~1.0x;
+    //    ch06 opens at readable scale left-aligned and vertically centered
+    Object.defineProperty(stage, 'clientWidth', { value: 1060, configurable: true });
+    Object.defineProperty(stage, 'clientHeight', { value: 760, configurable: true });
+
+    viewer.setGraph(ch05.spec);
+    const ch05Desk = viewer.getViewportTransform();
+    const ch05DeskLayout = viewer.getLayout()!;
+    expect(ch05Desk.scale).toBeGreaterThanOrEqual(0.9);
+    expect(ch05DeskLayout.width * ch05Desk.scale).toBeLessThanOrEqual(1060);
+    expect(ch05Desk.tx).toBeCloseTo((1060 - ch05DeskLayout.width * ch05Desk.scale) / 2, 1);
+
+    viewer.setGraph(ch06.spec);
+    const ch06Desk = viewer.getViewportTransform();
+    const ch06DeskLayout = viewer.getLayout()!;
+    expect(ch06Desk.scale).toBeGreaterThanOrEqual(0.85);
+    expect(ch06Desk.scale).toBeLessThanOrEqual(1.05);
+    expect(ch06Desk.tx).toBe(6);
+    expect(ch06DeskLayout.height * ch06Desk.scale).toBeLessThanOrEqual(760);
+    expect(ch06Desk.ty).toBeCloseTo((760 - ch06DeskLayout.height * ch06Desk.scale) / 2, 1);
+
+    // 5. Compact mode uses 4px minimal viewport pad
+    const compactEl = document.createElement('div');
+    document.body.appendChild(compactEl);
+    const compactViewer = new RibcageGraphViewer(compactEl, { graph: ch06.spec, compact: true });
+    const compactStage = compactEl.querySelector<HTMLElement>('.rc-gv-stage')!;
+    Object.defineProperty(compactStage, 'clientWidth', { value: 720, configurable: true });
+    Object.defineProperty(compactStage, 'clientHeight', { value: 324, configurable: true });
+    compactViewer.fitInitialView();
+    expect(compactViewer.getViewportTransform().tx).toBe(4);
+    expect(compactViewer.getViewportTransform().ty).toBe(4);
+
+    // 6. Toggling TF preserves manual zoom when user adjusted, or updates default viewport otherwise
+    viewer.setGraph(makeGo2GraphSpec());
+    viewer.zoomBy(1.2);
+    const manualScale = viewer.getViewportTransform().scale;
+    viewer.setShowTf(false);
+    expect(viewer.getViewportTransform().scale).toBeCloseTo(manualScale, 4);
+
+    // Direction toggle resets to readable default view
+    viewer.setDirection('TB');
+    expect(viewer.getViewportTransform().scale).toBeGreaterThanOrEqual(0.85);
+
+    compactViewer.destroy();
+    viewer.destroy();
   });
 });

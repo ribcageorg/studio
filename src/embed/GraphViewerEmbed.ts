@@ -30,6 +30,17 @@ import {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let nextViewerInstanceId = 1;
 
+/** Default initial zoom boost (~2x '+' clicks: 1.2 * 1.2 = 1.44x) over tight fit-to-view. */
+const DEFAULT_INITIAL_ZOOM_BOOST = 1.44;
+/** If the full graph already fits at or above this scale, keep it centered without cropping. */
+const DEFAULT_ALREADY_READABLE_FIT_SCALE = 0.88;
+/** Minimum comfortable reading scale for wide/tall graphs on initial load. */
+const DEFAULT_MIN_READABLE_SCALE = 0.85;
+/** Upper cap when boosting wide/tall graphs so node typography stays near crisp native scale. */
+const DEFAULT_BOOST_MAX_SCALE = 1.05;
+/** Upper cap for small graphs and explicit FIT so 2-3 node diagrams stay crisp, not bloated. */
+const MAX_AUTO_FIT_SCALE = 1.2;
+
 export type GraphThemePreference = ThemeMode | 'auto';
 
 export interface RibcageGraphViewerOptions {
@@ -174,7 +185,7 @@ export class RibcageGraphViewer {
   private scale = 1;
   private tx = 0;
   private ty = 0;
-  private userAdjustedViewport = false;
+  private viewportMode: 'default' | 'fit' | 'manual' = 'default';
   private dragging = false;
   private dragMoved = false;
   private dragPointerId: number | null = null;
@@ -435,8 +446,12 @@ export class RibcageGraphViewer {
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
-        if (!this.destroyed && this.layout && !this.userAdjustedViewport) {
-          this.fitToView();
+        if (!this.destroyed && this.layout) {
+          if (this.viewportMode === 'default') {
+            this.fitInitialView();
+          } else if (this.viewportMode === 'fit') {
+            this.fitToView();
+          }
         }
       });
       this.resizeObserver.observe(this.stageEl);
@@ -461,7 +476,7 @@ export class RibcageGraphViewer {
     const dy = ev.clientY - this.dragStartY;
     if (!this.dragMoved && Math.hypot(dx, dy) < 4) return;
     this.dragMoved = true;
-    this.userAdjustedViewport = true;
+    this.viewportMode = 'manual';
     this.stageEl.classList.add('is-dragging');
     this.tx = this.dragOriginTx + dx;
     this.ty = this.dragOriginTy + dy;
@@ -683,22 +698,71 @@ export class RibcageGraphViewer {
     this.tx = cx - (cx - this.tx) * ratio;
     this.ty = cy - (cy - this.ty) * ratio;
     this.scale = nextScale;
-    this.userAdjustedViewport = true;
+    this.viewportMode = 'manual';
+    this.applyViewportTransform();
+  }
+
+  private getViewportPad(): number {
+    return this.compact ? 4 : 6;
+  }
+
+  private getStageSize(): { vw: number; vh: number } {
+    return {
+      vw: this.stageEl.clientWidth || 720,
+      vh: this.stageEl.clientHeight || 420,
+    };
+  }
+
+  /**
+   * Applies the default readable initial viewport: boosts wide/tall graphs (~1.44x over tight fit,
+   * equivalent to 2x '+' clicks) into a crisp reading scale with minimal outer margins, while
+   * keeping small graphs centered without overshooting or clipping.
+   */
+  public fitInitialView(): void {
+    if (!this.layout) return;
+    const { vw, vh } = this.getStageSize();
+    const pad = this.getViewportPad();
+    const availW = Math.max(80, vw - pad * 2);
+    const availH = Math.max(80, vh - pad * 2);
+    const fitW = availW / this.layout.width;
+    const fitH = availH / this.layout.height;
+    const fitScale = Math.min(fitW, fitH);
+
+    if (fitScale >= DEFAULT_ALREADY_READABLE_FIT_SCALE) {
+      this.scale = Math.max(0.25, Math.min(MAX_AUTO_FIT_SCALE, fitScale));
+    } else {
+      const crossFit = this.layout.direction === 'LR' ? fitH : fitW;
+      const readableFloor =
+        vw >= 360
+          ? DEFAULT_MIN_READABLE_SCALE
+          : Math.min(DEFAULT_MIN_READABLE_SCALE, availW / 380);
+      const boosted = Math.max(
+        fitScale * DEFAULT_INITIAL_ZOOM_BOOST,
+        Math.min(crossFit, 0.95),
+        readableFloor,
+      );
+      this.scale = Math.max(0.25, Math.min(DEFAULT_BOOST_MAX_SCALE, boosted));
+    }
+
+    const scaledW = this.layout.width * this.scale;
+    const scaledH = this.layout.height * this.scale;
+    this.tx = scaledW <= vw ? (vw - scaledW) / 2 : pad;
+    this.ty = scaledH <= vh ? (vh - scaledH) / 2 : pad;
+    this.viewportMode = 'default';
     this.applyViewportTransform();
   }
 
   public fitToView(): void {
     if (!this.layout) return;
-    const vw = this.stageEl.clientWidth || 720;
-    const vh = this.stageEl.clientHeight || 420;
-    const pad = this.compact ? 16 : 24;
+    const { vw, vh } = this.getStageSize();
+    const pad = this.getViewportPad();
     const availW = Math.max(80, vw - pad * 2);
     const availH = Math.max(80, vh - pad * 2);
     const fitScale = Math.min(availW / this.layout.width, availH / this.layout.height);
-    this.scale = Math.max(0.25, Math.min(1.25, fitScale));
+    this.scale = Math.max(0.2, Math.min(MAX_AUTO_FIT_SCALE, fitScale));
     this.tx = (vw - this.layout.width * this.scale) / 2;
     this.ty = (vh - this.layout.height * this.scale) / 2;
-    this.userAdjustedViewport = false;
+    this.viewportMode = 'fit';
     this.applyViewportTransform();
   }
 
@@ -747,7 +811,9 @@ export class RibcageGraphViewer {
     });
     this.updateHeaderChrome();
     this.renderSvg(this.layout);
-    if (resetFit) {
+    if (resetFit || this.viewportMode === 'default') {
+      this.fitInitialView();
+    } else if (this.viewportMode === 'fit') {
       this.fitToView();
     } else {
       this.applyViewportTransform();

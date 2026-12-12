@@ -623,4 +623,65 @@ describe('GraphSpec v1 parser, schema formatter & layered-DAG layout', () => {
     expect(lr1.nodesById.go2!.x).toBeLessThan(lr1.nodesById.go2_actuators!.x);
     expect(tb1.nodesById.go2!.y).toBeLessThan(tb1.nodesById.go2_actuators!.y);
   });
+
+  it('hugs content with tight outer margins and non-negative coordinates in normal and compact modes', () => {
+    const parsed = parseGraphSpecJson(makeGo2GraphSpec());
+
+    for (const compact of [false, true]) {
+      const expectedPad = compact ? 6 : 8;
+      for (const direction of ['LR', 'TB'] as const) {
+        const layout = layoutGraph(parsed, { direction, compact, includeTfEdges: true });
+        assertValidNonOverlappingLayout(layout);
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (const ln of layout.nodes) {
+          expect(ln.x).toBeGreaterThanOrEqual(expectedPad);
+          expect(ln.y).toBeGreaterThanOrEqual(expectedPad);
+          expect(ln.x + ln.width).toBeLessThanOrEqual(layout.width - expectedPad + 1);
+          expect(ln.y + ln.height).toBeLessThanOrEqual(layout.height - expectedPad + 1);
+          minX = Math.min(minX, ln.x);
+          minY = Math.min(minY, ln.y);
+          maxX = Math.max(maxX, ln.x + ln.width);
+          maxY = Math.max(maxY, ln.y + ln.height);
+        }
+        for (const lg of layout.groups) {
+          expect(lg.x).toBeGreaterThanOrEqual(expectedPad);
+          expect(lg.y).toBeGreaterThanOrEqual(expectedPad);
+          expect(lg.x + lg.width).toBeLessThanOrEqual(layout.width - expectedPad + 1);
+          expect(lg.y + lg.height).toBeLessThanOrEqual(layout.height - expectedPad + 1);
+          minX = Math.min(minX, lg.x);
+          minY = Math.min(minY, lg.y);
+          maxX = Math.max(maxX, lg.x + lg.width);
+          maxY = Math.max(maxY, lg.y + lg.height);
+        }
+        for (const le of layout.edges) {
+          expect(le.labelPoint.x).toBeGreaterThan(0);
+          expect(le.labelPoint.y).toBeGreaterThan(0);
+          expect(le.labelPoint.x).toBeLessThan(layout.width);
+          expect(le.labelPoint.y).toBeLessThan(layout.height);
+          const hasBadge = le.edge.kind === 'tf' || le.edge.kind === 'sampled';
+          const mx = hasBadge || le.isBackEdge ? 28 : 6;
+          const my = hasBadge || le.isBackEdge ? 16 : 6;
+          minX = Math.min(minX, le.labelPoint.x - mx);
+          minY = Math.min(minY, le.labelPoint.y - my);
+          maxX = Math.max(maxX, le.labelPoint.x + mx);
+          maxY = Math.max(maxY, le.labelPoint.y + my);
+        }
+
+        // Normalized outer margin hugs the full bounding box tightly (no ~32-66px dead bands)
+        expect(minX).toBeGreaterThanOrEqual(expectedPad);
+        expect(minX).toBeLessThanOrEqual(expectedPad + 1);
+        expect(minY).toBeGreaterThanOrEqual(expectedPad);
+        expect(minY).toBeLessThanOrEqual(expectedPad + 1);
+        expect(layout.width - maxX).toBeGreaterThanOrEqual(expectedPad);
+        expect(layout.width - maxX).toBeLessThanOrEqual(expectedPad + 1);
+        expect(layout.height - maxY).toBeGreaterThanOrEqual(expectedPad);
+        expect(layout.height - maxY).toBeLessThanOrEqual(expectedPad + 1);
+      }
+    }
+  });
 });

@@ -798,7 +798,7 @@ export class GraphWorkspace {
 
   public onShown(): void {
     if (this.destroyed) return;
-    this.viewer.fitToView();
+    this.viewer.fitInitialView();
   }
 
   public handleEscape(): boolean {
