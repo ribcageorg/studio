@@ -343,6 +343,47 @@ function parseBase(raw: unknown, path: string, rootLink: string): RigBase {
       const mjcfPath = parseNonEmptyString(raw.path, `${path}.path`);
       return { kind: 'mjcf', path: mjcfPath };
     }
+    case 'fiducial': {
+      const allowedKeys = new Set([
+        'kind',
+        'family',
+        'tag_id',
+        'size_m',
+        'thickness_m',
+        'quiet_zone_cells',
+      ]);
+      for (const k of Object.keys(raw)) {
+        if (!allowedKeys.has(k)) {
+          throw new RigSpecError(`${path}: unexpected key "${k}" on fiducial base`);
+        }
+      }
+      const family = parseNonEmptyString(raw.family, `${path}.family`);
+      const tagId = parseFiniteNumber(raw.tag_id, `${path}.tag_id`);
+      if (!Number.isInteger(tagId) || tagId < 0) {
+        throw new RigSpecError(`${path}.tag_id must be a non-negative integer`);
+      }
+      const sizeM = parsePositiveNumber(raw.size_m, `${path}.size_m`);
+      const thicknessM =
+        raw.thickness_m !== undefined
+          ? parsePositiveNumber(raw.thickness_m, `${path}.thickness_m`)
+          : undefined;
+      let quietZoneCells: number | undefined;
+      if (raw.quiet_zone_cells !== undefined) {
+        const qz = parseFiniteNumber(raw.quiet_zone_cells, `${path}.quiet_zone_cells`);
+        if (!Number.isInteger(qz) || qz < 0) {
+          throw new RigSpecError(`${path}.quiet_zone_cells must be a non-negative integer`);
+        }
+        quietZoneCells = qz;
+      }
+      return {
+        kind: 'fiducial',
+        family,
+        tag_id: tagId,
+        size_m: sizeM,
+        ...(thicknessM !== undefined ? { thickness_m: thicknessM } : {}),
+        ...(quietZoneCells !== undefined ? { quiet_zone_cells: quietZoneCells } : {}),
+      };
+    }
     case 'primitives': {
       if (!Array.isArray(raw.bodies)) {
         throw new RigSpecError(`${path}.bodies must be an array`);
@@ -697,7 +738,7 @@ function parseMountHints(raw: unknown, path: string): MountHintSpec[] | undefine
   });
 }
 
-function parseFiducialSpec(raw: unknown, path: string): FiducialSpec | undefined {
+function parseLegacyFiducialSpec(raw: unknown, path: string): FiducialSpec | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be an object or null`);
@@ -708,10 +749,24 @@ function parseFiducialSpec(raw: unknown, path: string): FiducialSpec | undefined
     throw new RigSpecError(`${path}.tag_id must be a non-negative integer`);
   }
   const sizeM = parsePositiveNumber(raw.size_m, `${path}.size_m`);
+  const thicknessM =
+    raw.thickness_m !== undefined
+      ? parsePositiveNumber(raw.thickness_m, `${path}.thickness_m`)
+      : undefined;
+  let quietZoneCells: number | undefined;
+  if (raw.quiet_zone_cells !== undefined) {
+    const qz = parseFiniteNumber(raw.quiet_zone_cells, `${path}.quiet_zone_cells`);
+    if (!Number.isInteger(qz) || qz < 0) {
+      throw new RigSpecError(`${path}.quiet_zone_cells must be a non-negative integer`);
+    }
+    quietZoneCells = qz;
+  }
   return {
     family,
     tag_id: tagId,
     size_m: sizeM,
+    ...(thicknessM !== undefined ? { thickness_m: thicknessM } : {}),
+    ...(quietZoneCells !== undefined ? { quiet_zone_cells: quietZoneCells } : {}),
   };
 }
 
@@ -767,8 +822,31 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
   }
 
   const bounds = parseRigBounds(raw.bounds, `${path}.bounds`);
-  const assets = parseAssets(raw.assets, `${path}.assets`, baseUrl);
-  const fiducial = parseFiducialSpec(raw.fiducial, `${path}.fiducial`);
+  const parsedAssets = parseAssets(raw.assets, `${path}.assets`, baseUrl);
+  const legacyFiducial = parseLegacyFiducialSpec(raw.fiducial, `${path}.fiducial`);
+  if (base.kind === 'fiducial' && parsedAssets !== undefined) {
+    throw new RigSpecError(
+      `${path}.assets: fiducial rigs must stay strictly declarative and must not include baked viewer assets`,
+    );
+  }
+  const normalizedBase: RigBase =
+    base.kind === 'fiducial'
+      ? base
+      : legacyFiducial
+        ? {
+            kind: 'fiducial',
+            family: legacyFiducial.family,
+            tag_id: legacyFiducial.tag_id,
+            size_m: legacyFiducial.size_m,
+            ...(legacyFiducial.thickness_m !== undefined
+              ? { thickness_m: legacyFiducial.thickness_m }
+              : {}),
+            ...(legacyFiducial.quiet_zone_cells !== undefined
+              ? { quiet_zone_cells: legacyFiducial.quiet_zone_cells }
+              : {}),
+          }
+        : base;
+  const assets = normalizedBase.kind === 'fiducial' ? undefined : parsedAssets;
   const python_attr =
     raw.python_attr !== undefined && raw.python_attr !== null
       ? parseNonEmptyString(raw.python_attr, `${path}.python_attr`)
@@ -777,7 +855,9 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
   const category =
     raw.category !== undefined && raw.category !== null
       ? parseNonEmptyString(raw.category, `${path}.category`)
-      : undefined;
+      : normalizedBase.kind === 'fiducial'
+        ? 'fiducial'
+        : undefined;
   const default_name =
     raw.default_name !== undefined && raw.default_name !== null
       ? parseNonEmptyString(raw.default_name, `${path}.default_name`)
@@ -805,7 +885,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     schema_version: 'rig.spec.v1',
     name,
     root_link,
-    base,
+    base: normalizedBase,
     frames,
     mounts,
     ...(contract ? { contract } : {}),
@@ -814,7 +894,6 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     ...(pose ? { pose } : {}),
     ...(bounds ? { bounds } : {}),
     ...(assets ? { assets } : {}),
-    ...(fiducial ? { fiducial } : {}),
     ...(python_attr ? { python_attr } : {}),
     ...(urdf_source ? { urdf_source } : {}),
     ...(category ? { category } : {}),
@@ -1024,11 +1103,27 @@ function cleanExportVec3(v: Vec3): Vec3 {
  * Restores original relative `assets.glb` paths where known and strips incomplete asset stubs.
  */
 export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
+  const exportedBase: RigBase =
+    spec.base.kind === 'fiducial'
+      ? {
+          kind: 'fiducial',
+          family: spec.base.family,
+          tag_id: Math.trunc(spec.base.tag_id),
+          size_m: cleanExportNum(spec.base.size_m),
+          ...(spec.base.thickness_m !== undefined
+            ? { thickness_m: cleanExportNum(spec.base.thickness_m) }
+            : {}),
+          ...(spec.base.quiet_zone_cells !== undefined
+            ? { quiet_zone_cells: Math.trunc(spec.base.quiet_zone_cells) }
+            : {}),
+        }
+      : structuredClone(spec.base);
+
   const exported: RigSpec = {
     schema_version: 'rig.spec.v1',
     name: spec.name,
     root_link: spec.root_link,
-    base: structuredClone(spec.base),
+    base: exportedBase,
     frames: spec.frames.map((f) => ({
       name: f.name,
       parent: f.parent,
@@ -1055,7 +1150,7 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
   if (spec.bounds !== undefined) {
     exported.bounds = spec.bounds ? structuredClone(spec.bounds) : null;
   }
-  if (spec.assets) {
+  if (spec.assets && spec.base.kind !== 'fiducial') {
     const rawGlb =
       (spec.assets.glb ? resolvedAssetToOriginalPath.get(spec.assets.glb) : undefined) ??
       spec.assets.glb;
@@ -1113,13 +1208,6 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
         exported.assets = nextAssets;
       }
     }
-  }
-  if (spec.fiducial) {
-    exported.fiducial = {
-      family: spec.fiducial.family,
-      tag_id: Math.trunc(spec.fiducial.tag_id),
-      size_m: cleanExportNum(spec.fiducial.size_m),
-    };
   }
   if (spec.python_attr) {
     exported.python_attr = spec.python_attr;

@@ -86,7 +86,7 @@ export function specNeedsRemoteUrdfHydration(spec: RigSpec): boolean {
     return false;
   }
 
-  if (spec.base.kind === 'primitives') {
+  if (spec.base.kind === 'primitives' || spec.base.kind === 'fiducial') {
     return false;
   }
 

@@ -6,6 +6,8 @@ import { TAG36H11_BIT_X, TAG36H11_BIT_Y, TAG36H11_CODES } from './tag36h11Data';
 export const TAG36H11_FAMILY = 'tag36h11';
 export const DEFAULT_FIDUCIAL_FAMILY = TAG36H11_FAMILY;
 export const DEFAULT_FIDUCIAL_SIZE_M = 0.12;
+export const DEFAULT_FIDUCIAL_THICKNESS_M = 0.004;
+export const DEFAULT_FIDUCIAL_QUIET_ZONE_CELLS = 1;
 export const MIN_FIDUCIAL_SIZE_M = 0.01;
 export const MAX_FIDUCIAL_SIZE_M = 2.0;
 
@@ -48,7 +50,10 @@ export interface FiducialFamilyDef {
   /** Clamp and round a numeric input to a valid integer tag ID for this family. */
   clampTagId(tagId: number): number;
   /** Generate the bit-accurate binary grid (`0` = black, `255` = white). */
-  generateGrid(tagId: number, options?: { includeQuietZone?: boolean }): FiducialGrid;
+  generateGrid(
+    tagId: number,
+    options?: { includeQuietZone?: boolean; quietZoneCells?: number },
+  ): FiducialGrid;
 }
 
 export interface FiducialPlaqueDimensions {
@@ -166,6 +171,84 @@ export function matchFiducialFacePreset(
   return null;
 }
 
+type Mat3 = [
+  [number, number, number],
+  [number, number, number],
+  [number, number, number],
+];
+
+function rpyDegToRotMat(rollDeg: number, pitchDeg: number, yawDeg: number): Mat3 {
+  const r = (rollDeg * Math.PI) / 180;
+  const p = (pitchDeg * Math.PI) / 180;
+  const y = (yawDeg * Math.PI) / 180;
+  const cr = Math.cos(r);
+  const sr = Math.sin(r);
+  const cp = Math.cos(p);
+  const sp = Math.sin(p);
+  const cy = Math.cos(y);
+  const sy = Math.sin(y);
+  return [
+    [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+    [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+    [-sp, cp * sr, cp * cr],
+  ];
+}
+
+const FACING_ORDER: readonly FiducialFacePresetId[] = [
+  'front',
+  'rear',
+  'left',
+  'right',
+  'top',
+  'bottom',
+];
+
+const FACING_ROT_MATS: ReadonlyArray<{ side: FiducialFacePresetId; mat: Mat3 }> = FACING_ORDER.map(
+  (side) => {
+    const preset = getFiducialFacePreset(side);
+    return {
+      side,
+      mat: rpyDegToRotMat(preset.rpy_deg[0], preset.rpy_deg[1], preset.rpy_deg[2]),
+    };
+  },
+);
+
+/**
+ * Matches an arbitrary ROS `rpy_deg` orientation against `ribcage`'s `Fiducial.facing(side, ..., roll_deg=...)`
+ * by checking alignment of local `+Z` outward normal with each cardinal robot face and extracting
+ * any in-plane rotation `rollDeg` around local `+Z`. Mirrors `ribcage.v1.apriltag.match_fiducial_facing`.
+ */
+export function matchFiducialFacing(
+  rpyDeg: Readonly<Vec3>,
+  tol = 1e-3,
+): { side: FiducialFacePresetId; rollDeg: number } | null {
+  const rot = rpyDegToRotMat(rpyDeg[0] ?? 0, rpyDeg[1] ?? 0, rpyDeg[2] ?? 0);
+  const zx = rot[0][2];
+  const zy = rot[1][2];
+  const zz = rot[2][2];
+
+  for (const { side, mat } of FACING_ROT_MATS) {
+    const dot = zx * mat[0][2] + zy * mat[1][2] + zz * mat[2][2];
+    if (dot >= 1.0 - tol) {
+      // rel = base_rot.T @ rot; we only need rel[0][0] and rel[1][0]
+      const rel00 =
+        mat[0][0] * rot[0][0] + mat[1][0] * rot[1][0] + mat[2][0] * rot[2][0];
+      const rel10 =
+        mat[0][1] * rot[0][0] + mat[1][1] * rot[1][0] + mat[2][1] * rot[2][0];
+      let rollDeg = (Math.atan2(rel10, rel00) * 180) / Math.PI;
+      if (Math.abs(rollDeg) < 1e-3) {
+        rollDeg = 0;
+      } else if (Math.abs(Math.abs(rollDeg) - 180) < 1e-3) {
+        rollDeg = 180;
+      } else {
+        rollDeg = Math.round(rollDeg * 1e4) / 1e4;
+      }
+      return { side, rollDeg };
+    }
+  }
+  return null;
+}
+
 const TAG36H11_BORDER_CELLS = 8;
 const TAG36H11_QUIET_ZONE_CELLS = 1;
 const TAG36H11_TOTAL_CELLS = TAG36H11_BORDER_CELLS + 2 * TAG36H11_QUIET_ZONE_CELLS;
@@ -194,46 +277,40 @@ function clampTag36h11Id(tagId: number): number {
  */
 export function generateTag36h11Grid(
   tagId: number,
-  options?: { includeQuietZone?: boolean },
+  options?: { includeQuietZone?: boolean; quietZoneCells?: number },
 ): FiducialGrid {
   const tid = validateTag36h11Id(tagId);
   const includeQuietZone = options?.includeQuietZone ?? true;
+  const qz = includeQuietZone
+    ? Math.max(0, Math.trunc(options?.quietZoneCells ?? TAG36H11_QUIET_ZONE_CELLS))
+    : 0;
   const code = TAG36H11_CODES[tid]!;
 
-  const total = TAG36H11_TOTAL_CELLS;
+  const total = TAG36H11_BORDER_CELLS + 2 * qz;
   const full = new Uint8Array(total * total);
 
-  // 1-cell outer white quiet zone
-  for (let i = 0; i < total; i++) {
-    full[i] = 255; // top row (row 0)
-    full[(total - 1) * total + i] = 255; // bottom row (row 9)
-    full[i * total] = 255; // left col (col 0)
-    full[i * total + (total - 1)] = 255; // right col (col 9)
+  // Outer white quiet zone (qz cells on each side)
+  if (qz > 0) {
+    for (let r = 0; r < total; r++) {
+      for (let c = 0; c < total; c++) {
+        if (r < qz || r >= total - qz || c < qz || c >= total - qz) {
+          full[r * total + c] = 255;
+        }
+      }
+    }
   }
 
-  // 6x6 payload placed inside the 8x8 black border (borderStart = 1)
-  const borderStart = TAG36H11_QUIET_ZONE_CELLS;
+  // 6x6 payload placed inside the 8x8 black border (borderStart = qz)
   for (let bitIdx = 0; bitIdx < 36; bitIdx++) {
     const shift = BigInt(35 - bitIdx);
     if (((code >> shift) & 1n) === 1n) {
-      const row = TAG36H11_BIT_Y[bitIdx]! + borderStart;
-      const col = TAG36H11_BIT_X[bitIdx]! + borderStart;
+      const row = TAG36H11_BIT_Y[bitIdx]! + qz;
+      const col = TAG36H11_BIT_X[bitIdx]! + qz;
       full[row * total + col] = 255;
     }
   }
 
-  if (includeQuietZone) {
-    return { width: total, height: total, cells: full };
-  }
-
-  const inner = TAG36H11_BORDER_CELLS;
-  const cropped = new Uint8Array(inner * inner);
-  for (let r = 0; r < inner; r++) {
-    for (let c = 0; c < inner; c++) {
-      cropped[r * inner + c] = full[(r + borderStart) * total + (c + borderStart)]!;
-    }
-  }
-  return { width: inner, height: inner, cells: cropped };
+  return { width: total, height: total, cells: full };
 }
 
 export const TAG36H11_FAMILY_DEF: FiducialFamilyDef = {
@@ -293,22 +370,44 @@ export function normalizeFiducialSpec(raw: Partial<FiducialSpec> | null | undefi
   const sizeM = clampFiducialSizeM(
     typeof raw?.size_m === 'number' ? raw.size_m : DEFAULT_FIDUCIAL_SIZE_M,
   );
+  const thicknessM =
+    typeof raw?.thickness_m === 'number' && Number.isFinite(raw.thickness_m) && raw.thickness_m > 0
+      ? Math.round(raw.thickness_m * 1e6) / 1e6
+      : undefined;
+  const quietZoneCells =
+    typeof raw?.quiet_zone_cells === 'number' &&
+    Number.isInteger(raw.quiet_zone_cells) &&
+    raw.quiet_zone_cells >= 0
+      ? raw.quiet_zone_cells
+      : undefined;
   return {
     family: familyDef.id,
     tag_id: tagId,
     size_m: sizeM,
+    ...(thicknessM !== undefined ? { thickness_m: thicknessM } : {}),
+    ...(quietZoneCells !== undefined ? { quiet_zone_cells: quietZoneCells } : {}),
   };
 }
 
 export function computeFiducialPlaqueDimensions(
-  spec: Pick<FiducialSpec, 'family' | 'size_m'>,
+  spec: Pick<FiducialSpec, 'family' | 'size_m' | 'thickness_m' | 'quiet_zone_cells'>,
 ): FiducialPlaqueDimensions {
   const familyDef = getFiducialFamily(spec.family) ?? TAG36H11_FAMILY_DEF;
   const borderSizeM =
     Number.isFinite(spec.size_m) && spec.size_m > 0 ? spec.size_m : DEFAULT_FIDUCIAL_SIZE_M;
+  const qz =
+    typeof spec.quiet_zone_cells === 'number' &&
+    Number.isInteger(spec.quiet_zone_cells) &&
+    spec.quiet_zone_cells >= 0
+      ? spec.quiet_zone_cells
+      : familyDef.quietZoneCells;
+  const totalCells = familyDef.borderCells + 2 * qz;
   const cellSizeM = borderSizeM / familyDef.borderCells;
-  const totalSizeM = borderSizeM * (familyDef.totalCells / familyDef.borderCells);
-  const backingThicknessM = Math.max(0.002, Math.min(0.006, borderSizeM * 0.03));
+  const totalSizeM = borderSizeM * (totalCells / familyDef.borderCells);
+  const backingThicknessM =
+    typeof spec.thickness_m === 'number' && Number.isFinite(spec.thickness_m) && spec.thickness_m > 0
+      ? spec.thickness_m
+      : Math.max(0.002, Math.min(0.006, borderSizeM * 0.03));
   return {
     borderSizeM,
     cellSizeM,
@@ -335,22 +434,35 @@ export function fiducialBorderCornerPoints3d(sizeM: number): [Vec3, Vec3, Vec3, 
 }
 
 export function generateFiducialGrid(
-  spec: Pick<FiducialSpec, 'family' | 'tag_id'>,
-  options?: { includeQuietZone?: boolean },
+  spec: Pick<FiducialSpec, 'family' | 'tag_id' | 'quiet_zone_cells'>,
+  options?: { includeQuietZone?: boolean; quietZoneCells?: number },
 ): FiducialGrid {
   const familyDef = getFiducialFamily(spec.family);
   if (!familyDef) {
     throw new Error(`Unsupported fiducial family "${spec.family}"`);
   }
-  return familyDef.generateGrid(spec.tag_id, options);
+  const effectiveOptions =
+    options?.quietZoneCells !== undefined || spec.quiet_zone_cells === undefined
+      ? options
+      : { ...options, quietZoneCells: spec.quiet_zone_cells };
+  return familyDef.generateGrid(spec.tag_id, effectiveOptions);
 }
 
 export function getFiducialSpec(spec: RigSpec | null | undefined): FiducialSpec | null {
-  return spec?.fiducial ? { ...spec.fiducial } : null;
+  if (!spec || spec.base.kind !== 'fiducial') return null;
+  return {
+    family: spec.base.family,
+    tag_id: spec.base.tag_id,
+    size_m: spec.base.size_m,
+    ...(spec.base.thickness_m !== undefined ? { thickness_m: spec.base.thickness_m } : {}),
+    ...(spec.base.quiet_zone_cells !== undefined
+      ? { quiet_zone_cells: spec.base.quiet_zone_cells }
+      : {}),
+  };
 }
 
 export function isFiducialRigSpec(spec: RigSpec | null | undefined): boolean {
-  return Boolean(spec?.fiducial);
+  return spec?.base.kind === 'fiducial';
 }
 
 /**
@@ -364,8 +476,8 @@ export function collectUsedFiducialTagIds(
   const used = new Set<number>();
   if (!root) return used;
   const visit = (rig: RigSpec) => {
-    if (rig.fiducial && rig.fiducial.family === family) {
-      used.add(rig.fiducial.tag_id);
+    if (rig.base.kind === 'fiducial' && rig.base.family === family) {
+      used.add(rig.base.tag_id);
     }
     for (const mount of rig.mounts) {
       visit(mount.rig);
@@ -397,12 +509,18 @@ export function createFiducialRigSpec(options?: {
   family?: string;
   tag_id?: number;
   size_m?: number;
+  thickness_m?: number;
+  quiet_zone_cells?: number;
   name?: string;
 }): RigSpec {
   const fiducial = normalizeFiducialSpec({
     family: options?.family ?? DEFAULT_FIDUCIAL_FAMILY,
     tag_id: options?.tag_id ?? 0,
     size_m: options?.size_m ?? DEFAULT_FIDUCIAL_SIZE_M,
+    ...(options?.thickness_m !== undefined ? { thickness_m: options.thickness_m } : {}),
+    ...(options?.quiet_zone_cells !== undefined
+      ? { quiet_zone_cells: options.quiet_zone_cells }
+      : {}),
   });
   const familyDef = getFiducialFamily(fiducial.family) ?? TAG36H11_FAMILY_DEF;
   const defaultName = `${familyDef.defaultMountPrefix}_${fiducial.tag_id}`;
@@ -414,9 +532,14 @@ export function createFiducialRigSpec(options?: {
     name,
     root_link: rootLink,
     base: {
-      kind: 'primitives',
-      links: [rootLink],
-      bodies: [],
+      kind: 'fiducial',
+      family: fiducial.family,
+      tag_id: fiducial.tag_id,
+      size_m: fiducial.size_m,
+      ...(fiducial.thickness_m !== undefined ? { thickness_m: fiducial.thickness_m } : {}),
+      ...(fiducial.quiet_zone_cells !== undefined
+        ? { quiet_zone_cells: fiducial.quiet_zone_cells }
+        : {}),
     },
     frames: [],
     mounts: [],
@@ -424,6 +547,5 @@ export function createFiducialRigSpec(options?: {
     category: 'fiducial',
     default_name: defaultName,
     default_mount_name: defaultName,
-    fiducial,
   };
 }

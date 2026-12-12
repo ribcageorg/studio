@@ -94,6 +94,14 @@ export type RigBase =
       path: string;
     }
   | {
+      kind: 'fiducial';
+      family: string;
+      tag_id: number;
+      size_m: number;
+      thickness_m?: number;
+      quiet_zone_cells?: number;
+    }
+  | {
       kind: 'primitives';
       bodies: PrimitiveBodySpec[];
       links?: string[];
@@ -199,13 +207,15 @@ export interface MountHintSpec {
 }
 
 /**
- * Declarative fiducial marker descriptor stored on a fiducial sub-rig so Studio
- * and Python (`ribcage`) each generate the exact bit-accurate marker from the same spec.
+ * Declarative fiducial marker descriptor stored in `base` (`base.kind === "fiducial"`)
+ * so Studio and Python (`ribcage`) each generate the exact bit-accurate marker from the same spec.
  */
 export interface FiducialSpec {
   family: string;
   tag_id: number;
   size_m: number;
+  thickness_m?: number;
+  quiet_zone_cells?: number;
 }
 
 export interface RigSpec {
@@ -221,7 +231,6 @@ export interface RigSpec {
   pose?: Record<string, number>;
   bounds?: RigBoundsSpec | null;
   assets?: RigAssets | null;
-  fiducial?: FiducialSpec | null;
   python_attr?: string | null;
   urdf_source?: CatalogUrdfSource | null;
   category?: string | null;

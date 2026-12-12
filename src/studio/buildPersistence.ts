@@ -528,7 +528,7 @@ function nodeNeedsRehydration(
     return false;
   }
 
-  if (rig.base.kind === 'primitives') {
+  if (rig.base.kind === 'primitives' || rig.base.kind === 'fiducial') {
     return false;
   }
 

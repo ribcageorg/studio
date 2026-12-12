@@ -495,7 +495,9 @@ describe('rig.spec.v1 loader & validator', () => {
         .map((opt) => opt.properties?.kind?.const)
         .filter((k): k is string => typeof k === 'string'),
     );
-    expect(schemaBaseKinds).toEqual(new Set(['preset', 'catalog', 'urdf', 'mjcf', 'primitives']));
+    expect(schemaBaseKinds).toEqual(
+      new Set(['preset', 'catalog', 'urdf', 'mjcf', 'primitives', 'fiducial']),
+    );
 
     expect(catalogDoc.entries.length).toBeGreaterThanOrEqual(145);
     const seenIds = new Set<string>();

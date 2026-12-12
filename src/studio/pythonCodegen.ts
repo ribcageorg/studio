@@ -1,5 +1,6 @@
 import type { BuiltinMountSpec, DriverSpec, RigMount, RigSpec, Vec3 } from '../spec/types';
 import type { CatalogEntry } from './catalog';
+import { matchFiducialFacing, TAG36H11_FAMILY } from './fiducials';
 
 const ZERO_EPS = 1e-6;
 const RPY_EPS = 1e-4;
@@ -313,6 +314,56 @@ export function formatPythonTransformExpr(
   return exprs.join(' * ');
 }
 
+/**
+ * Formats a fiducial mount transform as `rc.Fiducial.facing(...)` when the orientation
+ * matches a cardinal robot side (with optional in-plane `roll_deg`), or falls back to
+ * `rc.msgs.Transform.from_xyz(...) * rc.msgs.Transform.from_rpy(..., degrees=True)`.
+ * Mirrors `ribcage.v1.rig_spec._format_fiducial_transform_expr`.
+ */
+export function formatFiducialTransformExpr(
+  xyz: Readonly<Vec3>,
+  rpyDeg: Readonly<Vec3>,
+  imports: Set<string>,
+): string | null {
+  const x = cleanFloat(xyz[0] ?? 0);
+  const y = cleanFloat(xyz[1] ?? 0);
+  const z = cleanFloat(xyz[2] ?? 0);
+  const r = Math.abs(Math.round((rpyDeg[0] ?? 0) * 1e4) / 1e4) <= RPY_EPS ? 0 : Math.round((rpyDeg[0] ?? 0) * 1e4) / 1e4;
+  const p = Math.abs(Math.round((rpyDeg[1] ?? 0) * 1e4) / 1e4) <= RPY_EPS ? 0 : Math.round((rpyDeg[1] ?? 0) * 1e4) / 1e4;
+  const yw = Math.abs(Math.round((rpyDeg[2] ?? 0) * 1e4) / 1e4) <= RPY_EPS ? 0 : Math.round((rpyDeg[2] ?? 0) * 1e4) / 1e4;
+
+  const matched = matchFiducialFacing([r, p, yw]);
+  if (matched !== null) {
+    imports.add('import ribcage as rc');
+    const args: string[] = [pyStr(matched.side)];
+    if (x !== 0) args.push(`x=${fmtNum(x)}`);
+    if (y !== 0) args.push(`y=${fmtNum(y)}`);
+    if (z !== 0) args.push(`z=${fmtNum(z)}`);
+    if (matched.rollDeg !== 0) args.push(`roll_deg=${fmtNum(matched.rollDeg)}`);
+    return `rc.Fiducial.facing(${args.join(', ')})`;
+  }
+
+  const parts: string[] = [];
+  if (x !== 0 || y !== 0 || z !== 0) {
+    const xyzArgs: string[] = [];
+    if (x !== 0) xyzArgs.push(`x=${fmtNum(x)}`);
+    if (y !== 0) xyzArgs.push(`y=${fmtNum(y)}`);
+    if (z !== 0) xyzArgs.push(`z=${fmtNum(z)}`);
+    parts.push(`rc.msgs.Transform.from_xyz(${xyzArgs.join(', ')})`);
+  }
+  if (r !== 0 || p !== 0 || yw !== 0) {
+    const rpyArgs: string[] = [];
+    if (r !== 0) rpyArgs.push(`roll=${fmtNum(r)}`);
+    if (p !== 0) rpyArgs.push(`pitch=${fmtNum(p)}`);
+    if (yw !== 0) rpyArgs.push(`yaw=${fmtNum(yw)}`);
+    rpyArgs.push('degrees=True');
+    parts.push(`rc.msgs.Transform.from_rpy(${rpyArgs.join(', ')})`);
+  }
+  if (parts.length === 0) return null;
+  imports.add('import ribcage as rc');
+  return parts.join(' * ');
+}
+
 function sanitizeIdent(raw: string): string {
   let ident = raw.replace(/[^A-Za-z0-9_]/g, '_');
   if (!ident || /^\d/.test(ident)) {
@@ -448,13 +499,35 @@ type CompiledBaseInfo =
       path: string;
     }
   | {
+      kind: 'fiducial';
+      family: string;
+      tagId: number;
+      sizeM: number;
+      thicknessM?: number;
+      quietZoneCells?: number;
+      defaultName: string;
+      parentClass: 'rc.AprilTag' | 'rc.Fiducial';
+      initArgs: string[];
+    }
+  | {
       kind: 'primitives';
-      rigArgs: string[];
+      rigKwargs: string[];
     }
   | {
       kind: 'fallback';
-      rigArgs: string[];
+      rigKwargs: string[];
     };
+
+interface FiducialParamSpec {
+  mountName: string;
+  paramName: string;
+  family: string;
+  tagId: number;
+  sizeM: number;
+  thicknessM?: number;
+  quietZoneCells?: number;
+  defaultExpr: string;
+}
 
 interface CompiledMount {
   mount: RigMount;
@@ -679,9 +752,9 @@ function compileRigNode(
       };
     } else {
       imports.add('import ribcage as rc');
-      const rigArgs = [pyStr(rigName), `root_link=${pyStr(spec.root_link)}`];
-      ctorExpr = `rc.Rig(${rigArgs.join(', ')})`;
-      baseInfo = { kind: 'fallback', rigArgs };
+      const rigKwargs = [`root_link=${pyStr(spec.root_link)}`];
+      ctorExpr = `rc.Rig(${[pyStr(rigName), ...rigKwargs].join(', ')})`;
+      baseInfo = { kind: 'fallback', rigKwargs };
     }
   } else if (catalogPythonAttr) {
     imports.add('import ribcage as rc');
@@ -728,6 +801,38 @@ function compileRigNode(
     const args: string[] = [pyStr(base.path), `name=${pyStr(rigName)}`];
     ctorExpr = `rc.Rig.from_mjcf(${args.join(', ')})`;
     baseInfo = { kind: 'mjcf', path: base.path };
+  } else if (base.kind === 'fiducial') {
+    imports.add('import ribcage as rc');
+    const family = base.family;
+    const tagId = Math.trunc(base.tag_id);
+    const sizeM = base.size_m;
+    const isAprilTag = family === TAG36H11_FAMILY;
+    const parentClass: 'rc.AprilTag' | 'rc.Fiducial' = isAprilTag ? 'rc.AprilTag' : 'rc.Fiducial';
+    const defaultName = isAprilTag ? `apriltag_${tagId}` : `${family}_${tagId}`;
+    const fArgs: string[] = [String(tagId)];
+    if (!isAprilTag) {
+      fArgs.push(`family=${pyStr(family)}`);
+    }
+    fArgs.push(`size_m=${fmtNum(sizeM)}`);
+    if (base.thickness_m !== undefined) {
+      fArgs.push(`thickness_m=${fmtNum(base.thickness_m)}`);
+    }
+    if (base.quiet_zone_cells !== undefined) {
+      fArgs.push(`quiet_zone_cells=${Math.trunc(base.quiet_zone_cells)}`);
+    }
+    const ctorArgs = rigName !== defaultName ? [...fArgs, `name=${pyStr(rigName)}`] : fArgs;
+    ctorExpr = `${parentClass}(${ctorArgs.join(', ')})`;
+    baseInfo = {
+      kind: 'fiducial',
+      family,
+      tagId,
+      sizeM,
+      thicknessM: base.thickness_m,
+      quietZoneCells: base.quiet_zone_cells,
+      defaultName,
+      parentClass,
+      initArgs: fArgs,
+    };
   } else {
     imports.add('import ribcage as rc');
     const bodyExprs: string[] = [];
@@ -805,21 +910,21 @@ function compileRigNode(
       }
     }
 
-    const rigArgs: string[] = [pyStr(rigName)];
+    const rigKwargs: string[] = [];
     const baseLinks = base.links && base.links.length > 0 ? base.links : [spec.root_link];
-    rigArgs.push(`links=${pyTupleStrings(baseLinks)}`);
-    rigArgs.push(`root_link=${pyStr(spec.root_link)}`);
+    rigKwargs.push(`links=${pyTupleStrings(baseLinks)}`);
+    rigKwargs.push(`root_link=${pyStr(spec.root_link)}`);
     if (jointExprs.length > 0) {
-      rigArgs.push(`joints=(${jointExprs.join(', ')},)`);
+      rigKwargs.push(`joints=(${jointExprs.join(', ')},)`);
     }
     if (bodyExprs.length > 0) {
-      rigArgs.push(`bodies=(${bodyExprs.join(', ')},)`);
+      rigKwargs.push(`bodies=(${bodyExprs.join(', ')},)`);
     }
     if (base.mjcf_path) {
-      rigArgs.push(`mjcf=${pyStr(base.mjcf_path)}`);
+      rigKwargs.push(`mjcf=${pyStr(base.mjcf_path)}`);
     }
-    ctorExpr = `rc.Rig(${rigArgs.join(', ')})`;
-    baseInfo = { kind: 'primitives', rigArgs };
+    ctorExpr = `rc.Rig(${[pyStr(rigName), ...rigKwargs].join(', ')})`;
+    baseInfo = { kind: 'primitives', rigKwargs };
   }
 
   let contractCname: string | null = null;
@@ -908,9 +1013,14 @@ function compileRigNode(
     }
 
     const child = compileRigNode(mount.rig, imports, options);
-    const transformExpr = formatPythonTransformExpr(mount.xyz, mount.rpy_deg);
-    if (transformExpr) {
-      imports.add('from ribcage.msgs import Transform');
+    let transformExpr: string | null;
+    if (child.baseInfo.kind === 'fiducial') {
+      transformExpr = formatFiducialTransformExpr(mount.xyz, mount.rpy_deg, imports);
+    } else {
+      transformExpr = formatPythonTransformExpr(mount.xyz, mount.rpy_deg);
+      if (transformExpr) {
+        imports.add('from ribcage.msgs import Transform');
+      }
     }
     mounts.push({ mount, detachFirst, child, transformExpr });
   }
@@ -950,6 +1060,8 @@ function emitNodeMutations(
   lines: string[],
   usedNames: Set<string>,
   indent = '',
+  fiducialParams?: FiducialParamSpec[],
+  reservedParamNames?: ReadonlySet<string>,
 ): void {
   if (node.contractCname !== null) {
     lines.push(`${indent}${targetVar}.contract = ${node.contractCname}`);
@@ -963,9 +1075,65 @@ function emitNodeMutations(
   for (const builtinName of node.removedBuiltinDetaches) {
     lines.push(`${indent}${targetVar}.detach(${pyStr(builtinName)})`);
   }
+  const usedParamNames = new Set<string>([
+    ...PY_KEYWORDS,
+    'self',
+    ...(reservedParamNames ?? []),
+    ...(fiducialParams?.map((fp) => fp.paramName) ?? []),
+  ]);
   for (const cm of node.mounts) {
     if (cm.detachFirst) {
       lines.push(`${indent}${targetVar}.detach(${pyStr(cm.mount.name)})`);
+    }
+
+    if (
+      fiducialParams &&
+      cm.child.baseInfo.kind === 'fiducial' &&
+      !hasNodeMutations(cm.child)
+    ) {
+      const fb = cm.child.baseInfo;
+      const paramName = allocVarName(cm.mount.name, usedParamNames);
+      usedNames.add(paramName);
+      const defaultExpr =
+        fb.family === TAG36H11_FAMILY
+          ? String(fb.tagId)
+          : `rc.Fiducial(${fb.tagId}, family=${pyStr(fb.family)})`;
+
+      fiducialParams.push({
+        mountName: cm.mount.name,
+        paramName,
+        family: fb.family,
+        tagId: fb.tagId,
+        sizeM: fb.sizeM,
+        thicknessM: fb.thicknessM,
+        quietZoneCells: fb.quietZoneCells,
+        defaultExpr,
+      });
+
+      const resolveArgs: string[] = [paramName, `size_m=${fmtNum(fb.sizeM)}`];
+      if (fb.family !== TAG36H11_FAMILY) {
+        resolveArgs.push(`family=${pyStr(fb.family)}`);
+      }
+      if (fb.thicknessM !== undefined) {
+        resolveArgs.push(`thickness_m=${fmtNum(fb.thicknessM)}`);
+      }
+      if (fb.quietZoneCells !== undefined) {
+        resolveArgs.push(`quiet_zone_cells=${Math.trunc(fb.quietZoneCells)}`);
+      }
+      const childExpr = `rc.Fiducial.resolve(${resolveArgs.join(', ')})`;
+
+      const attachArgs = [childExpr, `name=${pyStr(cm.mount.name)}`];
+      if (cm.transformExpr) {
+        attachArgs.push(`transform=${cm.transformExpr}`);
+      }
+      if (PY_IDENT_RE.test(cm.mount.parent) && !PY_KEYWORDS.has(cm.mount.parent)) {
+        lines.push(`${indent}${targetVar}.frames.${cm.mount.parent}.attach(${attachArgs.join(', ')})`);
+      } else {
+        lines.push(
+          `${indent}${targetVar}.frame(${pyStr(cm.mount.parent)}).attach(${attachArgs.join(', ')})`,
+        );
+      }
+      continue;
     }
 
     let childExpr: string;
@@ -1034,8 +1202,9 @@ function renderClassMode(
   // Determine structural shape & any class-mode-specific imports before allocating local vars
   let parentClass = 'rc.Rig';
   let useInit = false;
-  let initSignature = '';
-  let superInitCall = '';
+  let initUsesName = false;
+  let initUsesKwargs = false;
+  let defaultNameLitForInit = 'None';
   const classAttrs: string[] = [];
   let putMutationsInInit = false;
 
@@ -1048,47 +1217,35 @@ function renderClassMode(
     if (hasDetaches || hasCustomName || hasPresetKwargs) {
       useInit = true;
       putMutationsInInit = true;
+      initUsesKwargs = true;
       imports.add('from typing import Any');
       if (baseInfo.acceptsName) {
-        const defaultNameLit = hasCustomName
+        initUsesName = true;
+        defaultNameLitForInit = hasCustomName
           ? pyStr(root.spec.name)
           : baseInfo.defaultName
             ? pyStr(baseInfo.defaultName)
             : 'None';
-        initSignature = `def __init__(self, name: str | None = ${defaultNameLit}, **kwargs: Any) -> None:`;
-        const superArgs = ['name=name', ...baseInfo.kwargsArgs, '**kwargs'];
-        superInitCall = `super().__init__(${superArgs.join(', ')})`;
-      } else {
-        initSignature = 'def __init__(self, **kwargs: Any) -> None:';
-        const superArgs = [...baseInfo.kwargsArgs, '**kwargs'];
-        superInitCall = `super().__init__(${superArgs.join(', ')})`;
       }
     }
   } else if (baseInfo.kind === 'catalog') {
     classAttrs.push(`urdf = robots.${baseInfo.attr}`);
     if (!baseInfo.isDefaultName) {
       useInit = true;
+      initUsesName = true;
+      initUsesKwargs = true;
+      defaultNameLitForInit = pyStr(root.spec.name);
       imports.add('from typing import Any');
-      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
-      superInitCall = 'super().__init__(name=name, **kwargs)';
     }
   } else if (baseInfo.kind === 'urdf') {
     const urdfExpr = formatPathAttrExpr(baseInfo.path, imports);
     if (baseInfo.packageDirs) {
       useInit = true;
       putMutationsInInit = true;
+      initUsesName = true;
+      initUsesKwargs = true;
+      defaultNameLitForInit = pyStr(root.spec.name);
       imports.add('from typing import Any');
-      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
-      const superArgs = [
-        'name=name',
-        `urdf=${urdfExpr}`,
-        `package_dirs=${pyLiteral(baseInfo.packageDirs)}`,
-      ];
-      if (baseInfo.mjcfPath) {
-        superArgs.push(`mjcf=${formatPathAttrExpr(baseInfo.mjcfPath, imports)}`);
-      }
-      superArgs.push('**kwargs');
-      superInitCall = `super().__init__(${superArgs.join(', ')})`;
     } else {
       classAttrs.push(`urdf = ${urdfExpr}`);
       if (baseInfo.mjcfPath) {
@@ -1097,9 +1254,10 @@ function renderClassMode(
       const stem = pathFileStem(baseInfo.path);
       if (root.spec.name && root.spec.name !== stem) {
         useInit = true;
+        initUsesName = true;
+        initUsesKwargs = true;
+        defaultNameLitForInit = pyStr(root.spec.name);
         imports.add('from typing import Any');
-        initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
-        superInitCall = 'super().__init__(name=name, **kwargs)';
       }
     }
   } else if (baseInfo.kind === 'mjcf') {
@@ -1108,20 +1266,48 @@ function renderClassMode(
     const stem = pathFileStem(baseInfo.path);
     if (root.spec.name && root.spec.name !== stem) {
       useInit = true;
+      initUsesName = true;
+      initUsesKwargs = true;
+      defaultNameLitForInit = pyStr(root.spec.name);
       imports.add('from typing import Any');
-      initSignature = `def __init__(self, name: str | None = ${pyStr(root.spec.name)}, **kwargs: Any) -> None:`;
-      superInitCall = 'super().__init__(name=name, **kwargs)';
     }
+  } else if (baseInfo.kind === 'fiducial') {
+    parentClass = baseInfo.parentClass;
+    useInit = true;
+    initUsesName = true;
+    defaultNameLitForInit = pyStr(root.spec.name || baseInfo.defaultName);
+    putMutationsInInit = true;
   } else {
     // primitives or fallback rc.Rig(...)
     useInit = true;
+    initUsesName = true;
+    defaultNameLitForInit = root.spec.name ? pyStr(root.spec.name) : 'None';
     putMutationsInInit = true;
-    initSignature = 'def __init__(self) -> None:';
-    superInitCall = `super().__init__(${baseInfo.rigArgs.join(', ')})`;
   }
 
   const importedSymbols = extractImportedSymbols(imports);
   const className = deriveClassName(root.spec, baseInfo, importedSymbols, options?.className);
+
+  const reservedParamNames = new Set<string>();
+  if (initUsesKwargs) reservedParamNames.add('kwargs');
+  if (initUsesName || !useInit) reservedParamNames.add('name');
+  if (baseInfo.kind !== 'fiducial' && (!putMutationsInInit || baseInfo.kind === 'primitives' || baseInfo.kind === 'fallback')) {
+    for (const rigKw of [
+      'links',
+      'joints',
+      'root_link',
+      'bodies',
+      'urdf',
+      'mjcf',
+      'package_dirs',
+      'drivers',
+      'contract',
+      'bounds',
+      'specs',
+    ]) {
+      reservedParamNames.add(rigKw);
+    }
+  }
 
   const usedNames = new Set<string>([
     ...PY_KEYWORDS,
@@ -1129,12 +1315,88 @@ function renderClassMode(
     'self',
     varName,
     className,
+    ...reservedParamNames,
   ]);
-  if (useInit && initSignature.includes('**kwargs')) {
-    usedNames.add('kwargs');
+
+  const fiducialParams: FiducialParamSpec[] = [];
+  const mutLines: string[] = [];
+  if (hasMutations) {
+    emitNodeMutations(
+      root,
+      'self',
+      mutLines,
+      usedNames,
+      '        ',
+      fiducialParams,
+      reservedParamNames,
+    );
   }
-  if (useInit && initSignature.includes('name:')) {
-    usedNames.add('name');
+
+  // Primitives/fallback with promoted fiducial params forward kwargs via super().__init__ into build()
+  if (
+    (baseInfo.kind === 'primitives' || baseInfo.kind === 'fallback') &&
+    fiducialParams.length > 0
+  ) {
+    putMutationsInInit = false;
+  }
+
+  const kwSig = fiducialParams
+    .map((fp) => `${fp.paramName}: int | rc.Fiducial = ${fp.defaultExpr}`)
+    .join(', ');
+  const forwardKwargs = fiducialParams.map((fp) => `${fp.paramName}=${fp.paramName}`);
+
+  const buildDef =
+    fiducialParams.length > 0
+      ? `    def build(self, *, ${kwSig}) -> None:`
+      : '    def build(self) -> None:';
+
+  let initSignature = '';
+  let superInitCall = '';
+  if (useInit) {
+    const sigParts: string[] = ['self'];
+    if (initUsesName) {
+      sigParts.push(`name: str | None = ${defaultNameLitForInit}`);
+    }
+    if (fiducialParams.length > 0) {
+      sigParts.push('*');
+      sigParts.push(kwSig);
+    }
+    if (initUsesKwargs) {
+      sigParts.push('**kwargs: Any');
+    }
+    initSignature = `def __init__(${sigParts.join(', ')}) -> None:`;
+
+    if (baseInfo.kind === 'preset') {
+      const superArgs: string[] = [];
+      if (initUsesName) superArgs.push('name=name');
+      superArgs.push(...baseInfo.kwargsArgs);
+      if (initUsesKwargs) superArgs.push('**kwargs');
+      superInitCall = `super().__init__(${superArgs.join(', ')})`;
+    } else if (baseInfo.kind === 'catalog' || baseInfo.kind === 'mjcf') {
+      const superArgs = ['name=name', ...forwardKwargs, '**kwargs'];
+      superInitCall = `super().__init__(${superArgs.join(', ')})`;
+    } else if (baseInfo.kind === 'urdf') {
+      if (baseInfo.packageDirs) {
+        const urdfExpr = formatPathAttrExpr(baseInfo.path, imports);
+        const superArgs = [
+          'name=name',
+          `urdf=${urdfExpr}`,
+          `package_dirs=${pyLiteral(baseInfo.packageDirs)}`,
+        ];
+        if (baseInfo.mjcfPath) {
+          superArgs.push(`mjcf=${formatPathAttrExpr(baseInfo.mjcfPath, imports)}`);
+        }
+        superArgs.push('**kwargs');
+        superInitCall = `super().__init__(${superArgs.join(', ')})`;
+      } else {
+        const superArgs = ['name=name', ...forwardKwargs, '**kwargs'];
+        superInitCall = `super().__init__(${superArgs.join(', ')})`;
+      }
+    } else if (baseInfo.kind === 'fiducial') {
+      superInitCall = `super().__init__(${[...baseInfo.initArgs, 'name=name'].join(', ')})`;
+    } else {
+      superInitCall = `super().__init__(${['name=name', ...baseInfo.rigKwargs, ...forwardKwargs].join(', ')})`;
+    }
   }
 
   const classLines: string[] = [
@@ -1150,17 +1412,17 @@ function renderClassMode(
   if (useInit) {
     const initBlock: string[] = [`    ${initSignature}`, `        ${superInitCall}`];
     if (putMutationsInInit && hasMutations) {
-      emitNodeMutations(root, 'self', initBlock, usedNames, '        ');
+      initBlock.push(...mutLines);
     }
     blocks.push(initBlock);
   }
 
   if (!putMutationsInInit && hasMutations) {
-    const buildBlock: string[] = ['    def build(self) -> None:'];
+    const buildBlock: string[] = [buildDef];
     if (baseInfo.kind === 'preset') {
       buildBlock.push('        super().build()');
     }
-    emitNodeMutations(root, 'self', buildBlock, usedNames, '        ');
+    buildBlock.push(...mutLines);
     blocks.push(buildBlock);
   }
 

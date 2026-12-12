@@ -29,6 +29,7 @@ import type {
   Vec3,
 } from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
+import { getFiducialSpec } from '../studio/fiducials';
 import { buildFiducialPlaqueParts } from '../studio/fiducials/plaqueVisual';
 import {
   assignRigContourMetadata,
@@ -1089,8 +1090,9 @@ export async function buildLineArtRigVisual(
   let fiducialPerimeterMat: THREE.LineBasicMaterial | null = null;
   let fiducialPerimeterLines: THREE.LineSegments | null = null;
 
-  if (spec.fiducial) {
-    const plaque = buildFiducialPlaqueParts(spec.fiducial);
+  const fiducialSpec = getFiducialSpec(spec);
+  if (fiducialSpec) {
+    const plaque = buildFiducialPlaqueParts(fiducialSpec);
     linkTransforms.set(spec.root_link, new THREE.Matrix4().identity());
     addRigMeshParts(
       group,

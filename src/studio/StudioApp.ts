@@ -60,6 +60,7 @@ import {
   computeFiducialPlaqueDimensions,
   FIDUCIAL_FACE_PRESETS,
   getFiducialFamily,
+  getFiducialSpec,
   listFiducialFamilies,
   matchFiducialFacePreset,
   MAX_FIDUCIAL_SIZE_M,
@@ -1721,12 +1722,12 @@ export class RibcageStudioApp {
       let fiducialDefaultMountName: string | undefined;
       let fiducialDefaultXyz: Vec3 | undefined;
       let fiducialDefaultRpy: Vec3 | undefined;
-      if (childSpec.fiducial) {
-        const nextTagId = allocateNextFiducialTagId(this.spec, childSpec.fiducial.family);
-        const familyDef = getFiducialFamily(childSpec.fiducial.family);
+      if (childSpec.base.kind === 'fiducial') {
+        const nextTagId = allocateNextFiducialTagId(this.spec, childSpec.base.family);
+        const familyDef = getFiducialFamily(childSpec.base.family);
         const prefix = familyDef?.defaultMountPrefix ?? 'fiducial';
         fiducialDefaultMountName = `${prefix}_${nextTagId}`;
-        childSpec.fiducial = { ...childSpec.fiducial, tag_id: nextTagId };
+        childSpec.base = { ...childSpec.base, tag_id: nextTagId };
         childSpec.name = fiducialDefaultMountName;
         childSpec.default_mount_name = fiducialDefaultMountName;
         if (dropOptions?.xyz === undefined && dropOptions?.rpy_deg === undefined) {
@@ -5103,7 +5104,7 @@ export class RibcageStudioApp {
       ),
     );
 
-    if (!isFrame && (item as RigMount).rig.fiducial) {
+    if (!isFrame && getFiducialSpec((item as RigMount).rig)) {
       card.appendChild(this.buildFiducialInspectorSection(item as RigMount, mountPath));
     }
 
@@ -5244,7 +5245,7 @@ export class RibcageStudioApp {
   }
 
   private buildFiducialInspectorSection(mount: RigMount, mountPath: string[]): HTMLElement {
-    const fiducial = mount.rig.fiducial!;
+    const fiducial = getFiducialSpec(mount.rig)!;
     const families = listFiducialFamilies();
     const currentFamilyDef = getFiducialFamily(fiducial.family) ?? families[0]!;
     const dims = computeFiducialPlaqueDimensions(fiducial);
@@ -5344,7 +5345,7 @@ export class RibcageStudioApp {
         this.numericPreEditSnapshot = this.currentSnapshot();
       }
       const res = updateMountFiducialAtPath(this.spec, mountPath, patch);
-      const updatedFiducial = res.mount.rig.fiducial!;
+      const updatedFiducial = getFiducialSpec(res.mount.rig)!;
       const updatedFam = getFiducialFamily(updatedFiducial.family) ?? currentFamilyDef;
       const updatedDims = computeFiducialPlaqueDimensions(updatedFiducial);
 
@@ -5378,11 +5379,12 @@ export class RibcageStudioApp {
       const parsed = Number.parseInt(idInput.value, 10);
       const clamped = Number.isFinite(parsed)
         ? currentFamilyDef.clampTagId(parsed)
-        : (getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.tag_id ?? 0);
+        : (getFiducialSpec(getMountAtPath(this.spec!, mountPath)?.rig)?.tag_id ?? 0);
       applyFiducialNumericEdit({ tag_id: clamped }, true);
     });
     idInput.addEventListener('blur', () => {
-      const cur = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.tag_id ?? fiducial.tag_id;
+      const cur =
+        getFiducialSpec(getMountAtPath(this.spec!, mountPath)?.rig)?.tag_id ?? fiducial.tag_id;
       idInput.value = String(cur);
       this.commitPendingNumericEdit();
     });
@@ -5395,12 +5397,14 @@ export class RibcageStudioApp {
     });
     sizeInput.addEventListener('change', () => {
       const parsed = Number.parseFloat(sizeInput.value);
-      const fallback = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.size_m ?? fiducial.size_m;
+      const fallback =
+        getFiducialSpec(getMountAtPath(this.spec!, mountPath)?.rig)?.size_m ?? fiducial.size_m;
       const clamped = Number.isFinite(parsed) && parsed > 0 ? clampFiducialSizeM(parsed) : fallback;
       applyFiducialNumericEdit({ size_m: clamped }, true);
     });
     sizeInput.addEventListener('blur', () => {
-      const cur = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.size_m ?? fiducial.size_m;
+      const cur =
+        getFiducialSpec(getMountAtPath(this.spec!, mountPath)?.rig)?.size_m ?? fiducial.size_m;
       sizeInput.value = formatCoord(cur, 3);
       this.commitPendingNumericEdit();
     });

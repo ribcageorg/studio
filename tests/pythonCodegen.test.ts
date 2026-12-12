@@ -466,7 +466,7 @@ describe('generateRigPythonCode — Class mode (@rc.rig) & clean variable naming
       ].join('\n'),
     );
 
-    // 5. Primitive-body rig -> __init__(self) -> None: super().__init__(...)
+    // 5. Primitive-body rig -> __init__(self, name=...) -> None: super().__init__(name=name, ...)
     const primSpec: RigSpec = {
       schema_version: 'rig.spec.v1',
       name: 'box_bot',
@@ -490,8 +490,8 @@ describe('generateRigPythonCode — Class mode (@rc.rig) & clean variable naming
         '',
         '@rc.rig(category="custom")',
         'class BoxBotRig(rc.Rig):',
-        '    def __init__(self) -> None:',
-        '        super().__init__("box_bot", links=("chassis",), root_link="chassis", bodies=(RigBody(shape=rc.Box(size=(0.4, 0.3, 0.2)), link="chassis"),))',
+        '    def __init__(self, name: str | None = "box_bot") -> None:',
+        '        super().__init__(name=name, links=("chassis",), root_link="chassis", bodies=(RigBody(shape=rc.Box(size=(0.4, 0.3, 0.2)), link="chassis"),))',
         '        self.add_frame("top", parent="chassis", transform=Transform.from_xyz(z=0.1))',
         '        self.bounds = RigBounds(length=0.5, width=0.4, height=0.3)',
         '',
@@ -552,7 +552,10 @@ describe('generateRigPythonCode — Class mode (@rc.rig) & clean variable naming
     };
     const classPrimCode = generateRigPythonCode(primWithMjcf, 'rig', { mode: 'class' });
     expect(classPrimCode).toContain(
-      'super().__init__("box_bot", links=("chassis",), root_link="chassis", bodies=(RigBody(shape=rc.Box(size=(0.4, 0.3, 0.2)), link="chassis"),), mjcf="robots/box_bot.xml")',
+      'def __init__(self, name: str | None = "box_bot") -> None:',
+    );
+    expect(classPrimCode).toContain(
+      'super().__init__(name=name, links=("chassis",), root_link="chassis", bodies=(RigBody(shape=rc.Box(size=(0.4, 0.3, 0.2)), link="chassis"),), mjcf="robots/box_bot.xml")',
     );
     expect(classPrimCode).not.toContain('mjcf_path=');
 

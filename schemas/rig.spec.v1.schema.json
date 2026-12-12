@@ -103,17 +103,6 @@
       ],
       "description": "Optional exported 3D viewer asset metadata populated by `export_viewer_bundle(...)`."
     },
-    "fiducial": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/fiducialSpec"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional declarative fiducial marker descriptor (`family`, `tag_id`, `size_m`) for procedural bit-accurate rendering."
-    },
     "python_attr": {
       "oneOf": [
         {
@@ -147,7 +136,7 @@
           "type": "null"
         }
       ],
-      "description": "Optional explicit catalog/UI category declared via `@rc.rig(category=...)` or robot metadata (e.g. `quadruped`, `sensor`, `composed`, `mobile`, `arm`, `other`)."
+      "description": "Optional explicit catalog/UI category declared via `@rc.rig(category=...)` or robot metadata (e.g. `quadruped`, `sensor`, `fiducial`, `composed`, `mobile`, `arm`, `other`)."
     },
     "default_name": {
       "oneOf": [
@@ -346,6 +335,39 @@
               "type": "string",
               "minLength": 1,
               "description": "Optional associated MuJoCo MJCF XML path."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "family", "tag_id", "size_m"],
+          "properties": {
+            "kind": { "const": "fiducial" },
+            "family": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Fiducial marker family identifier (e.g. `tag36h11`)."
+            },
+            "tag_id": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Non-negative integer marker ID within `family`."
+            },
+            "size_m": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Physical side length in meters of the marker's inner black border square (excluding quiet zone)."
+            },
+            "thickness_m": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Optional backing plaque thickness in meters (defaults to 0.004)."
+            },
+            "quiet_zone_cells": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Optional white quiet-zone width in grid cells around the black border (defaults to 1)."
             }
           }
         }
@@ -745,29 +767,6 @@
         "root_only": {
           "type": "boolean",
           "description": "When true, this hint applies only when attaching directly onto the root rig."
-        }
-      }
-    },
-    "fiducialSpec": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["family", "tag_id", "size_m"],
-      "description": "Declarative fiducial marker descriptor shared between Studio and ribcage.",
-      "properties": {
-        "family": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Fiducial marker family identifier (e.g. `tag36h11`)."
-        },
-        "tag_id": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Integer marker ID within the declared family."
-        },
-        "size_m": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "Physical side length in meters of the outer black border square."
         }
       }
     }

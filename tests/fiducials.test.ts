@@ -19,19 +19,42 @@ import {
   computeFiducialPlaqueDimensions,
   createFiducialRigSpec,
   DEFAULT_FIDUCIAL_SIZE_M,
+  DEFAULT_FIDUCIAL_THICKNESS_M,
   FIDUCIAL_FACE_PRESETS,
   fiducialBorderCornerPoints3d,
   generateFiducialGrid,
   generateTag36h11Grid,
   getFiducialFacePreset,
+  getFiducialSpec,
   listFiducialFamilies,
   matchFiducialFacePreset,
+  matchFiducialFacing,
   registerFiducialFamily,
   TAG36H11_FAMILY,
   TAG36H11_FAMILY_DEF,
   unregisterFiducialFamily,
   type FiducialFamilyDef,
 } from '../src/studio/fiducials';
+import {
+  buildFiducialGlbBytes,
+  buildFiducialStlBytes,
+  renderFiducialPngBytes,
+} from '../src/studio/fiducials/plaqueExport';
+import { generateRigPythonCode } from '../src/studio/pythonCodegen';
+import {
+  createSavedRig,
+  deleteSavedRig,
+  listSavedRigs,
+  renameSavedRig,
+} from '../src/studio/savedRigs';
+import { rehydratePersistedRigSpec } from '../src/studio/buildPersistence';
+import {
+  applyMeshExportFormat,
+  composeJoinedUrdfForSpec,
+  joinRigSpecUrdf,
+  parseUrdfXml,
+} from '../src/spec/urdfJoin';
+import { bundleJoinedUrdfZip } from '../src/spec/zipWriter';
 import {
   buildFiducialPlaqueParts,
   createFiducialDataTexture,
@@ -426,7 +449,7 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     unregisterFiducialFamily('aruco_4x4_50');
   });
 
-  it('round-trips declarative fiducial specs through serializeRigSpecJson/parseRigSpecJson with zero GLB blobs', () => {
+  it('round-trips canonical base.kind="fiducial" specs through serializeRigSpecJson/parseRigSpecJson with zero GLB blobs', () => {
     const robot = makeSimpleRobotSpec('go2');
     const tag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 42, size_m: 0.14 });
     const composed = attachSubRig(robot, tag, {
@@ -437,32 +460,88 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     }).spec;
 
     const json = serializeRigSpecJson(composed);
+    const rawObj = JSON.parse(json) as Record<string, unknown>;
+    const rawMountRig = (rawObj.mounts as Array<{ rig: Record<string, unknown> }>)[0]!.rig;
+    expect(rawMountRig.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 42,
+      size_m: 0.14,
+    });
+    expect(rawMountRig.fiducial).toBeUndefined();
+    expect(rawMountRig.assets).toBeUndefined();
+    expect(rawMountRig.root_link).toBe('tag');
+    expect(rawMountRig.links).toEqual(['tag']);
+    expect(rawMountRig.category).toBe('fiducial');
+
     const reparsed = parseRigSpecJson(json);
 
     expect(reparsed.mounts).toHaveLength(1);
-    expect(reparsed.mounts[0]!.rig.fiducial).toEqual({
+    expect(reparsed.mounts[0]!.rig.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 42,
+      size_m: 0.14,
+    });
+    expect(getFiducialSpec(reparsed.mounts[0]!.rig)).toEqual({
       family: 'tag36h11',
       tag_id: 42,
       size_m: 0.14,
     });
     expect(reparsed.mounts[0]!.rig.assets).toBeUndefined();
 
+    // Legacy #605 top-level `fiducial` field normalizes into canonical `base: { kind: "fiducial" }`
+    const legacyNormalized = validateRigSpec({
+      schema_version: 'rig.spec.v1',
+      name: 'apriltag_7',
+      root_link: 'tag',
+      base: { kind: 'primitives', links: ['tag'], bodies: [] },
+      frames: [],
+      mounts: [],
+      fiducial: { family: 'tag36h11', tag_id: 7, size_m: 0.15 },
+    });
+    expect(legacyNormalized.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 7,
+      size_m: 0.15,
+    });
+    expect(legacyNormalized.category).toBe('fiducial');
+    const reexportedLegacy = JSON.parse(serializeRigSpecJson(legacyNormalized)) as Record<
+      string,
+      unknown
+    >;
+    expect(reexportedLegacy.fiducial).toBeUndefined();
+    expect(reexportedLegacy.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 7,
+      size_m: 0.15,
+    });
+
+    // Rejects invalid base.kind="fiducial" payloads & baked assets
     expect(() =>
       validateRigSpec({
         ...tag,
-        fiducial: { family: 'tag36h11', tag_id: -1, size_m: 0.12 },
+        base: { kind: 'fiducial', family: 'tag36h11', tag_id: -1, size_m: 0.12 },
       }),
     ).toThrow(RigSpecError);
     expect(() =>
       validateRigSpec({
         ...tag,
-        fiducial: { family: 'tag36h11', tag_id: 1.2, size_m: 0.12 },
+        base: { kind: 'fiducial', family: 'tag36h11', tag_id: 1.2, size_m: 0.12 },
       }),
     ).toThrow(RigSpecError);
     expect(() =>
       validateRigSpec({
         ...tag,
-        fiducial: { family: 'tag36h11', tag_id: 0, size_m: 0 },
+        base: { kind: 'fiducial', family: 'tag36h11', tag_id: 0, size_m: 0 },
+      }),
+    ).toThrow(RigSpecError);
+    expect(() =>
+      validateRigSpec({
+        ...tag,
+        assets: { glb: 'baked.glb' },
       }),
     ).toThrow(RigSpecError);
   });
@@ -492,7 +571,13 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
 
     const catalog: LoadedCatalog = { source: 'static', baseUrl: '/', entries: augmented };
     const spec = await loadCatalogEntrySpec(catalog, entry);
-    expect(spec.fiducial).toEqual({
+    expect(spec.base).toEqual({
+      kind: 'fiducial',
+      family: TAG36H11_FAMILY,
+      tag_id: 0,
+      size_m: DEFAULT_FIDUCIAL_SIZE_M,
+    });
+    expect(getFiducialSpec(spec)).toEqual({
       family: TAG36H11_FAMILY,
       tag_id: 0,
       size_m: DEFAULT_FIDUCIAL_SIZE_M,
@@ -564,7 +649,7 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
 
     const viewer = new RibcageRigViewer(viewerEl, { spec, lazy: false });
     await flushAsync();
-    expect(viewer.getSpec()?.mounts[0]?.rig.fiducial).toEqual({
+    expect(getFiducialSpec(viewer.getSpec()?.mounts[0]?.rig)).toEqual({
       family: 'tag36h11',
       tag_id: 42,
       size_m: 0.12,
@@ -639,7 +724,7 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     await flushAsync(12);
     expect(app.getSpec()?.mounts).toHaveLength(1);
     expect(app.getSpec()?.mounts[0]?.name).toBe('apriltag_0');
-    expect(app.getSpec()?.mounts[0]?.rig.fiducial?.tag_id).toBe(0);
+    expect(getFiducialSpec(app.getSpec()?.mounts[0]?.rig)?.tag_id).toBe(0);
     expect(allocateNextFiducialTagId(app.getSpec())).toBe(1);
 
     // TF Edit fiducial controls are rendered immediately for the newly selected mount
@@ -657,7 +742,7 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     tagIdInput.dispatchEvent(new Event('input', { bubbles: true }));
     tagIdInput.dispatchEvent(new Event('change', { bubbles: true }));
     await flushAsync(8);
-    expect(app.getSpec()?.mounts[0]?.rig.fiducial?.tag_id).toBe(42);
+    expect(getFiducialSpec(app.getSpec()?.mounts[0]?.rig)?.tag_id).toBe(42);
     expect(controls.querySelector('[data-fiducial-summary]')?.textContent).toContain('ID 42');
 
     // Edit Size -> 0.16 m and verify quiet-zone readout (1.25 * 0.16 = 0.200 m)
@@ -665,7 +750,7 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     sizeInput.dispatchEvent(new Event('input', { bubbles: true }));
     sizeInput.dispatchEvent(new Event('change', { bubbles: true }));
     await flushAsync(8);
-    expect(app.getSpec()?.mounts[0]?.rig.fiducial?.size_m).toBeCloseTo(0.16, 5);
+    expect(getFiducialSpec(app.getSpec()?.mounts[0]?.rig)?.size_m).toBeCloseTo(0.16, 5);
     expect(controls.querySelector('[data-fiducial-total-size]')?.textContent).toContain('0.200 m');
 
     // Apply Left face preset -> preserves XYZ, sets RPY [90, 0, 180], highlights Left button
@@ -694,14 +779,531 @@ describe('Declarative rig.spec.v1 fiducial schema, StudioViewport live updates &
     attachBtn.click();
     await flushAsync(12);
     expect(app.getSpec()?.mounts).toHaveLength(2);
-    expect(app.getSpec()?.mounts[1]?.rig.fiducial?.tag_id).toBe(0);
+    expect(getFiducialSpec(app.getSpec()?.mounts[1]?.rig)?.tag_id).toBe(0);
 
     // 3rd attach -> allocates 1
     attachBtn.click();
     await flushAsync(12);
     expect(app.getSpec()?.mounts).toHaveLength(3);
-    expect(app.getSpec()?.mounts[2]?.rig.fiducial?.tag_id).toBe(1);
+    expect(getFiducialSpec(app.getSpec()?.mounts[2]?.rig)?.tag_id).toBe(1);
 
     app.destroy();
+  });
+});
+
+describe('Fiducial Saved rigs, Parameterized Python Class codegen & URDF GLB/STL plaque export (#607)', () => {
+  it('preserves mounted fiducials losslessly through Saved rigs CRUD + rehydration without network fetches', async () => {
+    const store = new Map<string, string>();
+    const storage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (k: string) => store.get(k) ?? null,
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+
+    const robot = makeSimpleRobotSpec('go2');
+    const leftTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 1, size_m: 0.14 });
+    const rightTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 2, size_m: 0.16 });
+    let composed = attachSubRig(robot, leftTag, {
+      name: 'left_tag',
+      parent: 'base',
+      xyz: [0.05, 0.14, 0.04],
+      rpy_deg: [...getFiducialFacePreset('left').rpy_deg] as Vec3,
+    }).spec;
+    composed = attachSubRig(composed, rightTag, {
+      name: 'right_tag',
+      parent: 'base',
+      xyz: [0.05, -0.14, 0.04],
+      rpy_deg: [...getFiducialFacePreset('right').rpy_deg] as Vec3,
+    }).spec;
+
+    const saved = createSavedRig({ name: 'Go2 Fleet Tags', spec: composed }, { storage });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+
+    const loaded = listSavedRigs({ storage });
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.value).toHaveLength(1);
+    const restored = loaded.value[0]!.spec;
+    expect(restored.mounts).toHaveLength(2);
+    expect(restored.mounts[0]!.rig.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 1,
+      size_m: 0.14,
+    });
+    expect(restored.mounts[1]!.rig.base).toEqual({
+      kind: 'fiducial',
+      family: 'tag36h11',
+      tag_id: 2,
+      size_m: 0.16,
+    });
+    expect(restored.mounts[0]!.rig.assets).toBeUndefined();
+
+    // Rehydration does not attempt any fetch for fiducial sub-rigs
+    const fetchSpy = vi.fn();
+    const rehydrated = await rehydratePersistedRigSpec(restored, {
+      catalog: null,
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(rehydrated.warnings).toHaveLength(0);
+    expect(rehydrated.spec.mounts[0]!.rig.base).toEqual(restored.mounts[0]!.rig.base);
+
+    // Rename & delete lifecycle
+    const renamed = renameSavedRig(saved.value.id, 'Go2 Calibrated', { storage });
+    expect(renamed.ok).toBe(true);
+    const afterRename = listSavedRigs({ storage });
+    expect(afterRename.ok && afterRename.value[0]!.name).toBe('Go2 Calibrated');
+
+    const deleted = deleteSavedRig(saved.value.id, { storage });
+    expect(deleted.ok).toBe(true);
+    const afterDelete = listSavedRigs({ storage });
+    expect(afterDelete.ok && afterDelete.value).toHaveLength(0);
+  });
+
+  it('generates parameterized Python class and script code matching ribcage conventions', () => {
+    const go2: RigSpec = {
+      schema_version: 'rig.spec.v1',
+      name: 'go2',
+      root_link: 'base',
+      base: { kind: 'catalog', robot: 'go2' },
+      frames: [],
+      mounts: [],
+      links: ['base', 'trunk'],
+      category: 'quadruped',
+      python_attr: 'go2',
+    };
+    const leftTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 1, size_m: 0.14 });
+    const rightTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 2, size_m: 0.12 });
+    const tiltedTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 5, size_m: 0.1 });
+
+    let composed = attachSubRig(go2, leftTag, {
+      name: 'left_tag',
+      parent: 'base',
+      xyz: [0.05, 0.14, 0.04],
+      rpy_deg: [90, 0, 180],
+    }).spec;
+    composed = attachSubRig(composed, rightTag, {
+      name: 'right_tag',
+      parent: 'base',
+      xyz: [0.05, -0.14, 0.04],
+      rpy_deg: [90, 0, 0],
+    }).spec;
+    composed = attachSubRig(composed, tiltedTag, {
+      name: 'tilted-tag',
+      parent: 'base',
+      xyz: [0.1, 0, 0.2],
+      rpy_deg: [15, 25, 35],
+    }).spec;
+
+    const pyClass = generateRigPythonCode(composed, 'rig', { mode: 'class' });
+    expect(pyClass).toContain('import ribcage as rc');
+    expect(pyClass).toContain('from ribcage import robots');
+    expect(pyClass).toContain('urdf = robots.go2');
+    expect(pyClass).toContain(
+      'def build(self, *, left_tag: int | rc.Fiducial = 1, right_tag: int | rc.Fiducial = 2, tilted_tag: int | rc.Fiducial = 5) -> None:',
+    );
+    expect(pyClass).toContain(
+      'self.frames.base.attach(rc.Fiducial.resolve(left_tag, size_m=0.14), name="left_tag", transform=rc.Fiducial.facing("left", x=0.05, y=0.14, z=0.04))',
+    );
+    expect(pyClass).toContain(
+      'self.frames.base.attach(rc.Fiducial.resolve(right_tag, size_m=0.12), name="right_tag", transform=rc.Fiducial.facing("right", x=0.05, y=-0.14, z=0.04))',
+    );
+    expect(pyClass).toContain(
+      'self.frames.base.attach(rc.Fiducial.resolve(tilted_tag, size_m=0.1), name="tilted-tag", transform=rc.msgs.Transform.from_xyz(x=0.1, z=0.2) * rc.msgs.Transform.from_rpy(roll=15.0, pitch=25.0, yaw=35.0, degrees=True))',
+    );
+    expect(pyClass).not.toContain('from ribcage.msgs import Transform');
+
+    const pyScript = generateRigPythonCode(composed, 'rig', { mode: 'script' });
+    expect(pyScript).toContain(
+      'rig.attach(rc.AprilTag(1, size_m=0.14), parent="base", name="left_tag", transform=rc.Fiducial.facing("left", x=0.05, y=0.14, z=0.04))',
+    );
+    expect(pyScript).toContain(
+      'rig.attach(rc.AprilTag(5, size_m=0.1), parent="base", name="tilted-tag", transform=rc.msgs.Transform.from_xyz(x=0.1, z=0.2) * rc.msgs.Transform.from_rpy(roll=15.0, pitch=25.0, yaw=35.0, degrees=True))',
+    );
+
+    // Non-default family + param name sanitization/deduplication + standalone fiducial class
+    const customFamSpec: RigSpec = {
+      ...go2,
+      mounts: [
+        {
+          name: 'class',
+          parent: 'base',
+          xyz: [0, 0, 0.2],
+          rpy_deg: [0, 0, -90],
+          rig: {
+            schema_version: 'rig.spec.v1',
+            name: 'aruco_4x4_50_3',
+            root_link: 'tag',
+            base: {
+              kind: 'fiducial',
+              family: 'aruco_4x4_50',
+              tag_id: 3,
+              size_m: 0.1,
+              thickness_m: 0.006,
+              quiet_zone_cells: 2,
+            },
+            frames: [],
+            mounts: [],
+            links: ['tag'],
+            category: 'fiducial',
+          },
+        },
+      ],
+    };
+    const pyCustom = generateRigPythonCode(customFamSpec, 'rig', { mode: 'class' });
+    expect(pyCustom).toContain(
+      'def build(self, *, class_2: int | rc.Fiducial = rc.Fiducial(3, family="aruco_4x4_50")) -> None:',
+    );
+    expect(pyCustom).toContain(
+      'rc.Fiducial.resolve(class_2, size_m=0.1, family="aruco_4x4_50", thickness_m=0.006, quiet_zone_cells=2)',
+    );
+    expect(pyCustom).toContain('rc.Fiducial.facing("top", z=0.2)');
+
+    const standalonePy = generateRigPythonCode(leftTag, 'tag', { mode: 'class' });
+    expect(standalonePy).toContain('@rc.rig(category="fiducial")');
+    expect(standalonePy).toContain('class Apriltag1Rig(rc.AprilTag):');
+    expect(standalonePy).toContain('def __init__(self, name: str | None = "apriltag_1") -> None:');
+    expect(standalonePy).toContain('super().__init__(1, size_m=0.14, name=name)');
+
+    // matchFiducialFacing handles in-plane roll_deg
+    const rolled = matchFiducialFacing([0, 0, -45]);
+    expect(rolled).toEqual({ side: 'top', rollDeg: 45 });
+  });
+
+  it('forwards name=name alongside fiducial params in every __init__ codegen branch for multi-robot fleets', () => {
+    const leftTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 10, size_m: 0.14 });
+    const rightTag = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 11, size_m: 0.14 });
+
+    const attachTwoTags = (base: RigSpec, parent = 'base'): RigSpec => {
+      const s1 = attachSubRig(base, leftTag, {
+        name: 'left_tag',
+        parent,
+        xyz: [0.05, 0.14, 0.04],
+        rpy_deg: [90, 0, 180],
+      }).spec;
+      return attachSubRig(s1, rightTag, {
+        name: 'right_tag',
+        parent,
+        xyz: [0.05, -0.14, 0.04],
+        rpy_deg: [90, 0, 0],
+      }).spec;
+    };
+
+    // 1. Primitives rig with fiducials (plus mount named "name" collision test)
+    const primFleet = attachSubRig(attachTwoTags(makeSimpleRobotSpec('leader')), leftTag, {
+      name: 'name',
+      parent: 'base',
+      xyz: [0, 0, 0.1],
+      rpy_deg: [0, 0, -90],
+    }).spec;
+    const primPy = generateRigPythonCode(primFleet, 'rig', { mode: 'class' });
+    expect(primPy).toContain(
+      'def __init__(self, name: str | None = "leader", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, name_2: int | rc.Fiducial = 10) -> None:',
+    );
+    expect(primPy).toContain(
+      'super().__init__(name=name, links=("base", "head"), root_link="base", bodies=(RigBody(shape=rc.Box(size=(0.4, 0.2, 0.12)), link="base", name="torso"),), left_tag=left_tag, right_tag=right_tag, name_2=name_2)',
+    );
+    expect(primPy).toContain(
+      'def build(self, *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, name_2: int | rc.Fiducial = 10) -> None:',
+    );
+
+    // 2. Fallback rc.Rig (unknown preset without import) with fiducials
+    const fallbackSpec = attachTwoTags({
+      schema_version: 'rig.spec.v1',
+      name: 'scout',
+      root_link: 'base',
+      base: { kind: 'preset', ref: 'unknown_ref_without_colon' },
+      frames: [],
+      mounts: [],
+    });
+    const fallbackPy = generateRigPythonCode(fallbackSpec, 'rig', { mode: 'class' });
+    expect(fallbackPy).toContain(
+      'def __init__(self, name: str | None = "scout", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11) -> None:',
+    );
+    expect(fallbackPy).toContain(
+      'super().__init__(name=name, root_link="base", left_tag=left_tag, right_tag=right_tag)',
+    );
+
+    // 3. Custom-named catalog rig with fiducials
+    const catalogSpec = attachTwoTags({
+      schema_version: 'rig.spec.v1',
+      name: 'leader',
+      root_link: 'base',
+      base: { kind: 'catalog', robot: 'go2' },
+      python_attr: 'go2',
+      category: 'quadruped',
+      frames: [],
+      mounts: [],
+    });
+    const catalogPy = generateRigPythonCode(catalogSpec, 'rig', { mode: 'class' });
+    expect(catalogPy).toContain('urdf = robots.go2');
+    expect(catalogPy).toContain(
+      'def __init__(self, name: str | None = "leader", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, **kwargs: Any) -> None:',
+    );
+    expect(catalogPy).toContain(
+      'super().__init__(name=name, left_tag=left_tag, right_tag=right_tag, **kwargs)',
+    );
+
+    // 4. Custom-named preset rig (accepts_name=true) with fiducials
+    const presetSpec = attachTwoTags({
+      schema_version: 'rig.spec.v1',
+      name: 'leader',
+      root_link: 'base',
+      base: { kind: 'preset', ref: 'rigs.go2:Go2WebRtc' },
+      python_preset: 'rigs.go2:Go2WebRtc',
+      python_import: 'from rigs.go2 import Go2WebRtc',
+      default_name: 'go2',
+      accepts_name: true,
+      category: 'quadruped',
+      frames: [],
+      mounts: [],
+    });
+    const presetPy = generateRigPythonCode(presetSpec, 'rig', { mode: 'class' });
+    expect(presetPy).toContain(
+      'def __init__(self, name: str | None = "leader", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, **kwargs: Any) -> None:',
+    );
+    expect(presetPy).toContain('super().__init__(name=name, **kwargs)');
+    expect(presetPy).toContain('rc.Fiducial.resolve(left_tag, size_m=0.14)');
+
+    // 5. Custom-named URDF without package_dirs AND URDF with package_dirs
+    const plainUrdf = attachTwoTags(
+      {
+        schema_version: 'rig.spec.v1',
+        name: 'custom_arm',
+        root_link: 'base_link',
+        base: { kind: 'urdf', path: 'robots/arm.urdf' },
+        frames: [],
+        mounts: [],
+      },
+      'base_link',
+    );
+    const plainUrdfPy = generateRigPythonCode(plainUrdf, 'rig', { mode: 'class' });
+    expect(plainUrdfPy).toContain(
+      'def __init__(self, name: str | None = "custom_arm", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, **kwargs: Any) -> None:',
+    );
+    expect(plainUrdfPy).toContain(
+      'super().__init__(name=name, left_tag=left_tag, right_tag=right_tag, **kwargs)',
+    );
+
+    const pkgUrdf = attachTwoTags(
+      {
+        schema_version: 'rig.spec.v1',
+        name: 'pkg_arm',
+        root_link: 'base_link',
+        base: {
+          kind: 'urdf',
+          path: 'robots/arm.urdf',
+          package_dirs: { arm_desc: '/opt/ros/arm_desc' },
+        },
+        frames: [],
+        mounts: [],
+      },
+      'base_link',
+    );
+    const pkgUrdfPy = generateRigPythonCode(pkgUrdf, 'rig', { mode: 'class' });
+    expect(pkgUrdfPy).toContain(
+      'def __init__(self, name: str | None = "pkg_arm", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, **kwargs: Any) -> None:',
+    );
+    expect(pkgUrdfPy).toContain(
+      'super().__init__(name=name, urdf=Path("robots/arm.urdf"), package_dirs={"arm_desc": "/opt/ros/arm_desc"}, **kwargs)',
+    );
+
+    // 6. Custom-named MJCF with fiducials
+    const mjcfSpec = attachTwoTags(
+      {
+        schema_version: 'rig.spec.v1',
+        name: 'mjcf_bot',
+        root_link: 'trunk',
+        base: { kind: 'mjcf', path: 'robots/bot.xml' },
+        frames: [],
+        mounts: [],
+      },
+      'trunk',
+    );
+    const mjcfPy = generateRigPythonCode(mjcfSpec, 'rig', { mode: 'class' });
+    expect(mjcfPy).toContain(
+      'def __init__(self, name: str | None = "mjcf_bot", *, left_tag: int | rc.Fiducial = 10, right_tag: int | rc.Fiducial = 11, **kwargs: Any) -> None:',
+    );
+    expect(mjcfPy).toContain(
+      'super().__init__(name=name, left_tag=left_tag, right_tag=right_tag, **kwargs)',
+    );
+
+    // 7. Standalone fiducial with custom name
+    const customTag = { ...leftTag, name: 'dock_marker' };
+    const customTagPy = generateRigPythonCode(customTag, 'tag', { mode: 'class' });
+    expect(customTagPy).toContain('def __init__(self, name: str | None = "dock_marker") -> None:');
+    expect(customTagPy).toContain('super().__init__(10, size_m=0.14, name=name)');
+  });
+
+  it('builds valid procedural GLB (embedded PNG + NEAREST sampler) and ROS Z-up STL plaques for URDF ZIP export', async () => {
+    const spec = { family: TAG36H11_FAMILY, tag_id: 7, size_m: 0.16 };
+    const expectedTotal = 0.16 * 1.25; // 0.20 m
+    const expectedHt = expectedTotal * 0.5; // 0.10 m
+
+    // 1. Validate PNG bytes
+    const png = renderFiducialPngBytes(spec, { pixelsPerCell: 8 });
+    expect(Array.from(png.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdrView = new DataView(png.buffer, png.byteOffset + 16, 8);
+    expect(ihdrView.getUint32(0, false)).toBe(80);
+    expect(ihdrView.getUint32(4, false)).toBe(80);
+
+    // 2. Validate GLB binary structure
+    const glb = buildFiducialGlbBytes(spec, { pixelsPerCell: 8 });
+    const glbView = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+    expect(glbView.getUint32(0, true)).toBe(0x46546c67); // "glTF"
+    expect(glbView.getUint32(4, true)).toBe(2);
+    expect(glbView.getUint32(8, true)).toBe(glb.byteLength);
+    const jsonLen = glbView.getUint32(12, true);
+    expect(glbView.getUint32(16, true)).toBe(0x4e4f534a); // "JSON"
+    const gltfJson = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLen))) as {
+      samplers: Array<{ magFilter: number; minFilter: number }>;
+      images: Array<{ mimeType: string; bufferView: number }>;
+      accessors: Array<{ min?: number[]; max?: number[] }>;
+      bufferViews: Array<{ byteOffset: number; byteLength: number }>;
+    };
+    expect(gltfJson.samplers[0]!.magFilter).toBe(9728);
+    expect(gltfJson.samplers[0]!.minFilter).toBe(9728);
+    expect(gltfJson.images[0]!.mimeType).toBe('image/png');
+    expect(gltfJson.accessors[0]!.min![0]).toBeCloseTo(-expectedHt, 5);
+    expect(gltfJson.accessors[0]!.max![0]).toBeCloseTo(expectedHt, 5);
+    expect(gltfJson.accessors[0]!.min![1]).toBeCloseTo(0, 6);
+    expect(gltfJson.accessors[0]!.max![1]).toBeCloseTo(0, 6);
+    expect(gltfJson.accessors[4]!.min![1]).toBeCloseTo(-DEFAULT_FIDUCIAL_THICKNESS_M, 6);
+
+    // Embedded PNG starts with PNG signature inside BIN chunk
+    const binStart = 20 + jsonLen + 8;
+    const pngBv = gltfJson.bufferViews[gltfJson.images[0]!.bufferView]!;
+    expect(
+      Array.from(glb.subarray(binStart + pngBv.byteOffset, binStart + pngBv.byteOffset + 8)),
+    ).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // 3. Validate binary STL geometry & exact bounds (1.25 * size_m x 1.25 * size_m x thickness, z in [-thickness, 0])
+    const stl = buildFiducialStlBytes(spec);
+    const stlView = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
+    const triCount = stlView.getUint32(80, true);
+    expect(triCount).toBe(12);
+    expect(stl.byteLength).toBe(84 + 12 * 50);
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (let t = 0; t < triCount; t++) {
+      const base = 84 + t * 50;
+      for (let v = 0; v < 3; v++) {
+        const vx = stlView.getFloat32(base + 12 + v * 12, true);
+        const vy = stlView.getFloat32(base + 16 + v * 12, true);
+        const vz = stlView.getFloat32(base + 20 + v * 12, true);
+        minX = Math.min(minX, vx);
+        maxX = Math.max(maxX, vx);
+        minY = Math.min(minY, vy);
+        maxY = Math.max(maxY, vy);
+        minZ = Math.min(minZ, vz);
+        maxZ = Math.max(maxZ, vz);
+      }
+    }
+    expect(maxX - minX).toBeCloseTo(expectedTotal, 5);
+    expect(maxY - minY).toBeCloseTo(expectedTotal, 5);
+    expect(minZ).toBeCloseTo(-DEFAULT_FIDUCIAL_THICKNESS_M, 6);
+    expect(maxZ).toBeCloseTo(0, 6);
+
+    // 4. End-to-end URDF join + ZIP bundling in both GLB and STL modes (zero network calls!)
+    const robot = makeSimpleRobotSpec('go2');
+    const tagLeft = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 1, size_m: 0.14 });
+    const tagRight = createFiducialRigSpec({ family: TAG36H11_FAMILY, tag_id: 2, size_m: 0.16 });
+    let composed = attachSubRig(robot, tagLeft, {
+      name: 'left_tag',
+      parent: 'base',
+      xyz: [0.05, 0.14, 0.04],
+      rpy_deg: [90, 0, 180],
+    }).spec;
+    composed = attachSubRig(composed, tagRight, {
+      name: 'right_tag',
+      parent: 'base',
+      xyz: [0.05, -0.14, 0.04],
+      rpy_deg: [90, 0, 0],
+    }).spec;
+
+    const fetchSpy = vi.fn();
+    const joined = await composeJoinedUrdfForSpec(composed, {
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(joined.meshes).toHaveLength(2);
+    expect(joined.meshes[0]!.fiducialSpec?.tag_id).toBe(1);
+    expect(joined.meshes[1]!.fiducialSpec?.tag_id).toBe(2);
+
+    // Standalone XML contains links + calibrated fixed joints
+    const parsedXml = parseUrdfXml(joined.urdfXml);
+    const joints = parsedXml.children.filter((c) => c.tag === 'joint');
+    const leftJoint = joints.find((j) =>
+      j.children.some((ch) => ch.tag === 'child' && ch.attrs.link === 'left_tag__tag'),
+    );
+    expect(leftJoint).toBeDefined();
+    expect(leftJoint!.attrs.type).toBe('fixed');
+    const leftOrigin = leftJoint!.children.find((ch) => ch.tag === 'origin')!;
+    expect(leftOrigin.attrs.xyz).toBe('0.05 0.14 0.04');
+
+    const readStoredZipEntries = (zipBytes: Uint8Array): Array<{ path: string; data: Uint8Array }> => {
+      const out: Array<{ path: string; data: Uint8Array }> = [];
+      const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+      const dec = new TextDecoder();
+      let off = 0;
+      while (off + 30 <= zipBytes.byteLength && view.getUint32(off, true) === 0x04034b50) {
+        const compSize = view.getUint32(off + 18, true);
+        const nameLen = view.getUint16(off + 26, true);
+        const extraLen = view.getUint16(off + 28, true);
+        const path = dec.decode(zipBytes.subarray(off + 30, off + 30 + nameLen));
+        const dataStart = off + 30 + nameLen + extraLen;
+        out.push({ path, data: zipBytes.subarray(dataStart, dataStart + compSize) });
+        off = dataStart + compSize;
+      }
+      return out;
+    };
+
+    // Bundle GLB ZIP
+    const glbZip = await bundleJoinedUrdfZip(joined, {
+      format: 'glb',
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      compression: 'store',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(glbZip.entryPaths.filter((p) => p.endsWith('.glb'))).toHaveLength(2);
+    const glbEntries = readStoredZipEntries(glbZip.zipBytes);
+    const firstGlbEntry = glbEntries.find((e) => e.path.endsWith('.glb'))!;
+    expect(new DataView(firstGlbEntry.data.buffer, firstGlbEntry.data.byteOffset, 4).getUint32(0, true)).toBe(
+      0x46546c67,
+    );
+
+    // Bundle STL ZIP
+    const stlFormatted = applyMeshExportFormat(joined, 'stl');
+    expect(stlFormatted.urdfXml).toContain('.stl');
+    expect(stlFormatted.urdfXml).not.toContain('.glb');
+    const stlZip = await bundleJoinedUrdfZip(joined, {
+      format: 'stl',
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      compression: 'store',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(stlZip.entryPaths.filter((p) => p.endsWith('.stl'))).toHaveLength(2);
+    const stlEntries = readStoredZipEntries(stlZip.zipBytes);
+    const firstStlEntry = stlEntries.find((e) => e.path.endsWith('.stl'))!;
+    expect(firstStlEntry.data.byteLength).toBe(84 + 12 * 50);
+
+    // Also verify sync joinRigSpecUrdf works standalone
+    const syncJoined = joinRigSpecUrdf(composed);
+    expect(syncJoined.meshes).toHaveLength(2);
   });
 });

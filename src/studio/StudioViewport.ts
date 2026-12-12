@@ -452,7 +452,6 @@ function resolveRigVisualIdentity(
     urdfSource: spec.urdf_source?.urdf_url ?? spec.assets?.urdf_source?.urdf_url ?? null,
     baseUrl: resolvedGlb ? '' : (effectiveBaseUrl ?? ''),
     base: resolvedGlb ? spec.base.kind : spec.base,
-    fiducial: spec.fiducial ?? null,
   });
   return { visualKey, inMemoryMaster };
 }

@@ -10,6 +10,7 @@ import {
   type MeshExportFormat,
 } from './urdfJoin';
 import { fetchWithGitHubLfsFallback, type FetchMeshBytesResult } from './urdfUrlUtils';
+import { buildFiducialGlbBytes, buildFiducialStlBytes } from '../studio/fiducials/plaqueExport';
 
 // ==================== IEEE CRC-32 ====================
 
@@ -400,10 +401,21 @@ export async function bundleJoinedUrdfZip(
   const formatted = applyMeshExportFormat(joined, options.format);
   const folder = sanitizeUrdfIdentifier(formatted.robotName);
 
-  // 1. Fetch unique mesh URLs
+  // 1. Fetch unique remote/catalog mesh URLs (skip procedural fiducial plaques)
+  const proceduralByUrl = new Map<string, Uint8Array>();
   const uniqueUrls: string[] = [];
   const seenUrls = new Set<string>();
   for (const mesh of formatted.meshes) {
+    if (mesh.fiducialSpec) {
+      if (!proceduralByUrl.has(mesh.url)) {
+        const bytes =
+          options.format === 'stl' && mesh.archivePath.toLowerCase().endsWith('.stl')
+            ? buildFiducialStlBytes(mesh.fiducialSpec)
+            : buildFiducialGlbBytes(mesh.fiducialSpec);
+        proceduralByUrl.set(mesh.url, bytes);
+      }
+      continue;
+    }
     if (!seenUrls.has(mesh.url)) {
       seenUrls.add(mesh.url);
       uniqueUrls.push(mesh.url);
@@ -439,11 +451,14 @@ export async function bundleJoinedUrdfZip(
     fetchedByUrl.set(url, fetched.bytes);
   }
 
-  // 2. Convert GLB-only meshes to binary STL when exporting in `stl` mode
+  // 2. Convert GLB-only meshes to binary STL when exporting in `stl` mode (procedural fiducials already built directly)
   const meshesToConvert =
     options.format === 'stl'
       ? formatted.meshes.filter(
-          (m) => m.format === 'glb' && m.archivePath.toLowerCase().endsWith('.stl'),
+          (m) =>
+            !m.fiducialSpec &&
+            m.format === 'glb' &&
+            m.archivePath.toLowerCase().endsWith('.stl'),
         )
       : [];
 
@@ -497,7 +512,9 @@ export async function bundleJoinedUrdfZip(
   for (const mesh of formatted.meshes) {
     const convertKey = `${mesh.url}::${mesh.coordinateSystem}`;
     const payload =
-      convertedByKey.get(convertKey) ?? fetchedByUrl.get(mesh.url);
+      proceduralByUrl.get(mesh.url) ??
+      convertedByKey.get(convertKey) ??
+      fetchedByUrl.get(mesh.url);
     if (!payload) {
       throw new Error(`Missing mesh bytes for "${mesh.archivePath}"`);
     }

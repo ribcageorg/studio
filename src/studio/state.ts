@@ -1,6 +1,6 @@
 import { collectRigLinks } from '../spec/loader';
 import type { FiducialSpec, MountHintSpec, RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
-import { normalizeFiducialSpec } from './fiducials';
+import { getFiducialSpec, normalizeFiducialSpec } from './fiducials';
 
 export interface FloorItem {
   id: string;
@@ -946,7 +946,7 @@ export function updateMountFiducialAtPath(
   if (!targetMount) {
     throw new Error(`Mount "${mountPath.join('/')}" not found`);
   }
-  const existing = targetMount.rig.fiducial;
+  const existing = getFiducialSpec(targetMount.rig);
   if (!existing) {
     throw new Error(`Mount "${mountPath.join('/')}" is not a fiducial mount`);
   }
@@ -954,8 +954,25 @@ export function updateMountFiducialAtPath(
     family: patch.family ?? existing.family,
     tag_id: patch.tag_id ?? existing.tag_id,
     size_m: patch.size_m ?? existing.size_m,
+    ...(patch.thickness_m !== undefined
+      ? { thickness_m: patch.thickness_m }
+      : existing.thickness_m !== undefined
+        ? { thickness_m: existing.thickness_m }
+        : {}),
+    ...(patch.quiet_zone_cells !== undefined
+      ? { quiet_zone_cells: patch.quiet_zone_cells }
+      : existing.quiet_zone_cells !== undefined
+        ? { quiet_zone_cells: existing.quiet_zone_cells }
+        : {}),
   });
-  targetMount.rig.fiducial = merged;
+  targetMount.rig.base = {
+    kind: 'fiducial',
+    family: merged.family,
+    tag_id: merged.tag_id,
+    size_m: merged.size_m,
+    ...(merged.thickness_m !== undefined ? { thickness_m: merged.thickness_m } : {}),
+    ...(merged.quiet_zone_cells !== undefined ? { quiet_zone_cells: merged.quiet_zone_cells } : {}),
+  };
   next.links = collectRigLinks(next);
   return {
     spec: next,

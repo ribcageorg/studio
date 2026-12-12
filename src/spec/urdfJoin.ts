@@ -4,6 +4,7 @@ import { resolveAssetUrl } from './loader';
 import type {
   AssetCoordinateSystem,
   CatalogUrdfSource,
+  FiducialSpec,
   JointSpec,
   PrimitiveBodySpec,
   PrimitiveShapeSpec,
@@ -17,6 +18,11 @@ import {
   type CatalogEntry,
   type LoadedCatalog,
 } from '../studio/catalog';
+import {
+  computeFiducialPlaqueDimensions,
+  DEFAULT_FIDUCIAL_THICKNESS_M,
+  getFiducialSpec,
+} from '../studio/fiducials';
 
 const DEG2RAD = Math.PI / 180;
 const DEFAULT_DENSITY_KG_M3 = 500;
@@ -42,6 +48,8 @@ export interface MeshFileRef {
   glbUrl?: string;
   /** Coordinate convention of `glbUrl` */
   glbCoordinateSystem?: AssetCoordinateSystem;
+  /** Declarative fiducial marker spec for procedural GLB / STL plaque synthesis (no network fetch) */
+  fiducialSpec?: FiducialSpec;
 }
 
 export interface JoinedUrdfSummary {
@@ -799,6 +807,56 @@ function ensureStubHostLinks(
   }
 }
 
+function buildProceduralFiducialUri(fid: FiducialSpec): string {
+  const thickness = fid.thickness_m ?? DEFAULT_FIDUCIAL_THICKNESS_M;
+  const qz = fid.quiet_zone_cells ?? 1;
+  return `fiducial://${sanitizeUrdfIdentifier(fid.family)}_${Math.trunc(fid.tag_id)}_${formatNum(fid.size_m)}_${formatNum(thickness)}_${qz}.glb`;
+}
+
+function synthesizeFiducialUrdf(spec: RigSpec): XmlElement {
+  const fid = getFiducialSpec(spec);
+  if (!fid) {
+    throw new Error('synthesizeFiducialUrdf called on non-fiducial spec');
+  }
+  const thicknessM = fid.thickness_m ?? DEFAULT_FIDUCIAL_THICKNESS_M;
+  const dims = computeFiducialPlaqueDimensions({ ...fid, thickness_m: thicknessM });
+  const totalSizeM = dims.totalSizeM;
+  const massKg = Math.max(0.005, totalSizeM * totalSizeM * thicknessM * 1200);
+  const ixx = (massKg * (totalSizeM * totalSizeM + thicknessM * thicknessM)) / 12;
+  const izz = (massKg * (totalSizeM * totalSizeM + totalSizeM * totalSizeM)) / 12;
+  const centerZ = -0.5 * thicknessM;
+  const fidUri = buildProceduralFiducialUri(fid);
+
+  const linkChildren: XmlElement[] = [
+    makeInertialElement({
+      mass: massKg,
+      com: [0, 0, centerZ],
+      ixx,
+      iyy: ixx,
+      izz,
+      ixy: 0,
+      ixz: 0,
+      iyz: 0,
+    }),
+    makeEl('visual', { name: `${sanitizeUrdfIdentifier(spec.name)}_visual` }, [
+      makeEl('origin', { xyz: '0 0 0', rpy: '0 0 0' }),
+      makeEl('geometry', {}, [makeEl('mesh', { filename: fidUri })]),
+    ]),
+    makeEl('collision', { name: `${sanitizeUrdfIdentifier(spec.name)}_collision` }, [
+      makeEl('origin', { xyz: formatVec3([0, 0, centerZ]), rpy: '0 0 0' }),
+      makeEl('geometry', {}, [
+        makeEl('box', { size: formatVec3([totalSizeM, totalSizeM, thicknessM]) }),
+      ]),
+    ]),
+  ];
+
+  const definedLinks = new Set<string>([spec.root_link]);
+  const children: XmlElement[] = [makeEl('link', { name: spec.root_link }, linkChildren)];
+  ensureStubHostLinks(spec, definedLinks, children);
+
+  return makeEl('robot', { name: sanitizeUrdfIdentifier(spec.name) }, children);
+}
+
 function synthesizeGlbFallbackUrdf(spec: RigSpec): XmlElement {
   const { size, center } = computeFallbackBoxAndCenterRos(spec);
   const boxShape: PrimitiveShapeSpec = { kind: 'box', size };
@@ -965,6 +1023,30 @@ function rewriteMeshElementsInTree(
 ): void {
   if (el.tag === 'mesh' && el.attrs.filename) {
     const rawFilename = el.attrs.filename;
+    const fiducialSpec =
+      rawFilename.startsWith('fiducial://') ? getFiducialSpec(rigSpec) : null;
+    if (fiducialSpec) {
+      const dedupKey = `fiducial::${rawFilename}`;
+      let ref = ctx.meshDedup.get(dedupKey);
+      if (!ref) {
+        const readableName = `${sanitizeUrdfIdentifier(fiducialSpec.family)}_${Math.trunc(fiducialSpec.tag_id)}.glb`;
+        const archivePath = allocateArchivePath(prefix, readableName, ctx.usedArchivePaths, 'glb');
+        ref = {
+          archivePath,
+          url: rawFilename,
+          originalFilename: rawFilename,
+          format: 'glb',
+          rigPath: [...rigPath],
+          coordinateSystem: 'gltf_y_up',
+          fiducialSpec,
+        };
+        ctx.meshDedup.set(dedupKey, ref);
+        ctx.meshes.push(ref);
+      }
+      el.attrs.filename = ref.archivePath;
+      return;
+    }
+
     const resolvedUrl = isSynthesizedGlb
       ? rawFilename
       : resolveMeshUrlFromMap(rawFilename, source?.meshes, source?.baseUrl);
@@ -1054,6 +1136,10 @@ function mergeRigRecursive(
       throw new Error(`Expected <robot> root element in URDF for rig "${spec.name}", got <${parsed.tag}>`);
     }
     robotEl = cloneXmlElement(parsed);
+  } else if (spec.base.kind === 'fiducial') {
+    robotEl = synthesizeFiducialUrdf(spec);
+    isSynthesizedGlb = true;
+    ctx.synthesizedRigs.push(rigPath.length > 0 ? rigPath.join('/') : spec.name);
   } else if (spec.base.kind === 'primitives') {
     robotEl = synthesizePrimitiveUrdf(spec);
     ctx.synthesizedRigs.push(rigPath.length > 0 ? rigPath.join('/') : spec.name);
@@ -1298,7 +1384,11 @@ export function applyMeshExportFormat(
     return {
       robotName: result.robotName,
       urdfXml: result.urdfXml,
-      meshes: result.meshes.map((m) => ({ ...m, rigPath: [...m.rigPath] })),
+      meshes: result.meshes.map((m) => ({
+        ...m,
+        rigPath: [...m.rigPath],
+        ...(m.fiducialSpec ? { fiducialSpec: { ...m.fiducialSpec } } : {}),
+      })),
       summary: {
         ...result.summary,
         synthesizedRigs: [...result.summary.synthesizedRigs],
@@ -1316,7 +1406,11 @@ export function applyMeshExportFormat(
 
   const nextMeshes: MeshFileRef[] = result.meshes.map((mesh) => {
     if (mesh.format !== 'glb') {
-      return { ...mesh, rigPath: [...mesh.rigPath] };
+      return {
+        ...mesh,
+        rigPath: [...mesh.rigPath],
+        ...(mesh.fiducialSpec ? { fiducialSpec: { ...mesh.fiducialSpec } } : {}),
+      };
     }
     const baseTarget = mesh.archivePath.replace(/\.glb$/i, '.stl');
     let nextPath = baseTarget.endsWith('.stl') ? baseTarget : `${baseTarget}.stl`;
@@ -1334,6 +1428,7 @@ export function applyMeshExportFormat(
       ...mesh,
       archivePath: nextPath,
       rigPath: [...mesh.rigPath],
+      ...(mesh.fiducialSpec ? { fiducialSpec: { ...mesh.fiducialSpec } } : {}),
     };
   });
 
@@ -1528,6 +1623,9 @@ export async function composeJoinedUrdfForSpec(
 
   await Promise.all(
     rigNodes.map(async ({ rig, pathKey }) => {
+      if (rig.base.kind === 'fiducial') {
+        return;
+      }
       let urdfSource: CatalogUrdfSource | undefined =
         rig.urdf_source ?? rig.assets?.urdf_source ?? undefined;
       let urdfUrl = rig.assets?.urdf;

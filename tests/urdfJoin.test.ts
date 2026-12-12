@@ -1117,7 +1117,14 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
         expect(ref, `entry ${entry.id}: dangling mesh ref "${mp}"`).toBeDefined();
         const isCdn = IMMUTABLE_GITHUB_RAW_RE.test(ref!.url);
         const isLocalCatalog = ref!.url.startsWith(`${REAL_CATALOG_ORIGIN}/catalog/`);
-        expect(isCdn || isLocalCatalog, `${entry.id}: unexpected mesh URL ${ref!.url}`).toBe(true);
+        const isProceduralFiducial = Boolean(ref!.fiducialSpec) && ref!.url.startsWith('fiducial://');
+        expect(
+          isCdn || isLocalCatalog || isProceduralFiducial,
+          `${entry.id}: unexpected mesh URL ${ref!.url}`,
+        ).toBe(true);
+        if (isProceduralFiducial) {
+          continue;
+        }
         if (upstreamRobotIds.has(entry.id)) {
           expect(isCdn, `${entry.id}: upstream robot mesh should use immutable CDN URL (${ref!.url})`).toBe(
             true,
