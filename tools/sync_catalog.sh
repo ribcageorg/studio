@@ -141,6 +141,9 @@ else:
 PY
 fi
 
+echo "Pruning unreferenced top-level catalog .glb and .rig.json files..."
+"$PYTHON_BIN" "$ROOT_DIR/tools/prune_catalog_orphans.py" "$ROOT_DIR/public/catalog"
+
 echo "Sync complete — size summary:"
 du -sh "$ROOT_DIR/public/catalog"
 if [ -d "$ROOT_DIR/public/catalog/urdf" ]; then
