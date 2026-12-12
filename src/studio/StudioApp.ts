@@ -18,10 +18,26 @@ import { createEl } from '../shared/dom';
 import { applyThemeTokens } from '../shared/theme';
 import {
   BuildPersistenceController,
+  computeRigSpecFingerprint,
   loadPersistedRigBuild,
   rehydratePersistedRigSpec,
   resolveApiTargetEntry,
 } from './buildPersistence';
+import {
+  computeSavedRigFingerprint,
+  computeSavedRigSummary,
+  createSavedRig,
+  deleteSavedRig,
+  duplicateSavedRig,
+  formatSavedRigTimestamp,
+  getSavedRig,
+  listSavedRigs,
+  rehydrateSavedRig,
+  renameSavedRig,
+  suggestSaveAsName,
+  updateSavedRig,
+  type SavedRigRecord,
+} from './savedRigs';
 import {
   CatalogSpecLoader,
   computeCatalogCategoryPills,
@@ -106,9 +122,61 @@ import {
   type WidgetPreviewModalController,
 } from './widgetPreviewModal';
 
-type LeftTab = 'catalog' | 'hierarchy';
-type ModalMode = 'import' | 'export' | 'urdf' | 'python' | 'widget' | null;
+export type LeftTab = 'catalog' | 'saved';
+export type RightTab = 'tf_edit' | 'tf_tree' | 'contract';
+type ModalMode = 'import' | 'export' | 'urdf' | 'python' | 'widget' | 'save_as' | null;
 export type StudioViewMode = 'rig' | 'graph';
+
+const SAVED_DRAG_ID_PREFIX = 'saved:';
+
+function isSavedDragId(dragId: string): boolean {
+  return dragId.startsWith(SAVED_DRAG_ID_PREFIX) && dragId.length > SAVED_DRAG_ID_PREFIX.length;
+}
+
+function parseSavedDragId(dragId: string): string | null {
+  return isSavedDragId(dragId) ? dragId.slice(SAVED_DRAG_ID_PREFIX.length) : null;
+}
+
+function makeSavedDragId(savedRigId: string): string {
+  return `${SAVED_DRAG_ID_PREFIX}${savedRigId}`;
+}
+
+export function parseStudioRightTab(raw: string | null | undefined): RightTab | null {
+  const normalized = raw?.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'tf_edit' || normalized === 'tf-edit' || normalized === 'edit' || normalized === 'inspector') {
+    return 'tf_edit';
+  }
+  if (
+    normalized === 'tf_tree' ||
+    normalized === 'tf-tree' ||
+    normalized === 'tree' ||
+    normalized === 'hierarchy'
+  ) {
+    return 'tf_tree';
+  }
+  if (normalized === 'contract' || normalized === 'drivers') {
+    return 'contract';
+  }
+  return null;
+}
+
+export function parseStudioTabs(params: URLSearchParams): {
+  leftTab: LeftTab;
+  rightTab: RightTab;
+} {
+  const rawTab = params.get('tab')?.trim().toLowerCase();
+  const explicitRight = parseStudioRightTab(
+    params.get('rightTab') ?? params.get('right_tab'),
+  );
+  if (rawTab === 'saved') {
+    return { leftTab: 'saved', rightTab: explicitRight ?? 'tf_edit' };
+  }
+  if (rawTab === 'hierarchy' || rawTab === 'tf_tree' || rawTab === 'tf-tree') {
+    return { leftTab: 'catalog', rightTab: explicitRight ?? 'tf_tree' };
+  }
+  return { leftTab: 'catalog', rightTab: explicitRight ?? 'tf_edit' };
+}
 
 export function parseStudioViewMode(params: URLSearchParams): StudioViewMode {
   const rawView = params.get('view')?.trim().toLowerCase();
@@ -138,7 +206,8 @@ export interface StudioAppOptions {
   initialRigId?: string | null;
   initialExploded?: boolean;
   initialModal?: ModalMode;
-  initialTab?: LeftTab;
+  initialTab?: LeftTab | 'hierarchy';
+  initialRightTab?: RightTab;
   initialGizmo?: GizmoMode;
   initialSelect?: string | null;
   initialSnapPreview?: boolean;
@@ -178,7 +247,9 @@ export function getBlankDragImage(): HTMLImageElement | null {
 const CATALOG_DRAG_THRESHOLD_PX = 4;
 
 interface ActivePointerCatalogDrag {
-  entry: CatalogEntry;
+  dragId: string;
+  entry?: CatalogEntry;
+  savedRig?: SavedRigRecord;
   cardEl: HTMLElement;
   pointerId: number;
   startClientX: number;
@@ -264,6 +335,7 @@ export class RibcageStudioApp {
   private rigBootstrapped = false;
   private graphWorkspace: GraphWorkspace | null = null;
   private leftTab: LeftTab;
+  private rightTab: RightTab;
   private activeWorld: WorldKey = 'mujoco';
   private gizmoMode: GizmoMode;
   private readonly snapEnabled = true;
@@ -291,6 +363,13 @@ export class RibcageStudioApp {
   private destroyed = false;
   private readonly catalogLoader: CatalogSpecLoader;
   private readonly buildPersistence: BuildPersistenceController;
+  private savedRigs: SavedRigRecord[] = [];
+  private activeSavedRigId: string | null = null;
+  private activeSavedRigFingerprint: string | null = null;
+  private renamingSavedRigId: string | null = null;
+  private readonly savedRigPreviewCache = new Map<string, RigSpec>();
+  private savedFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveJustCompleted = false;
   private restoreBannerText = '';
   private readonly loadingCatalogIds = new Map<
     string,
@@ -323,6 +402,10 @@ export class RibcageStudioApp {
   private translateBtnEl!: HTMLButtonElement;
   private rotateBtnEl!: HTMLButtonElement;
   private explodeBtnEl!: HTMLButtonElement;
+  private saveBtnEl!: HTMLButtonElement;
+  private saveBtnLabelEl!: HTMLElement;
+  private saveBtnDirtyDotEl!: HTMLElement;
+  private saveAsBtnEl!: HTMLButtonElement;
   private exportMenuBtnEl!: HTMLButtonElement;
   private exportMenuEl!: HTMLElement;
   private exportPythonBtnEl!: HTMLButtonElement;
@@ -333,11 +416,15 @@ export class RibcageStudioApp {
   private rigWorkspaceEl!: HTMLElement;
   private graphWorkspaceEl!: HTMLElement;
   private catalogTabBtnEl!: HTMLButtonElement;
-  private hierarchyTabBtnEl!: HTMLButtonElement;
+  private savedTabBtnEl!: HTMLButtonElement;
+  private savedTabCountEl!: HTMLElement;
   private leftBodyEl!: HTMLElement;
   private viewportHostEl!: HTMLElement;
   private statusBannerEl!: HTMLElement;
   private statusBannerTextEl!: HTMLElement;
+  private tfEditTabBtnEl!: HTMLButtonElement;
+  private tfTreeTabBtnEl!: HTMLButtonElement;
+  private contractTabBtnEl!: HTMLButtonElement;
   private rightBodyEl!: HTMLElement;
   private modalRootEl!: HTMLElement;
   private toastEl!: HTMLElement;
@@ -368,7 +455,16 @@ export class RibcageStudioApp {
     this.activeView =
       options.initialView ??
       (options.initialGraphSampleId?.trim() || options.initialGraphUrl?.trim() ? 'graph' : 'rig');
-    this.leftTab = options.initialTab ?? 'catalog';
+    if (options.initialTab === 'saved') {
+      this.leftTab = 'saved';
+      this.rightTab = options.initialRightTab ?? 'tf_edit';
+    } else if (options.initialTab === 'hierarchy') {
+      this.leftTab = 'catalog';
+      this.rightTab = options.initialRightTab ?? 'tf_tree';
+    } else {
+      this.leftTab = 'catalog';
+      this.rightTab = options.initialRightTab ?? 'tf_edit';
+    }
     this.gizmoMode = options.initialGizmo ?? 'translate';
     this.exploded = Boolean(options.initialExploded);
     this.renderStyle =
@@ -384,7 +480,9 @@ export class RibcageStudioApp {
     this.catalogLoader = new CatalogSpecLoader({ fetchImpl: options.fetchImpl });
     this.buildPersistence = new BuildPersistenceController({
       getBaseUrl: () => this.catalog?.baseUrl,
+      getActiveSavedRigId: () => this.activeSavedRigId,
     });
+    this.refreshSavedRigsFromStorage();
 
     this.applyTheme(this.theme);
     this.buildShell();
@@ -537,6 +635,31 @@ export class RibcageStudioApp {
     importBtn.setAttribute('data-action', 'import-rig');
     importBtn.addEventListener('click', () => this.openModal('import'));
 
+    this.saveBtnEl = createEl('button', 'st-btn studio-save-btn');
+    this.saveBtnEl.type = 'button';
+    this.saveBtnEl.setAttribute('data-action', 'save-rig');
+    this.saveBtnEl.title = 'Save rig to browser storage (Ctrl+S)';
+    this.saveBtnDirtyDotEl = createEl('span', 'studio-dirty-dot');
+    this.saveBtnDirtyDotEl.setAttribute('aria-hidden', 'true');
+    this.saveBtnLabelEl = createEl('span', 'studio-save-btn-label', 'Save');
+    this.saveBtnEl.append(this.saveBtnDirtyDotEl, this.saveBtnLabelEl);
+    this.saveBtnEl.addEventListener('click', () => {
+      this.commitPendingNumericEdit();
+      this.handleSaveRig();
+    });
+
+    this.saveAsBtnEl = createEl('button', 'st-btn', 'Save As');
+    this.saveAsBtnEl.type = 'button';
+    this.saveAsBtnEl.setAttribute('data-action', 'save-as-rig');
+    this.saveAsBtnEl.title = 'Save current rig as a new named entry in Saved';
+    this.saveAsBtnEl.addEventListener('click', () => {
+      this.commitPendingNumericEdit();
+      this.openSaveAsModal();
+    });
+
+    const saveGroup = createEl('div', 'studio-tool-group');
+    saveGroup.append(this.saveBtnEl, this.saveAsBtnEl);
+
     this.exportMenuBtnEl = createEl('button', 'st-btn is-accent studio-export-trigger', 'Export ▾');
     this.exportMenuBtnEl.type = 'button';
     this.exportMenuBtnEl.setAttribute('data-action', 'export-menu');
@@ -615,6 +738,7 @@ export class RibcageStudioApp {
 
     this.rigRightControlsEl.append(
       importBtn,
+      saveGroup,
       this.exportMenuBtnEl,
       createEl('span', 'studio-divider'),
     );
@@ -632,18 +756,27 @@ export class RibcageStudioApp {
     // 2. 3-Pane Workspace
     const workspace = createEl('div', 'studio-workspace');
 
-    // Left Sidebar
+    // Left Sidebar (Assets: Catalog | Saved)
     const leftPane = createEl('aside', 'studio-pane studio-pane-left');
     const leftTabs = createEl('div', 'studio-tabs');
+    leftTabs.setAttribute('role', 'tablist');
+    leftTabs.setAttribute('aria-label', 'Assets');
     this.catalogTabBtnEl = createEl('button', 'studio-tab', 'Catalog');
     this.catalogTabBtnEl.type = 'button';
+    this.catalogTabBtnEl.setAttribute('role', 'tab');
+    this.catalogTabBtnEl.setAttribute('data-left-tab', 'catalog');
     this.catalogTabBtnEl.addEventListener('click', () => this.setLeftTab('catalog'));
 
-    this.hierarchyTabBtnEl = createEl('button', 'studio-tab', 'Hierarchy');
-    this.hierarchyTabBtnEl.type = 'button';
-    this.hierarchyTabBtnEl.addEventListener('click', () => this.setLeftTab('hierarchy'));
+    this.savedTabBtnEl = createEl('button', 'studio-tab');
+    this.savedTabBtnEl.type = 'button';
+    this.savedTabBtnEl.setAttribute('role', 'tab');
+    this.savedTabBtnEl.setAttribute('data-left-tab', 'saved');
+    this.savedTabCountEl = createEl('span', 'studio-tab-count');
+    this.savedTabCountEl.hidden = true;
+    this.savedTabBtnEl.append(createEl('span', undefined, 'Saved'), this.savedTabCountEl);
+    this.savedTabBtnEl.addEventListener('click', () => this.setLeftTab('saved'));
 
-    leftTabs.append(this.catalogTabBtnEl, this.hierarchyTabBtnEl);
+    leftTabs.append(this.catalogTabBtnEl, this.savedTabBtnEl);
     this.leftBodyEl = createEl('div', 'studio-pane-body');
     leftPane.append(leftTabs, this.leftBodyEl);
 
@@ -689,10 +822,20 @@ export class RibcageStudioApp {
         onTransformCommit: (sel, xyz, rpyDeg) =>
           this.handleCommitViewportTransform(sel, xyz, rpyDeg),
         onDropCatalogItem: (catalogId, parentFrame, dropOpts) => {
-          void this.attachCatalogEntryById(catalogId, parentFrame, dropOpts);
+          const savedId = parseSavedDragId(catalogId);
+          if (savedId) {
+            void this.attachSavedRigById(savedId, parentFrame, dropOpts);
+          } else {
+            void this.attachCatalogEntryById(catalogId, parentFrame, dropOpts);
+          }
         },
         onDropCatalogItemOnFloor: (catalogId, transform) => {
-          void this.placeCatalogEntryOnFloor(catalogId, transform);
+          const savedId = parseSavedDragId(catalogId);
+          if (savedId) {
+            void this.placeSavedRigOnFloor(savedId, transform);
+          } else {
+            void this.placeCatalogEntryOnFloor(catalogId, transform);
+          }
         },
         onMoveFloorItem: (floorItemId, transform) => {
           this.handleMoveFloorItem(floorItemId, transform);
@@ -732,8 +875,7 @@ export class RibcageStudioApp {
           this.showToast(message);
         },
         getActiveDragCatalogId: () => this.activeDragCatalogId,
-        getActiveDragCatalogSpec: () =>
-          this.activeDragCatalogId ? this.catalogLoader.getCached(this.activeDragCatalogId) : null,
+        getActiveDragCatalogSpec: () => this.getActiveDragSpec(this.activeDragCatalogId),
         onCancelCatalogDrag: () => {
           this.endPointerCatalogDrag();
         },
@@ -741,13 +883,31 @@ export class RibcageStudioApp {
       },
     });
 
-    // Right Inspector
+    // Right Sidebar (Current Rig: TF Edit | TF Tree | Contract)
     const rightPane = createEl('aside', 'studio-pane studio-pane-right');
-    const rightHead = createEl('div', 'studio-tabs');
-    rightHead.style.gridTemplateColumns = '1fr';
-    const inspTitle = createEl('div', 'studio-tab is-active', 'Inspector · Contract · Drivers');
-    inspTitle.style.cursor = 'default';
-    rightHead.appendChild(inspTitle);
+    const rightHead = createEl('div', 'studio-tabs is-three');
+    rightHead.setAttribute('role', 'tablist');
+    rightHead.setAttribute('aria-label', 'Current Rig');
+
+    this.tfEditTabBtnEl = createEl('button', 'studio-tab', 'TF Edit');
+    this.tfEditTabBtnEl.type = 'button';
+    this.tfEditTabBtnEl.setAttribute('role', 'tab');
+    this.tfEditTabBtnEl.setAttribute('data-right-tab', 'tf_edit');
+    this.tfEditTabBtnEl.addEventListener('click', () => this.setRightTab('tf_edit'));
+
+    this.tfTreeTabBtnEl = createEl('button', 'studio-tab', 'TF Tree');
+    this.tfTreeTabBtnEl.type = 'button';
+    this.tfTreeTabBtnEl.setAttribute('role', 'tab');
+    this.tfTreeTabBtnEl.setAttribute('data-right-tab', 'tf_tree');
+    this.tfTreeTabBtnEl.addEventListener('click', () => this.setRightTab('tf_tree'));
+
+    this.contractTabBtnEl = createEl('button', 'studio-tab', 'Contract');
+    this.contractTabBtnEl.type = 'button';
+    this.contractTabBtnEl.setAttribute('role', 'tab');
+    this.contractTabBtnEl.setAttribute('data-right-tab', 'contract');
+    this.contractTabBtnEl.addEventListener('click', () => this.setRightTab('contract'));
+
+    rightHead.append(this.tfEditTabBtnEl, this.tfTreeTabBtnEl, this.contractTabBtnEl);
     this.rightBodyEl = createEl('div', 'studio-pane-body');
     rightPane.append(rightHead, this.rightBodyEl);
 
@@ -863,9 +1023,24 @@ export class RibcageStudioApp {
         return;
       }
 
-      if (isTextInput || this.modalMode !== null || this.activeView !== 'rig') return;
-
       const lower = e.key.toLowerCase();
+
+      // Save shortcut (Ctrl/Cmd+S) in Rig Builder mode — works even when an inspector input has focus
+      if (
+        this.activeView === 'rig' &&
+        this.modalMode === null &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        lower === 's'
+      ) {
+        e.preventDefault();
+        this.commitPendingNumericEdit();
+        this.handleSaveRig();
+        return;
+      }
+
+      if (isTextInput || this.modalMode !== null || this.activeView !== 'rig') return;
 
       // Undo / Redo shortcuts (#8067)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -948,6 +1123,7 @@ export class RibcageStudioApp {
       return;
     }
 
+    this.refreshSavedRigsFromStorage();
     this.renderLeftPane();
 
     // Determine initial rig load:
@@ -985,6 +1161,7 @@ export class RibcageStudioApp {
             return;
           }
           this.spec = composeDefaultGo2StartupRig({ go2, compute, lidar, respeaker });
+          this.setActiveSavedRig(null);
           this.inspectorError = null;
           this.selection = null;
           this.updateRigBadge();
@@ -1099,8 +1276,12 @@ export class RibcageStudioApp {
       const persisted = loadPersistedRigBuild({ baseUrl: this.catalog.baseUrl });
       if (persisted.status === 'ok') {
         try {
+          const restoredActiveRecord = persisted.build.activeSavedRigId
+            ? (this.savedRigs.find((r) => r.id === persisted.build.activeSavedRigId) ?? null)
+            : null;
           const { warnings } = await this.applyRestoredOrOverrideSpec(persisted.build.spec, {
             showRestoreProgress: true,
+            activeSavedRig: restoredActiveRecord,
           });
           if (!this.destroyed && this.spec) {
             if (warnings.length > 0) {
@@ -1301,6 +1482,7 @@ export class RibcageStudioApp {
       progressVerb?: string;
       recordHistory?: boolean;
       persist?: boolean;
+      activeSavedRig?: SavedRigRecord | null;
     },
   ): Promise<{
     applied: boolean;
@@ -1344,6 +1526,7 @@ export class RibcageStudioApp {
       this.recordHistoryCheckpoint();
     }
     this.spec = rehydratedSpec;
+    this.setActiveSavedRig(opts?.activeSavedRig ?? null);
     if (opts?.persist) {
       this.buildPersistence.saveNow(this.spec);
     }
@@ -1432,6 +1615,7 @@ export class RibcageStudioApp {
     });
 
     this.spec = withLidar.spec;
+    this.setActiveSavedRig(null);
     this.selection = null;
     this.inspectorError = null;
     this.updateRigBadge();
@@ -1460,6 +1644,7 @@ export class RibcageStudioApp {
         this.recordHistoryCheckpoint();
       }
       this.spec = loadedSpec;
+      this.setActiveSavedRig(null);
       if (opts?.persist !== false) {
         this.buildPersistence.saveNow(this.spec);
       }
@@ -1806,6 +1991,7 @@ export class RibcageStudioApp {
     const removedName = this.spec.name;
     this.recordHistoryCheckpoint();
     this.spec = null;
+    this.setActiveSavedRig(null);
     this.buildPersistence.clear();
     this.selection = null;
     this.inspectorError = null;
@@ -2079,9 +2265,6 @@ export class RibcageStudioApp {
     this.selection = normalized;
     this.inspectorError = null;
     this.viewport.setSelection(normalized);
-    if (this.leftTab === 'hierarchy') {
-      this.renderLeftPane();
-    }
     this.renderRightPane();
   }
 
@@ -2162,6 +2345,8 @@ export class RibcageStudioApp {
     if (this.numericInputs.yaw) this.numericInputs.yaw.value = formatCoord(rpyDeg[2], 2);
     if (this.spec && sel.kind !== 'floor') {
       this.buildPersistence.scheduleSave(this.spec);
+      this.updateRigBadge();
+      this.syncToolbarButtons();
     }
   }
 
@@ -2177,10 +2362,14 @@ export class RibcageStudioApp {
     if (this.gizmoPreDragSnapshot) {
       this.history.push(this.gizmoPreDragSnapshot);
       this.gizmoPreDragSnapshot = null;
-      this.syncToolbarButtons();
     }
     if (this.spec && sel.kind !== 'floor') {
       this.buildPersistence.saveNow(this.spec);
+    }
+    this.updateRigBadge();
+    this.syncToolbarButtons();
+    if (this.leftTab === 'saved') {
+      this.renderLeftPane();
     }
   }
 
@@ -2355,16 +2544,461 @@ export class RibcageStudioApp {
     this.syncToolbarButtons();
   }
 
-  private setLeftTab(tab: LeftTab): void {
+  public getLeftTab(): LeftTab {
+    return this.leftTab;
+  }
+
+  public getRightTab(): RightTab {
+    return this.rightTab;
+  }
+
+  public setLeftTab(tab: LeftTab): void {
     this.leftTab = tab;
+    if (tab !== 'saved') {
+      this.renamingSavedRigId = null;
+    }
     this.syncToolbarButtons();
     this.renderLeftPane();
   }
 
+  public setRightTab(tab: RightTab): void {
+    this.rightTab = tab;
+    this.syncToolbarButtons();
+    this.renderRightPane();
+  }
+
+  public getSavedRigs(): readonly SavedRigRecord[] {
+    return this.savedRigs;
+  }
+
+  public getActiveSavedRig(): SavedRigRecord | null {
+    if (!this.activeSavedRigId) return null;
+    return this.savedRigs.find((r) => r.id === this.activeSavedRigId) ?? null;
+  }
+
+  public isDirty(): boolean {
+    if (!this.activeSavedRigId || this.activeSavedRigFingerprint === null || !this.spec) {
+      return false;
+    }
+    return (
+      computeRigSpecFingerprint(this.spec, this.catalog?.baseUrl) !==
+      this.activeSavedRigFingerprint
+    );
+  }
+
+  private refreshSavedRigsFromStorage(): void {
+    const res = listSavedRigs({ baseUrl: this.catalog?.baseUrl });
+    if (res.ok) {
+      this.savedRigs = res.value;
+    } else if (res.code !== 'corrupt_store') {
+      this.savedRigs = [];
+    }
+    if (this.activeSavedRigId && !this.savedRigs.some((r) => r.id === this.activeSavedRigId)) {
+      this.activeSavedRigId = null;
+      this.activeSavedRigFingerprint = null;
+    }
+    this.savedRigPreviewCache.clear();
+  }
+
+  private setActiveSavedRig(record: SavedRigRecord | null): void {
+    this.activeSavedRigId = record?.id ?? null;
+    this.activeSavedRigFingerprint = record
+      ? computeSavedRigFingerprint(record, this.catalog?.baseUrl)
+      : null;
+    this.saveJustCompleted = false;
+    if (this.savedFeedbackTimer !== null) {
+      clearTimeout(this.savedFeedbackTimer);
+      this.savedFeedbackTimer = null;
+    }
+  }
+
+  private flashSavedFeedback(): void {
+    this.saveJustCompleted = true;
+    this.syncToolbarButtons();
+    if (this.savedFeedbackTimer !== null) {
+      clearTimeout(this.savedFeedbackTimer);
+    }
+    this.savedFeedbackTimer = setTimeout(() => {
+      this.savedFeedbackTimer = null;
+      this.saveJustCompleted = false;
+      this.syncToolbarButtons();
+    }, 1400);
+  }
+
+  public handleSaveRig(): void {
+    if (!this.spec) return;
+    const active = this.getActiveSavedRig();
+    if (!active) {
+      this.openSaveAsModal();
+      return;
+    }
+    const res = updateSavedRig(
+      active.id,
+      { spec: this.spec },
+      { baseUrl: this.catalog?.baseUrl },
+    );
+    if (!res.ok) {
+      this.showToast(`Save failed: ${res.message}`, { variant: 'error', durationMs: 4500 });
+      return;
+    }
+    this.refreshSavedRigsFromStorage();
+    this.setActiveSavedRig(res.value);
+    this.buildPersistence.saveNow(this.spec);
+    this.updateRigBadge();
+    this.renderLeftPane();
+    this.flashSavedFeedback();
+    this.showToast(`Saved "${res.value.name}"`);
+  }
+
+  public openSaveAsModal(): void {
+    if (!this.spec) return;
+    this.openModal('save_as');
+  }
+
+  private handleSaveAsSubmit(name: string): { ok: true; record: SavedRigRecord } | { ok: false; message: string } {
+    if (!this.spec) {
+      return { ok: false, message: 'No rig is currently loaded on the canvas.' };
+    }
+    const res = createSavedRig(
+      { name, spec: this.spec },
+      { baseUrl: this.catalog?.baseUrl },
+    );
+    if (!res.ok) {
+      this.showToast(`Save failed: ${res.message}`, { variant: 'error', durationMs: 4500 });
+      return { ok: false, message: res.message };
+    }
+    this.refreshSavedRigsFromStorage();
+    this.setActiveSavedRig(res.value);
+    this.buildPersistence.saveNow(this.spec);
+    this.closeModal();
+    this.updateRigBadge();
+    this.renderLeftPane();
+    this.flashSavedFeedback();
+    this.showToast(`Saved "${res.value.name}"`);
+    return { ok: true, record: res.value };
+  }
+
+  private async loadSavedRigAsBase(savedId: string): Promise<void> {
+    const record =
+      this.savedRigs.find((r) => r.id === savedId) ??
+      (() => {
+        const res = getSavedRig(savedId, { baseUrl: this.catalog?.baseUrl });
+        return res.ok ? res.value : null;
+      })();
+    if (!record) {
+      this.showToast('Saved rig not found.', { variant: 'error' });
+      return;
+    }
+    try {
+      const { applied, warnings } = await this.applyRestoredOrOverrideSpec(
+        structuredClone(record.spec),
+        {
+          showRestoreProgress: true,
+          progressVerb: 'Loading',
+          recordHistory: true,
+          persist: true,
+          activeSavedRig: record,
+        },
+      );
+      if (!applied || this.destroyed) return;
+      if (warnings.length > 0) {
+        const failedNames = warnings.map((w) => w.rigName).join(', ');
+        this.showToast(
+          `Loaded "${record.name}" (offline URDF unavailable: ${failedNames})`,
+          { variant: 'error', durationMs: 4500 },
+        );
+      } else {
+        this.showToast(`Loaded "${record.name}"`);
+      }
+    } catch (err) {
+      if (this.destroyed) return;
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Error loading "${record.name}": ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
+    }
+  }
+
+  private async fetchRehydratedSavedRigSpec(record: SavedRigRecord): Promise<RigSpec> {
+    const result = await rehydrateSavedRig(record, {
+      catalog: this.catalog,
+      catalogLoader: this.catalogLoader,
+      fetchImpl: this.options.fetchImpl,
+      onProgress: (rigName, loaded, total, label) => {
+        if (this.destroyed) return;
+        this.restoreBannerText =
+          total > 0
+            ? `Hydrating ${rigName} (${loaded}/${total}) — ${label}`
+            : `Hydrating ${rigName} — ${label}`;
+        this.syncStatusBanner();
+      },
+    });
+    if (this.restoreBannerText) {
+      this.restoreBannerText = '';
+      this.syncStatusBanner();
+    }
+    this.savedRigPreviewCache.set(record.id, structuredClone(result.spec));
+    return structuredClone(result.spec);
+  }
+
+  private prewarmSavedRig(record: SavedRigRecord): void {
+    const dragId = makeSavedDragId(record.id);
+    const cached = this.savedRigPreviewCache.get(record.id);
+    if (cached) {
+      this.viewport.prewarmCatalogSpec(cached);
+      this.viewport.notifyCatalogDragSpecReady(dragId, cached);
+      return;
+    }
+    // Immediate local spec preview while async rehydration resolves any remote URDFs
+    const immediateClone = structuredClone(record.spec);
+    this.savedRigPreviewCache.set(record.id, immediateClone);
+    this.viewport.prewarmCatalogSpec(immediateClone);
+    this.viewport.notifyCatalogDragSpecReady(dragId, immediateClone);
+    void rehydrateSavedRig(record, {
+      catalog: this.catalog,
+      catalogLoader: this.catalogLoader,
+      fetchImpl: this.options.fetchImpl,
+    })
+      .then((res) => {
+        if (this.destroyed) return;
+        const fresh = structuredClone(res.spec);
+        this.savedRigPreviewCache.set(record.id, fresh);
+        this.viewport.prewarmCatalogSpec(fresh);
+        this.viewport.notifyCatalogDragSpecReady(dragId, fresh);
+      })
+      .catch(() => {
+        // Fallback preview already active
+      });
+  }
+
+  private async attachSavedRigById(
+    savedId: string,
+    parentFrame?: string,
+    dropOptions?: { targetRigPath?: string[]; xyz?: Vec3; rpy_deg?: Vec3 },
+  ): Promise<void> {
+    const record =
+      this.savedRigs.find((r) => r.id === savedId) ??
+      (() => {
+        const res = getSavedRig(savedId, { baseUrl: this.catalog?.baseUrl });
+        return res.ok ? res.value : null;
+      })();
+    if (!record) return;
+
+    // Dropping or attaching onto an empty canvas loads it as the new base rig
+    if (!this.spec) {
+      await this.loadSavedRigAsBase(record.id);
+      return;
+    }
+
+    try {
+      const childSpec = await this.fetchRehydratedSavedRigSpec(record);
+      if (this.destroyed) return;
+      if (!this.spec) {
+        await this.loadSavedRigAsBase(record.id);
+        return;
+      }
+
+      const hasExplicitDropTarget =
+        Boolean(parentFrame) || dropOptions?.targetRigPath !== undefined;
+      const sel = this.selection;
+      const hasExplicitFrameSelection =
+        !hasExplicitDropTarget &&
+        sel !== null &&
+        (sel.kind === 'frame' ||
+          (sel.kind === 'link' &&
+            ((sel.rigPath?.length ?? 0) > 0 || sel.name !== this.spec.root_link)));
+
+      const defaultMountName =
+        record.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '') || childSpec.name;
+
+      const { targetRigPath, placement } = resolveMountTargetAcrossRigs(this.spec, childSpec, {
+        explicitRigPath: hasExplicitDropTarget
+          ? (dropOptions?.targetRigPath ?? [])
+          : hasExplicitFrameSelection
+            ? [...(sel.rigPath ?? [])]
+            : undefined,
+        preferredParent: hasExplicitDropTarget
+          ? parentFrame
+          : hasExplicitFrameSelection
+            ? sel.name
+            : undefined,
+        catalogDefaultMountName: defaultMountName,
+        xyzOverride: dropOptions?.xyz,
+        rpyOverride: dropOptions?.rpy_deg,
+      });
+
+      const { spec: nextSpec, mount, mountPath } = attachSubRigAtPath(
+        this.spec,
+        targetRigPath,
+        structuredClone(childSpec),
+        {
+          name: placement.mountName,
+          parent: placement.parent,
+          xyz: placement.xyz,
+          rpy_deg: placement.rpy_deg,
+        },
+      );
+
+      this.recordHistoryCheckpoint();
+      this.spec = nextSpec;
+      this.buildPersistence.saveNow(this.spec);
+      this.selection = { kind: 'mount', name: mount.name, mountPath };
+      this.inspectorError = null;
+      this.updateRigBadge();
+      await this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: false,
+      });
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.syncToolbarButtons();
+      const targetQualified =
+        targetRigPath.length > 0 ? `${targetRigPath.join('.')}.${mount.parent}` : mount.parent;
+      this.showToast(`Attached ${mount.name} → ${targetQualified}`);
+    } catch (err) {
+      if (this.restoreBannerText) {
+        this.restoreBannerText = '';
+        this.syncStatusBanner();
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Attach failed (${record.name}): ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
+    }
+  }
+
+  private async placeSavedRigOnFloor(
+    savedId: string,
+    transform: { xyz: Vec3; rpy_deg: Vec3 },
+  ): Promise<void> {
+    const record =
+      this.savedRigs.find((r) => r.id === savedId) ??
+      (() => {
+        const res = getSavedRig(savedId, { baseUrl: this.catalog?.baseUrl });
+        return res.ok ? res.value : null;
+      })();
+    if (!record) return;
+
+    if (!this.spec) {
+      await this.loadSavedRigAsBase(record.id);
+      return;
+    }
+
+    try {
+      const floorSpec = await this.fetchRehydratedSavedRigSpec(record);
+      if (this.destroyed) return;
+      const newItem = createFloorItem(this.floorItems, structuredClone(floorSpec), {
+        catalogId: makeSavedDragId(record.id),
+        xyz: transform.xyz,
+        rpy_deg: transform.rpy_deg,
+      });
+      this.recordHistoryCheckpoint();
+      this.floorItems = [...this.floorItems, newItem];
+      this.selection = { kind: 'floor', id: newItem.id, name: newItem.name };
+      this.inspectorError = null;
+      await this.viewport.setFloorItems(this.floorItems, { selection: this.selection });
+      const actualMinY = this.viewport.getFloorItemLocalMinY(newItem.id);
+      const floorY = this.viewport.getFloorElevationY();
+      const seatedZ = Math.round((floorY - actualMinY) * 1e5) / 1e5;
+      if (Math.abs(newItem.xyz[2] - seatedZ) > 1e-4) {
+        this.floorItems = updateFloorItem(this.floorItems, newItem.id, {
+          xyz: [newItem.xyz[0], newItem.xyz[1], seatedZ],
+        });
+        this.viewport.updateFloorItemsTransforms(this.floorItems, this.selection);
+      }
+      this.renderLeftPane();
+      this.renderRightPane();
+      this.syncToolbarButtons();
+      this.showToast(`Placed ${newItem.name} on floor (unattached)`);
+    } catch (err) {
+      if (this.restoreBannerText) {
+        this.restoreBannerText = '';
+        this.syncStatusBanner();
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      this.showToast(`Floor placement failed (${record.name}): ${message}`, {
+        variant: 'error',
+        durationMs: 4500,
+      });
+    }
+  }
+
+  private handleRenameSavedRig(id: string, nextName: string): boolean {
+    const res = renameSavedRig(id, nextName, { baseUrl: this.catalog?.baseUrl });
+    if (!res.ok) {
+      this.showToast(`Rename failed: ${res.message}`, { variant: 'error', durationMs: 4000 });
+      return false;
+    }
+    this.renamingSavedRigId = null;
+    this.refreshSavedRigsFromStorage();
+    this.updateRigBadge();
+    this.renderLeftPane();
+    this.syncToolbarButtons();
+    this.showToast(`Renamed to "${res.value.name}"`);
+    return true;
+  }
+
+  private handleDuplicateSavedRig(id: string): void {
+    const res = duplicateSavedRig(id, { baseUrl: this.catalog?.baseUrl });
+    if (!res.ok) {
+      this.showToast(`Duplicate failed: ${res.message}`, { variant: 'error', durationMs: 4500 });
+      return;
+    }
+    this.refreshSavedRigsFromStorage();
+    this.renderLeftPane();
+    this.syncToolbarButtons();
+    this.showToast(`Duplicated as "${res.value.name}"`);
+  }
+
+  private handleDeleteSavedRig(id: string): void {
+    const target = this.savedRigs.find((r) => r.id === id);
+    const wasActive = this.activeSavedRigId === id;
+    const res = deleteSavedRig(id, { baseUrl: this.catalog?.baseUrl });
+    if (!res.ok) {
+      this.showToast(`Delete failed: ${res.message}`, { variant: 'error', durationMs: 4500 });
+      return;
+    }
+    if (this.renamingSavedRigId === id) {
+      this.renamingSavedRigId = null;
+    }
+    if (wasActive) {
+      this.setActiveSavedRig(null);
+      if (this.spec) {
+        this.buildPersistence.saveNow(this.spec);
+      }
+    }
+    this.refreshSavedRigsFromStorage();
+    this.updateRigBadge();
+    this.renderLeftPane();
+    this.syncToolbarButtons();
+    this.showToast(target ? `Deleted "${target.name}"` : 'Deleted saved rig');
+  }
+
   private syncToolbarButtons(): void {
     const hasSpec = Boolean(this.spec);
+    const activeSaved = this.getActiveSavedRig();
+    const dirty = this.isDirty();
+
     this.undoBtnEl.disabled = !this.canUndo();
     this.redoBtnEl.disabled = !this.canRedo();
+    this.saveBtnEl.disabled = !hasSpec;
+    this.saveAsBtnEl.disabled = !hasSpec;
+    this.saveBtnEl.classList.toggle('is-dirty', dirty);
+    this.saveBtnEl.classList.toggle('is-saved', !dirty && this.saveJustCompleted);
+    this.saveBtnEl.setAttribute('data-dirty', String(dirty));
+    this.saveBtnDirtyDotEl.hidden = !dirty;
+    this.saveBtnLabelEl.textContent = !dirty && this.saveJustCompleted ? 'Saved' : 'Save';
+    this.saveBtnEl.title = activeSaved
+      ? dirty
+        ? `Save changes to "${activeSaved.name}" (Ctrl+S)`
+        : `"${activeSaved.name}" is up to date (Ctrl+S)`
+      : 'Save rig as a named build (Ctrl+S)';
+
     this.exportMenuBtnEl.disabled = !hasSpec;
     this.exportPythonBtnEl.disabled = !hasSpec;
     this.exportUrdfBtnEl.disabled = !hasSpec;
@@ -2378,20 +3012,53 @@ export class RibcageStudioApp {
     this.explodeBtnEl.setAttribute('aria-pressed', String(this.exploded));
     this.themeBtnEl.textContent = this.theme === 'dark' ? 'WHITE MODE' : 'DARK MODE';
 
+    // Left tabs (Catalog | Saved)
     this.catalogTabBtnEl.classList.toggle('is-active', this.leftTab === 'catalog');
-    this.hierarchyTabBtnEl.classList.toggle('is-active', this.leftTab === 'hierarchy');
+    this.catalogTabBtnEl.setAttribute('aria-selected', String(this.leftTab === 'catalog'));
+    this.savedTabBtnEl.classList.toggle('is-active', this.leftTab === 'saved');
+    this.savedTabBtnEl.setAttribute('aria-selected', String(this.leftTab === 'saved'));
+    if (this.savedRigs.length > 0) {
+      this.savedTabCountEl.textContent = String(this.savedRigs.length);
+      this.savedTabCountEl.hidden = false;
+    } else {
+      this.savedTabCountEl.textContent = '';
+      this.savedTabCountEl.hidden = true;
+    }
+
+    // Right tabs (TF Edit | TF Tree | Contract)
+    this.tfEditTabBtnEl.classList.toggle('is-active', this.rightTab === 'tf_edit');
+    this.tfEditTabBtnEl.setAttribute('aria-selected', String(this.rightTab === 'tf_edit'));
+    this.tfTreeTabBtnEl.classList.toggle('is-active', this.rightTab === 'tf_tree');
+    this.tfTreeTabBtnEl.setAttribute('aria-selected', String(this.rightTab === 'tf_tree'));
+    this.contractTabBtnEl.classList.toggle('is-active', this.rightTab === 'contract');
+    this.contractTabBtnEl.setAttribute('aria-selected', String(this.rightTab === 'contract'));
   }
 
   private updateRigBadge(): void {
     if (!this.spec) {
       this.rigBadgeEl.textContent = 'EMPTY CANVAS';
+      this.rigBadgeEl.classList.remove('is-saved-active', 'is-dirty');
+      this.rigBadgeEl.removeAttribute('title');
       return;
     }
+    const activeSaved = this.getActiveSavedRig();
+    const dirty = this.isDirty();
     const mountSummary =
       this.spec.mounts.length > 0
         ? ` + ${this.spec.mounts.map((m) => m.name).join(' + ')}`
         : '';
-    this.rigBadgeEl.textContent = `${this.spec.name}${mountSummary}`;
+    const composition = `${this.spec.name}${mountSummary}`;
+
+    if (activeSaved) {
+      this.rigBadgeEl.textContent = dirty ? `${activeSaved.name} •` : activeSaved.name;
+      this.rigBadgeEl.classList.add('is-saved-active');
+      this.rigBadgeEl.classList.toggle('is-dirty', dirty);
+      this.rigBadgeEl.title = `${activeSaved.name} (${dirty ? 'unsaved changes' : 'saved'}) — ${composition}`;
+    } else {
+      this.rigBadgeEl.textContent = composition;
+      this.rigBadgeEl.classList.remove('is-saved-active', 'is-dirty');
+      this.rigBadgeEl.title = composition;
+    }
   }
 
   // ==================== LEFT PANE RENDERING ====================
@@ -2408,8 +3075,211 @@ export class RibcageStudioApp {
       this.catalogPillsEl = null;
       this.catalogResultsEl = null;
       this.leftBodyEl.innerHTML = '';
-      this.renderHierarchyTab();
+      this.renderSavedTab();
     }
+  }
+
+  private renderSavedTab(): void {
+    const panel = createEl('div', 'studio-saved-panel');
+    panel.setAttribute('data-saved-panel', 'true');
+
+    if (this.savedRigs.length === 0) {
+      const empty = createEl('div', 'studio-saved-empty');
+      empty.append(
+        createEl('div', 'studio-saved-empty-title', 'No Saved Rigs Yet'),
+        createEl(
+          'div',
+          'studio-saved-empty-desc',
+          'Save your current rig with Save / Save As (Ctrl/Cmd+S) to reuse it as a base rig or attach it onto other assemblies.',
+        ),
+      );
+      const cta = createEl('button', 'st-btn is-accent', '+ Save Current Rig');
+      cta.type = 'button';
+      cta.disabled = !this.spec;
+      cta.setAttribute('data-action', 'saved-empty-cta');
+      cta.addEventListener('click', () => this.openSaveAsModal());
+      empty.appendChild(cta);
+      panel.appendChild(empty);
+      this.leftBodyEl.appendChild(panel);
+      return;
+    }
+
+    const header = createEl('div', 'studio-saved-header');
+    header.append(
+      createEl(
+        'span',
+        'studio-section-meta',
+        `${this.savedRigs.length} SAVED RIG${this.savedRigs.length === 1 ? '' : 'S'}`,
+      ),
+    );
+    const saveAsQuickBtn = createEl('button', 'st-btn is-sm is-accent', '+ Save As');
+    saveAsQuickBtn.type = 'button';
+    saveAsQuickBtn.disabled = !this.spec;
+    saveAsQuickBtn.setAttribute('data-action', 'saved-header-save-as');
+    saveAsQuickBtn.addEventListener('click', () => this.openSaveAsModal());
+    header.appendChild(saveAsQuickBtn);
+    panel.appendChild(header);
+
+    const list = createEl('div', 'studio-saved-list');
+    for (const record of this.savedRigs) {
+      list.appendChild(this.buildSavedRigCard(record));
+    }
+    panel.appendChild(list);
+    this.leftBodyEl.appendChild(panel);
+  }
+
+  private buildSavedRigCard(record: SavedRigRecord): HTMLElement {
+    const isActive = this.activeSavedRigId === record.id;
+    const isDirty = isActive && this.isDirty();
+    const isRenaming = this.renamingSavedRigId === record.id;
+    const dragId = makeSavedDragId(record.id);
+    const isDragging =
+      Boolean(this.pointerCatalogDrag?.activated) &&
+      this.pointerCatalogDrag?.dragId === dragId;
+
+    const card = createEl(
+      'div',
+      `studio-saved-card${isActive ? ' is-active' : ''}${isDirty ? ' is-dirty' : ''}${isDragging ? ' is-dragging' : ''}`,
+    );
+    card.setAttribute('data-saved-rig-id', record.id);
+    card.draggable = false;
+    card.title = 'Drag onto the 3D viewport to attach or drop on floor, or use Load Base / + Attach';
+
+    card.addEventListener('dragstart', (e) => {
+      e.preventDefault();
+    });
+
+    card.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || isRenaming) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, textarea, select, a, form')) return;
+      this.prewarmSavedRig(record);
+      this.beginPointerSavedRigDrag(record, card, e);
+    });
+
+    const head = createEl('div', 'studio-saved-card-head');
+    if (isRenaming) {
+      const form = createEl('form', 'studio-saved-rename-form');
+      const input = createEl('input', 'studio-search-input studio-saved-rename-input');
+      input.type = 'text';
+      input.value = record.name;
+      input.setAttribute('aria-label', 'Rename saved rig');
+      input.setAttribute('data-saved-rename-input', record.id);
+
+      const confirmBtn = createEl('button', 'st-btn is-sm is-accent', 'OK');
+      confirmBtn.type = 'submit';
+      confirmBtn.setAttribute('data-action', 'saved-rename-confirm');
+
+      const cancelBtn = createEl('button', 'st-btn is-sm', 'Cancel');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-action', 'saved-rename-cancel');
+      cancelBtn.addEventListener('click', () => {
+        this.renamingSavedRigId = null;
+        this.renderLeftPane();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.renamingSavedRigId = null;
+          this.renderLeftPane();
+        }
+      });
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.handleRenameSavedRig(record.id, input.value);
+      });
+
+      form.append(input, confirmBtn, cancelBtn);
+      head.appendChild(form);
+      queueMicrotask(() => {
+        if (document.body.contains(input)) {
+          input.focus();
+          input.select();
+        }
+      });
+    } else {
+      const title = createEl('span', 'studio-saved-card-title', record.name);
+      head.appendChild(title);
+      if (isActive) {
+        head.appendChild(
+          createEl(
+            'span',
+            `studio-saved-status-pill${isDirty ? ' is-dirty' : ''}`,
+            isDirty ? 'MODIFIED' : 'ACTIVE',
+          ),
+        );
+      }
+    }
+    card.appendChild(head);
+
+    const summary = computeSavedRigSummary(record.spec, this.catalog?.baseUrl);
+    const metaParts: string[] = [
+      `${summary.linkCount} ${summary.linkCount === 1 ? 'link' : 'links'}`,
+      `${summary.mountCount} ${summary.mountCount === 1 ? 'mount' : 'mounts'}`,
+    ];
+    if (summary.frameCount > 0) {
+      metaParts.push(`${summary.frameCount} TF`);
+    }
+    const meta = createEl('div', 'studio-saved-card-meta');
+    meta.append(
+      createEl('span', undefined, metaParts.join(' · ')),
+      createEl('span', undefined, formatSavedRigTimestamp(record.updatedAt)),
+    );
+    card.appendChild(meta);
+
+    const primaryActions = createEl('div', 'studio-saved-actions');
+    const loadBtn = createEl('button', 'st-btn is-sm', 'Load Base');
+    loadBtn.type = 'button';
+    loadBtn.setAttribute('data-action', 'saved-load-base');
+    loadBtn.title = `Load "${record.name}" as the active base rig`;
+    loadBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.loadSavedRigAsBase(record.id);
+    });
+
+    const attachBtn = createEl('button', 'st-btn is-sm is-accent', '+ Attach');
+    attachBtn.type = 'button';
+    attachBtn.setAttribute('data-action', 'saved-attach');
+    attachBtn.title = `Attach "${record.name}" onto the current rig as a composable sub-rig`;
+    attachBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.attachSavedRigById(record.id);
+    });
+
+    primaryActions.append(loadBtn, attachBtn);
+
+    const secondaryActions = createEl('div', 'studio-saved-secondary-actions');
+    const renameBtn = createEl('button', 'st-btn is-sm', 'Rename');
+    renameBtn.type = 'button';
+    renameBtn.setAttribute('data-action', 'saved-rename');
+    renameBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.renamingSavedRigId = record.id;
+      this.renderLeftPane();
+    });
+
+    const dupBtn = createEl('button', 'st-btn is-sm', 'Duplicate');
+    dupBtn.type = 'button';
+    dupBtn.setAttribute('data-action', 'saved-duplicate');
+    dupBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handleDuplicateSavedRig(record.id);
+    });
+
+    const delBtn = createEl('button', 'st-btn is-sm is-danger', 'Delete');
+    delBtn.type = 'button';
+    delBtn.setAttribute('data-action', 'saved-delete');
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handleDeleteSavedRig(record.id);
+    });
+
+    secondaryActions.append(renameBtn, dupBtn, delBtn);
+    card.append(primaryActions, secondaryActions);
+    return card;
   }
 
   private refreshCatalogViewIfActive(): void {
@@ -2694,6 +3564,18 @@ export class RibcageStudioApp {
     }
   }
 
+  private getActiveDragSpec(dragId: string | null): RigSpec | null {
+    if (!dragId) return null;
+    const savedId = parseSavedDragId(dragId);
+    if (savedId) {
+      const cached = this.savedRigPreviewCache.get(savedId);
+      if (cached) return cached;
+      const rec = this.savedRigs.find((r) => r.id === savedId);
+      return rec ? rec.spec : null;
+    }
+    return this.catalogLoader.getCached(dragId);
+  }
+
   private beginPointerCatalogDrag(
     entry: CatalogEntry,
     cardEl: HTMLElement,
@@ -2701,7 +3583,32 @@ export class RibcageStudioApp {
   ): void {
     this.endPointerCatalogDrag();
     this.pointerCatalogDrag = {
+      dragId: entry.id,
       entry,
+      cardEl,
+      pointerId: typeof e.pointerId === 'number' ? e.pointerId : 0,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
+      lastAltKey: e.altKey,
+      activated: false,
+    };
+    window.addEventListener('pointermove', this.handleWindowCatalogPointerMove);
+    window.addEventListener('pointerup', this.handleWindowCatalogPointerUp);
+    window.addEventListener('pointercancel', this.handleWindowCatalogPointerCancel);
+    window.addEventListener('blur', this.handleWindowCatalogBlur);
+  }
+
+  private beginPointerSavedRigDrag(
+    savedRig: SavedRigRecord,
+    cardEl: HTMLElement,
+    e: PointerEvent,
+  ): void {
+    this.endPointerCatalogDrag();
+    this.pointerCatalogDrag = {
+      dragId: makeSavedDragId(savedRig.id),
+      savedRig,
       cardEl,
       pointerId: typeof e.pointerId === 'number' ? e.pointerId : 0,
       startClientX: e.clientX,
@@ -2730,19 +3637,23 @@ export class RibcageStudioApp {
       const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
       if (dist <= CATALOG_DRAG_THRESHOLD_PX) return;
       drag.activated = true;
-      this.activeDragCatalogId = drag.entry.id;
+      this.activeDragCatalogId = drag.dragId;
       drag.cardEl.classList.add('is-dragging');
       this.setCatalogDragBodyState(true);
-      this.prewarmCatalogEntry(drag.entry);
+      if (drag.entry) {
+        this.prewarmCatalogEntry(drag.entry);
+      } else if (drag.savedRig) {
+        this.prewarmSavedRig(drag.savedRig);
+      }
     }
 
     if (this.viewport.isClientPointInside(e.clientX, e.clientY)) {
       this.viewport.updatePointerCatalogDrag({
-        catalogId: drag.entry.id,
+        catalogId: drag.dragId,
         clientX: e.clientX,
         clientY: e.clientY,
         altKey: e.altKey,
-        spec: this.catalogLoader.getCached(drag.entry.id),
+        spec: this.getActiveDragSpec(drag.dragId),
       });
     } else {
       this.viewport.suspendPointerCatalogDrag();
@@ -2755,16 +3666,16 @@ export class RibcageStudioApp {
     if (!drag || pointerId !== drag.pointerId) return;
 
     const wasActivated = drag.activated;
-    const entry = drag.entry;
+    const dragId = drag.dragId;
     const isInside = wasActivated && this.viewport.isClientPointInside(e.clientX, e.clientY);
 
     if (wasActivated && isInside) {
       this.viewport.commitPointerCatalogDrag({
-        catalogId: entry.id,
+        catalogId: dragId,
         clientX: e.clientX,
         clientY: e.clientY,
         altKey: e.altKey,
-        spec: this.catalogLoader.getCached(entry.id),
+        spec: this.getActiveDragSpec(dragId),
       });
     } else if (wasActivated) {
       this.viewport.cancelCatalogDrag();
@@ -2799,7 +3710,9 @@ export class RibcageStudioApp {
     if (drag) {
       drag.cardEl.classList.remove('is-dragging');
     }
-    for (const el of Array.from(this.root.querySelectorAll('.studio-catalog-card.is-dragging'))) {
+    for (const el of Array.from(
+      this.root.querySelectorAll('.studio-catalog-card.is-dragging, .studio-saved-card.is-dragging'),
+    )) {
       el.classList.remove('is-dragging');
     }
     this.activeDragCatalogId = null;
@@ -2818,7 +3731,7 @@ export class RibcageStudioApp {
     const tierBadge = formatCatalogEntryTierBadge(entry);
     const isDragging =
       Boolean(this.pointerCatalogDrag?.activated) &&
-      this.pointerCatalogDrag?.entry.id === entry.id;
+      this.pointerCatalogDrag?.dragId === entry.id;
     const cardClasses = [
       'studio-catalog-card',
       isAttachable ? 'is-sensor' : '',
@@ -2991,8 +3904,25 @@ export class RibcageStudioApp {
     return card;
   }
 
-  private renderHierarchyTab(): void {
-    if (!this.spec && this.floorItems.length === 0) return;
+  private renderTfTreeTab(containerEl: HTMLElement): void {
+    if (!this.spec && this.floorItems.length === 0) {
+      const card = createEl('section', 'studio-card');
+      const head = createEl('div', 'studio-card-head');
+      head.append(
+        createEl('span', 'studio-card-title', 'TF Tree'),
+        createEl('span', 'studio-kind-pill', 'EMPTY'),
+      );
+      card.append(
+        head,
+        createEl(
+          'div',
+          'studio-idle-note',
+          'Empty canvas — load a rig from Catalog or Saved to inspect its TF tree.',
+        ),
+      );
+      containerEl.appendChild(card);
+      return;
+    }
 
     const controls = createEl('div', 'studio-tree-controls');
     const searchInput = createEl('input', 'studio-search-input');
@@ -3027,11 +3957,11 @@ export class RibcageStudioApp {
 
     actionRow.append(addFrameBtn, addOpticalBtn);
     controls.append(searchInput, actionRow);
-    this.leftBodyEl.appendChild(controls);
+    containerEl.appendChild(controls);
 
     const treeList = createEl('div', 'studio-tree-list');
     treeList.setAttribute('role', 'tree');
-    this.leftBodyEl.appendChild(treeList);
+    containerEl.appendChild(treeList);
     this.renderHierarchyTreeItems(treeList);
   }
 
@@ -3391,6 +4321,11 @@ export class RibcageStudioApp {
     row.addEventListener('click', () => {
       this.select(rowSel);
     });
+    row.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      this.select(rowSel);
+      this.setRightTab('tf_edit');
+    });
 
     const main = createEl('div', 'studio-tree-row-main');
 
@@ -3445,6 +4380,18 @@ export class RibcageStudioApp {
 
     const right = createEl('div', 'studio-tree-row-right');
     right.appendChild(createEl('span', 'studio-tree-tag', params.tag));
+    if (params.kind === 'mount' || params.kind === 'frame' || params.kind === 'floor') {
+      const editBtn = createEl('button', 'studio-tree-edit', 'Edit');
+      editBtn.type = 'button';
+      editBtn.title = `Open ${params.name} in TF Edit`;
+      editBtn.setAttribute('data-tree-edit', 'true');
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.select(rowSel);
+        this.setRightTab('tf_edit');
+      });
+      right.appendChild(editBtn);
+    }
     if (params.onDelete) {
       const delBtn = createEl('button', 'studio-tree-del', '×');
       delBtn.type = 'button';
@@ -3465,6 +4412,38 @@ export class RibcageStudioApp {
   private renderRightPane(): void {
     this.rightBodyEl.innerHTML = '';
     this.numericInputs = {};
+
+    if (this.rightTab === 'tf_tree') {
+      this.renderTfTreeTab(this.rightBodyEl);
+      return;
+    }
+
+    if (this.rightTab === 'contract') {
+      if (!this.spec) {
+        const card = createEl('section', 'studio-card');
+        const head = createEl('div', 'studio-card-head');
+        head.append(
+          createEl('span', 'studio-card-title', 'Composed Contract & Drivers'),
+          createEl('span', 'studio-kind-pill', 'EMPTY'),
+        );
+        card.append(
+          head,
+          createEl(
+            'div',
+            'studio-idle-note',
+            'Empty canvas — load a rig from Catalog or Saved to inspect its streams and drivers.',
+          ),
+        );
+        this.rightBodyEl.appendChild(card);
+        return;
+      }
+      const stack = createEl('div', 'studio-inspector-stack');
+      stack.append(this.buildContractAndDriversCard());
+      this.rightBodyEl.appendChild(stack);
+      return;
+    }
+
+    // Default: TF Edit
     if (!this.spec) {
       if (this.selection?.kind === 'floor') {
         const stack = createEl('div', 'studio-inspector-stack');
@@ -3483,7 +4462,7 @@ export class RibcageStudioApp {
         createEl(
           'div',
           'studio-idle-note',
-          'Empty canvas — drag or load a rig from Catalog, or press Ctrl+Z to restore.',
+          'Empty canvas — drag or load a rig from Catalog or Saved, or press Ctrl+Z to restore.',
         ),
       );
       this.rightBodyEl.appendChild(card);
@@ -3491,7 +4470,7 @@ export class RibcageStudioApp {
     }
 
     const stack = createEl('div', 'studio-inspector-stack');
-    stack.append(this.buildSelectionInspectorCard(), this.buildContractAndDriversCard());
+    stack.append(this.buildSelectionInspectorCard());
     this.rightBodyEl.appendChild(stack);
   }
 
@@ -4028,6 +5007,11 @@ export class RibcageStudioApp {
         this.spec = updateMountAtPath(this.spec, mountPath, { xyz, rpy_deg }).spec;
       }
       this.buildPersistence.scheduleSave(this.spec);
+      this.updateRigBadge();
+      this.syncToolbarButtons();
+      if (this.leftTab === 'saved') {
+        this.renderLeftPane();
+      }
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
       this.syncToolbarButtons();
     };
@@ -4380,7 +5364,11 @@ export class RibcageStudioApp {
 
     const modal = createEl(
       'div',
-      this.modalMode === 'widget' ? 'studio-modal is-widget-preview' : 'studio-modal',
+      this.modalMode === 'widget'
+        ? 'studio-modal is-widget-preview'
+        : this.modalMode === 'save_as'
+          ? 'studio-modal is-compact'
+          : 'studio-modal',
     );
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
@@ -4388,15 +5376,17 @@ export class RibcageStudioApp {
 
     const head = createEl('div', 'studio-modal-head');
     const titleText =
-      this.modalMode === 'python'
-        ? 'COPY AS PYTHON · RIBCAGE RIG BUILDER'
-        : this.modalMode === 'export'
-          ? 'EXPORT RIG.SPEC.V1 JSON'
-          : this.modalMode === 'urdf'
-            ? 'EXPORT URDF · JOINED PHYSICS DESCRIPTION'
-            : this.modalMode === 'widget'
-              ? 'EMBED WIDGET · LIVE RIBCAGE-RIG-VIEWER PREVIEW'
-              : 'IMPORT RIG.SPEC.V1 JSON';
+      this.modalMode === 'save_as'
+        ? 'SAVE RIG TO BROWSER STORAGE'
+        : this.modalMode === 'python'
+          ? 'COPY AS PYTHON · RIBCAGE RIG BUILDER'
+          : this.modalMode === 'export'
+            ? 'EXPORT RIG.SPEC.V1 JSON'
+            : this.modalMode === 'urdf'
+              ? 'EXPORT URDF · JOINED PHYSICS DESCRIPTION'
+              : this.modalMode === 'widget'
+                ? 'EMBED WIDGET · LIVE RIBCAGE-RIG-VIEWER PREVIEW'
+                : 'IMPORT RIG.SPEC.V1 JSON';
     const closeBtn = createEl('button', 'st-btn is-sm', '× Close (Esc)');
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-action', 'modal-close');
@@ -4408,7 +5398,86 @@ export class RibcageStudioApp {
     const foot = createEl('div', 'studio-modal-foot');
     const footRight = createEl('div', 'studio-modal-foot-right');
 
-    if (this.modalMode === 'widget' && this.spec) {
+    if (this.modalMode === 'save_as' && this.spec) {
+      const currentSpec = this.spec;
+      const activeSaved = this.getActiveSavedRig();
+      const suggested = suggestSaveAsName({
+        activeSavedRigName: activeSaved?.name ?? null,
+        spec: currentSpec,
+        existingNames: this.savedRigs.map((r) => r.name),
+      });
+      const summary = computeSavedRigSummary(currentSpec, this.catalog?.baseUrl);
+
+      const form = createEl('form', 'studio-save-as-form');
+      const hint = createEl(
+        'div',
+        'studio-modal-hint',
+        'Saved rigs are stored locally in your browser as lightweight rig.spec.v1 JSON referencing catalog meshes, and can be loaded as a base rig or attached onto other rigs.',
+      );
+
+      const field = createEl('div', 'studio-field');
+      const label = createEl('label', 'studio-field-label', 'Saved Rig Name');
+      label.htmlFor = 'studio-save-as-name-input';
+      const input = createEl('input', 'studio-search-input studio-save-as-input');
+      input.id = 'studio-save-as-name-input';
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.placeholder = 'e.g. Go2 + Compute + Lidar';
+      input.value = suggested;
+      input.setAttribute('data-save-as-input', 'true');
+      field.append(label, input);
+
+      const metaRow = createEl('div', 'studio-save-as-meta');
+      metaRow.textContent = `Base: ${currentSpec.name} · ${summary.linkCount} links · ${summary.mountCount} mounts · ${formatBytes(summary.byteSize)} JSON`;
+
+      const errNote = createEl('div', 'studio-error-note');
+      errNote.setAttribute('data-save-as-error', 'true');
+      errNote.hidden = true;
+
+      form.append(hint, field, metaRow, errNote);
+      body.appendChild(form);
+
+      const submitSaveAs = () => {
+        const res = this.handleSaveAsSubmit(input.value);
+        if (!res.ok) {
+          errNote.textContent = res.message;
+          errNote.hidden = false;
+          input.focus();
+        }
+      };
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitSaveAs();
+      });
+
+      input.addEventListener('input', () => {
+        if (!errNote.hidden && input.value.trim().length > 0) {
+          errNote.hidden = true;
+          errNote.textContent = '';
+        }
+      });
+
+      const cancelBtn = createEl('button', 'st-btn', 'Cancel');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-action', 'save-as-cancel');
+      cancelBtn.addEventListener('click', () => this.closeModal());
+
+      const confirmBtn = createEl('button', 'st-btn is-accent', 'Save Rig');
+      confirmBtn.type = 'button';
+      confirmBtn.setAttribute('data-action', 'save-as-confirm');
+      confirmBtn.addEventListener('click', submitSaveAs);
+
+      foot.appendChild(createEl('span', 'studio-section-meta', 'Stored in localStorage'));
+      footRight.append(cancelBtn, confirmBtn);
+
+      queueMicrotask(() => {
+        if (document.body.contains(input)) {
+          input.focus();
+          input.select();
+        }
+      });
+    } else if (this.modalMode === 'widget' && this.spec) {
       this.activeWidgetModal = mountWidgetPreviewModal(body, foot, footRight, {
         spec: this.spec,
         theme: this.theme,
@@ -4877,6 +5946,10 @@ export class RibcageStudioApp {
     this.disposeActiveModal();
     this.closeExportMenu();
     this.buildPersistence.dispose();
+    if (this.savedFeedbackTimer !== null) {
+      clearTimeout(this.savedFeedbackTimer);
+      this.savedFeedbackTimer = null;
+    }
     this.endPointerCatalogDrag();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);

@@ -168,12 +168,11 @@ describe('Default composed Go2 + Go2Compute + Mid360 + ReSpeaker startup rig (#4
     expect(app.canRedo()).toBe(false);
     expect(window.localStorage.getItem(LAST_BUILD_STORAGE_KEY)).toBeNull();
 
-    // Switch to Hierarchy tab and verify compute, lidar, and respeaker appear nested and selectable
-    const hierarchyTabBtn = Array.from(root.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
-      (btn) => btn.textContent?.trim() === 'Hierarchy',
-    );
-    expect(hierarchyTabBtn).toBeDefined();
-    hierarchyTabBtn!.click();
+    // Switch right pane to TF Tree tab and verify compute, lidar, and respeaker appear nested and selectable
+    const tfTreeTabBtn = root.querySelector<HTMLButtonElement>('[data-right-tab="tf_tree"]');
+    expect(tfTreeTabBtn).not.toBeNull();
+    expect(tfTreeTabBtn!.textContent?.trim()).toBe('TF Tree');
+    tfTreeTabBtn!.click();
 
     const computeRow = root.querySelector<HTMLElement>(
       '[data-tree-kind="mount"][data-tree-name="compute"]',

@@ -31,6 +31,7 @@ export interface PersistedRigBuildV1 {
   version: typeof LAST_BUILD_STORAGE_VERSION;
   savedAt: number;
   spec: RigSpec;
+  activeSavedRigId?: string | null;
 }
 
 export type LoadPersistedBuildResult =
@@ -218,6 +219,26 @@ export function prepareRigSpecForPersistence(spec: RigSpec, baseUrl?: string): R
   return mergePreparedSpecForPersistence(prepared, spec, baseDir);
 }
 
+/**
+ * Deterministic canonical JSON fingerprint of a `RigSpec` for dirty-state detection.
+ * Uses `prepareRigSpecForPersistence` so floating-point noise and absolute/relative
+ * catalog asset URLs normalize identically before comparison.
+ */
+export function computeRigSpecFingerprint(spec: RigSpec | null, baseUrl?: string): string {
+  if (!spec) return '';
+  return JSON.stringify(prepareRigSpecForPersistence(spec, baseUrl));
+}
+
+/**
+ * Normalizes persisted relative asset paths against `baseUrl` and validates `rawSpec`
+ * as a `rig.spec.v1` document. Throws on invalid schema.
+ */
+export function validatePersistedRigSpec(rawSpec: unknown, baseUrl?: string): RigSpec {
+  const baseDir = resolveBaseDirectoryUrl(baseUrl);
+  const normalizedRaw = normalizeRawSpecAssetsForBase(rawSpec, baseDir);
+  return validateRigSpec(normalizedRaw, 'rig', baseUrl);
+}
+
 function normalizeRawSpecAssetsForBase(raw: unknown, baseDir: URL | null): unknown {
   if (!baseDir || typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return raw;
@@ -301,7 +322,11 @@ export function clearPersistedRigBuild(options?: PersistenceStorageOptions): boo
 
 export function savePersistedRigBuild(
   spec: RigSpec,
-  options?: PersistenceStorageOptions & { baseUrl?: string; now?: number },
+  options?: PersistenceStorageOptions & {
+    baseUrl?: string;
+    now?: number;
+    activeSavedRigId?: string | null;
+  },
 ): boolean {
   const storage = resolveStorage(options);
   if (!storage) return false;
@@ -311,6 +336,7 @@ export function savePersistedRigBuild(
       version: LAST_BUILD_STORAGE_VERSION,
       savedAt: options?.now ?? Date.now(),
       spec: prepareRigSpecForPersistence(spec, options?.baseUrl),
+      ...(options?.activeSavedRigId ? { activeSavedRigId: options.activeSavedRigId } : {}),
     };
     storage.setItem(key, JSON.stringify(payload));
     return true;
@@ -365,16 +391,20 @@ export function loadPersistedRigBuild(
     ? record.savedAt
     : 0;
 
+  const activeSavedRigId =
+    typeof record.activeSavedRigId === 'string' && record.activeSavedRigId.trim().length > 0
+      ? record.activeSavedRigId.trim()
+      : null;
+
   try {
-    const baseDir = resolveBaseDirectoryUrl(options?.baseUrl);
-    const normalizedRaw = normalizeRawSpecAssetsForBase(record.spec, baseDir);
-    const validatedSpec = validateRigSpec(normalizedRaw, 'rig', options?.baseUrl);
+    const validatedSpec = validatePersistedRigSpec(record.spec, options?.baseUrl);
     return {
       status: 'ok',
       build: {
         version: LAST_BUILD_STORAGE_VERSION,
         savedAt,
         spec: validatedSpec,
+        ...(activeSavedRigId ? { activeSavedRigId } : {}),
       },
     };
   } catch (err) {
@@ -706,6 +736,7 @@ export async function rehydratePersistedRigSpec(
 export interface BuildPersistenceControllerOptions extends PersistenceStorageOptions {
   debounceMs?: number;
   getBaseUrl?: () => string | undefined;
+  getActiveSavedRigId?: () => string | null;
 }
 
 /**
@@ -716,6 +747,7 @@ export class BuildPersistenceController {
   private readonly storageOptions: PersistenceStorageOptions;
   private readonly debounceMs: number;
   private readonly getBaseUrl?: () => string | undefined;
+  private readonly getActiveSavedRigId?: () => string | null;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pending: { hasPending: true; spec: RigSpec | null } | { hasPending: false } = {
@@ -731,6 +763,7 @@ export class BuildPersistenceController {
     };
     this.debounceMs = options.debounceMs ?? DEFAULT_PERSIST_DEBOUNCE_MS;
     this.getBaseUrl = options.getBaseUrl;
+    this.getActiveSavedRigId = options.getActiveSavedRigId;
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       this.pagehideHandler = () => {
@@ -760,6 +793,7 @@ export class BuildPersistenceController {
       savePersistedRigBuild(spec, {
         ...this.storageOptions,
         baseUrl: this.getBaseUrl?.(),
+        activeSavedRigId: this.getActiveSavedRigId?.(),
       });
     }
   }
@@ -779,6 +813,7 @@ export class BuildPersistenceController {
       savePersistedRigBuild(specToWrite, {
         ...this.storageOptions,
         baseUrl: this.getBaseUrl?.(),
+        activeSavedRigId: this.getActiveSavedRigId?.(),
       });
     }
   }

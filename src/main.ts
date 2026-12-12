@@ -1,5 +1,5 @@
 import type { ThemeMode } from './spec/types';
-import { parseStudioViewMode, RibcageStudioApp } from './studio/StudioApp';
+import { parseStudioTabs, parseStudioViewMode, RibcageStudioApp } from './studio/StudioApp';
 import {
   parseCameraProjectionMode,
   parseFloorGridStyle,
@@ -28,14 +28,16 @@ const initialModal =
   rawModal === 'export' ||
   rawModal === 'urdf' ||
   rawModal === 'import' ||
-  rawModal === 'widget'
+  rawModal === 'widget' ||
+  rawModal === 'save_as'
     ? rawModal
     : rawModal === 'embed'
       ? 'widget'
-      : null;
+      : rawModal === 'save-as' || rawModal === 'saveas'
+        ? 'save_as'
+        : null;
 
-const rawTab = params.get('tab')?.toLowerCase();
-const initialTab = rawTab === 'hierarchy' ? 'hierarchy' : 'catalog';
+const { leftTab: initialTab, rightTab: initialRightTab } = parseStudioTabs(params);
 
 const rawGizmo = params.get('gizmo')?.toLowerCase();
 const initialGizmo: GizmoMode = rawGizmo === 'rotate' ? 'rotate' : 'translate';
@@ -74,6 +76,7 @@ if (rootEl) {
     initialExploded,
     initialModal,
     initialTab,
+    initialRightTab,
     initialGizmo,
     initialSelect: params.get('select'),
     initialSnapPreview,

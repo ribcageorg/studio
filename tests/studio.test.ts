@@ -2742,11 +2742,10 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
       }),
     ).toBeNull();
 
-    // 5. Directory-style Hierarchy tree shows true nested depths, guides, collapse/expand, and Floor section
-    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
-      (b) => b.textContent?.includes('Hierarchy'),
-    )!;
-    hierarchyTab.click();
+    // 5. Directory-style TF Tree shows true nested depths, guides, collapse/expand, and Floor section
+    const tfTreeTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_tree"]')!;
+    const tfEditTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_edit"]')!;
+    tfTreeTab.click();
     const baseRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="base"]')!;
     const trunkRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="trunk"]')!;
     const camRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="front_camera"]')!;
@@ -2772,6 +2771,7 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
       '.studio-tree-row[data-tree-kind="floor"]',
     )!;
     floorRowAfterClear.click();
+    tfEditTab.click();
     expect(rootEl.querySelector('.studio-kind-pill.is-floor')?.textContent).toBe('FLOOR');
     expect(
       Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn')).some(
@@ -2783,10 +2783,12 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(app.getSpec()?.name).toBe('go2');
 
     // 7. Floor inspector uses Connect Wire (never auto-teleport Attach → ...) and wire-connects onto host frame
+    tfTreeTab.click();
     const floorRowForConnect = rootEl.querySelector<HTMLElement>(
       '.studio-tree-row[data-tree-kind="floor"]',
     )!;
     floorRowForConnect.click();
+    tfEditTab.click();
     const floorInspectorBtns = Array.from(
       rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn'),
     );
@@ -2863,11 +2865,17 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     await appInternal.viewport.setSpec(appInternal.spec, { selection: null });
     appInternal.select(null);
 
-    // Switch left pane to Hierarchy / TF Tree tab
-    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
-      (b) => b.textContent?.includes('Hierarchy'),
-    )!;
-    hierarchyTab.click();
+    // Inspector idle card (default TF Edit tab) offers + Optical targeting root_link
+    const tfEditTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_edit"]')!;
+    const tfTreeTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_tree"]')!;
+    const idleOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
+      '.studio-inspector-stack button[data-action="add-optical-frame"]',
+    );
+    expect(idleOpticalBtn).not.toBeNull();
+    expect(idleOpticalBtn!.textContent).toBe('+ Optical');
+
+    // Switch right pane to TF Tree tab
+    tfTreeTab.click();
 
     // When nothing is selected: TF tree + Optical button is disabled (matching + TF Frame)
     const treeOpticalDisabled = rootEl.querySelector<HTMLButtonElement>(
@@ -2875,13 +2883,6 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     );
     expect(treeOpticalDisabled).not.toBeNull();
     expect(treeOpticalDisabled!.disabled).toBe(true);
-
-    // Inspector idle card still offers + Optical targeting root_link
-    const idleOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
-      '.studio-inspector-stack button[data-action="add-optical-frame"]',
-    );
-    expect(idleOpticalBtn).not.toBeNull();
-    expect(idleOpticalBtn!.textContent).toBe('+ Optical');
 
     // Select `front_camera` link -> TF tree + Optical is enabled
     appInternal.select({ kind: 'link', name: 'front_camera' });
@@ -2902,8 +2903,9 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     ]);
     expect(app.getSelection()).toEqual({ kind: 'frame', name: 'front_camera.optical' });
 
-    // Re-select `front_camera` and click Inspector + Optical -> deduplicates as front_camera.optical_2
+    // Re-select `front_camera`, switch to TF Edit, and click Inspector + Optical -> deduplicates as front_camera.optical_2
     appInternal.select({ kind: 'link', name: 'front_camera' });
+    tfEditTab.click();
     const inspectorOpticalBtn = rootEl.querySelector<HTMLButtonElement>(
       '.studio-inspector-stack button[data-action="add-optical-frame"]',
     )!;
@@ -3200,15 +3202,15 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     const floorSidePortId = makeFloorTfFrameId(floorItem.id, [], 'side_port');
     const hostTopMountId = makeTfFrameId([], 'top_mount');
 
-    // 1. Neither inspector nor hierarchy renders any `Attach → ...` auto-teleport button for floor items
-    const hierarchyTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-tab')).find(
-      (b) => b.textContent?.includes('Hierarchy'),
-    )!;
-    hierarchyTab.click();
+    // 1. Neither TF Edit nor TF Tree renders any `Attach → ...` auto-teleport button for floor items
+    const tfTreeTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_tree"]')!;
+    const tfEditTab = rootEl.querySelector<HTMLButtonElement>('[data-right-tab="tf_edit"]')!;
+    tfTreeTab.click();
     const floorTreeRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!;
     expect(floorTreeRow).not.toBeNull();
     expect(/Attach\s*(→|->)/.test(floorTreeRow.textContent ?? '')).toBe(false);
 
+    tfEditTab.click();
     const getInspectorButtons = () =>
       Array.from(rootEl.querySelectorAll<HTMLButtonElement>('.studio-inspector-stack .st-btn'));
     expect(getInspectorButtons().some((b) => /Attach\s*(→|->)/.test(b.textContent ?? ''))).toBe(false);
@@ -3264,12 +3266,14 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(rootEl.querySelector('.studio-ancestor-chain')?.textContent).toBe(
       'respeaker_base → respeaker_mic_array',
     );
-    // Floor row remains highlighted in Hierarchy when a non-root frame on that floor item is selected
+    // Floor row remains highlighted in TF Tree when a non-root frame on that floor item is selected
+    tfTreeTab.click();
     expect(
       rootEl
         .querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')
         ?.classList.contains('is-selected'),
     ).toBe(true);
+    tfEditTab.click();
 
     startWireSpy.mockClear();
     const micConnectBtn = getInspectorButtons().find((b) => b.textContent?.trim() === 'Connect Wire')!;
@@ -3342,8 +3346,10 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(app.getFloorItems().length).toBe(1);
 
     // 4. Seat on Floor keeps working
+    tfTreeTab.click();
     const floorRowForSeat = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!;
     floorRowForSeat.click();
+    tfEditTab.click();
     const zInput = rootEl.querySelectorAll<HTMLInputElement>('.studio-inspector-stack .studio-num-input')[2]!;
     zInput.value = '0.5';
     zInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3359,12 +3365,14 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
     expect(app.getFloorItems()[0]!.rpy_deg[1]).toBe(0);
 
     // 5. When no host rig exists, Connect Wire is hidden while Selected Frame, Seat on Floor, and Delete remain
+    tfTreeTab.click();
     const baseRow = rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-name="base"]')!;
     baseRow.click();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
     await flushStudioAsync();
     expect(app.getSpec()).toBeNull();
     rootEl.querySelector<HTMLElement>('.studio-tree-row[data-tree-kind="floor"]')!.click();
+    tfEditTab.click();
     expect(selectedFrameInput()?.value).toBe('respeaker_base');
     expect(getInspectorButtons().some((b) => b.textContent?.trim() === 'Connect Wire')).toBe(false);
     expect(getInspectorButtons().some((b) => /Attach\s*(→|->)/.test(b.textContent ?? ''))).toBe(false);
