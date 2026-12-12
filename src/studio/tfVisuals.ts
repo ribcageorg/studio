@@ -432,7 +432,7 @@ export function disposeObjectTree(root: THREE.Object3D): void {
   const materials = new Set<THREE.Material>();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh | THREE.Line;
-    if (mesh.geometry) {
+    if (mesh.geometry && !mesh.geometry.userData?.sharedGeometry) {
       geometries.add(mesh.geometry);
     }
     if (mesh.material) {

@@ -1741,7 +1741,7 @@ export class RibcageStudioApp {
         selection: this.selection,
         resetCamera: false,
       });
-      this.renderLeftPane();
+      this.renderLeftPane({ catalogDirty: false });
       this.renderRightPane();
       this.syncToolbarButtons();
       const targetQualified =
@@ -1948,7 +1948,7 @@ export class RibcageStudioApp {
         selection: this.selection,
         resetCamera: false,
       });
-      this.renderLeftPane();
+      this.renderLeftPane({ catalogDirty: false });
       this.renderRightPane();
       this.syncToolbarButtons();
       const targetQualified =
@@ -1962,15 +1962,20 @@ export class RibcageStudioApp {
   private async handleDeleteMount(mountName: string, mountPath?: string[]): Promise<void> {
     if (!this.spec) return;
     const resolvedPath = mountPath && mountPath.length > 0 ? mountPath : [mountName];
+    const resolvedKey = resolvedPath.join('/');
+    const isUnderDeleted = (path: readonly string[]): boolean => {
+      const key = path.join('/');
+      return key === resolvedKey || key.startsWith(`${resolvedKey}/`);
+    };
     this.recordHistoryCheckpoint();
     this.spec = removeMountAtPath(this.spec, resolvedPath);
     this.buildPersistence.saveNow(this.spec);
     if (
       (this.selection?.kind === 'mount' &&
-        getSelectionMountPath(this.selection).join('/') === resolvedPath.join('/')) ||
+        isUnderDeleted(getSelectionMountPath(this.selection))) ||
       (this.selection &&
         (this.selection.kind === 'link' || this.selection.kind === 'frame') &&
-        (this.selection.rigPath ?? []).join('/') === resolvedPath.join('/'))
+        isUnderDeleted(this.selection.rigPath ?? []))
     ) {
       this.selection = null;
     }
@@ -1980,7 +1985,7 @@ export class RibcageStudioApp {
       selection: this.selection,
       resetCamera: false,
     });
-    this.renderLeftPane();
+    this.renderLeftPane({ catalogDirty: false });
     this.renderRightPane();
     this.syncToolbarButtons();
     this.showToast(`Removed mount ${mountName}`);
@@ -2101,7 +2106,7 @@ export class RibcageStudioApp {
       selection: this.selection,
       resetCamera: false,
     });
-    this.renderLeftPane();
+    this.renderLeftPane({ catalogDirty: false });
     this.renderRightPane();
     this.syncToolbarButtons();
     const targetQualified =
@@ -2242,7 +2247,7 @@ export class RibcageStudioApp {
       });
     }
 
-    this.renderLeftPane();
+    this.renderLeftPane({ catalogDirty: false });
     this.renderRightPane();
     this.syncToolbarButtons();
   }
@@ -2853,7 +2858,7 @@ export class RibcageStudioApp {
         selection: this.selection,
         resetCamera: false,
       });
-      this.renderLeftPane();
+      this.renderLeftPane({ catalogDirty: false });
       this.renderRightPane();
       this.syncToolbarButtons();
       const targetQualified =
@@ -3063,9 +3068,16 @@ export class RibcageStudioApp {
 
   // ==================== LEFT PANE RENDERING ====================
 
-  private renderLeftPane(): void {
+  private renderLeftPane(options?: { catalogDirty?: boolean }): void {
     if (this.leftTab === 'catalog') {
       this.leftBodyEl.classList.add('is-catalog-mode');
+      if (
+        options?.catalogDirty === false &&
+        this.catalogPanelEl &&
+        this.catalogPanelEl.parentElement === this.leftBodyEl
+      ) {
+        return;
+      }
       this.renderCatalogTab();
     } else {
       this.leftBodyEl.classList.remove('is-catalog-mode');
@@ -4931,7 +4943,7 @@ export class RibcageStudioApp {
         this.inspectorError = null;
         this.buildPersistence.saveNow(this.spec);
         this.updateRigBadge();
-        this.renderLeftPane();
+        this.renderLeftPane({ catalogDirty: false });
         this.renderRightPane();
         this.syncToolbarButtons();
       } catch (err) {

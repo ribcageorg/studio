@@ -9,6 +9,11 @@ import {
   threeMatrixToRosWorldQuat,
   threePosToRos,
 } from '../spec/coords';
+import {
+  getInMemoryRigModel,
+  isEphemeralInMemoryGlbUri,
+} from '../spec/inMemoryRigRegistry';
+import { resolveRegisteredInMemoryGlbUri } from '../spec/remoteUrdfHydration';
 import type { RigMount, RigSpec, ThemeMode, Vec3 } from '../spec/types';
 import { createEl } from '../shared/dom';
 import { getThemePalette } from '../shared/theme';
@@ -384,6 +389,8 @@ interface MountedSubRigVisual {
   parentFrame: string;
   parentSubRig: MountedSubRigVisual | null;
   spec: RigSpec;
+  visualKey: string;
+  inMemoryMaster: THREE.Object3D | undefined;
   wrapper: THREE.Group;
   visual: LineArtRigVisual;
   anchorLocal: THREE.Vector3;
@@ -392,6 +399,34 @@ interface MountedSubRigVisual {
   guideLine: THREE.Line;
   guideGeo: THREE.BufferGeometry;
   guideMat: THREE.LineDashedMaterial;
+}
+
+function resolveRigVisualIdentity(
+  spec: RigSpec,
+  effectiveBaseUrl?: string,
+): { visualKey: string; inMemoryMaster: THREE.Object3D | undefined } {
+  const glb = spec.assets?.glb ?? '';
+  let resolvedGlb = glb;
+  let inMemoryMaster: THREE.Object3D | undefined;
+  if (glb && isEphemeralInMemoryGlbUri(glb)) {
+    const regUri = resolveRegisteredInMemoryGlbUri(glb);
+    if (regUri) {
+      resolvedGlb = regUri;
+      inMemoryMaster = getInMemoryRigModel(regUri);
+    }
+  }
+  const visualKey = JSON.stringify({
+    glb: resolvedGlb,
+    coord: spec.assets?.coordinate_system ?? '',
+    sourceHash: spec.assets?.source_hash ?? '',
+    linkNodes: spec.assets?.link_nodes ?? null,
+    pose: spec.pose ?? null,
+    urdf: spec.assets?.urdf ?? null,
+    urdfSource: spec.urdf_source?.urdf_url ?? spec.assets?.urdf_source?.urdf_url ?? null,
+    baseUrl: resolvedGlb ? '' : (effectiveBaseUrl ?? ''),
+    base: resolvedGlb ? spec.base.kind : spec.base,
+  });
+  return { visualKey, inMemoryMaster };
 }
 
 interface RenderedMountEdgeHit {
@@ -794,6 +829,8 @@ export class StudioViewport {
 
   private glbCache = new Map<string, Promise<THREE.Object3D>>();
   private rootVisual: LineArtRigVisual | null = null;
+  private rootVisualKey: string | null = null;
+  private rootVisualInMemoryMaster: THREE.Object3D | undefined = undefined;
   private subRigs: MountedSubRigVisual[] = [];
   private floorItemVisuals: FloorItemVisual[] = [];
   private frameTransforms = new Map<string, THREE.Matrix4>();
@@ -4012,6 +4049,8 @@ export class StudioViewport {
       this.rootVisual.dispose();
       this.rootVisual = null;
     }
+    this.rootVisualKey = null;
+    this.rootVisualInMemoryMaster = undefined;
     for (const sub of this.subRigs) {
       this.assemblyGroup.remove(sub.wrapper);
       sub.visual.dispose();
@@ -5225,134 +5264,315 @@ export class StudioViewport {
     options?: { selection?: StudioSelection | null; resetCamera?: boolean; baseUrl?: string },
   ): Promise<void> {
     const gen = ++this.loadGeneration;
-    this.spec = structuredClone(spec);
+    const nextSpec = structuredClone(spec);
+    this.spec = nextSpec;
     this.syncEmptyCanvasHint();
     if (options?.selection !== undefined) {
       this.selection = options.selection;
     }
 
-    this.clearSceneContents();
     const palette = getThemePalette(this.theme);
     const effectiveBaseUrl = options?.baseUrl ?? this.baseUrl;
+    const rootId = `root:${nextSpec.name}`;
+    const nextRootIdentity = resolveRigVisualIdentity(nextSpec, effectiveBaseUrl);
 
-    const rootId = `root:${this.spec.name}`;
-    const rootVisual = await buildLineArtRigVisual(this.spec, rootId, false, palette, {
-      glbCache: this.glbCache,
-      uniformColor: true,
-      renderStyle: this.renderStyle,
-      baseUrl: effectiveBaseUrl,
-      fetchImpl: this.fetchImpl,
-    });
-    if (this.destroyed || gen !== this.loadGeneration) {
-      rootVisual.dispose();
-      return;
+    const canReuseRoot =
+      this.rootVisual !== null &&
+      this.rootVisualKey === nextRootIdentity.visualKey &&
+      this.rootVisualInMemoryMaster === nextRootIdentity.inMemoryMaster;
+
+    interface DesiredMountNode {
+      mount: RigMount;
+      mountPath: string[];
+      mountPathStr: string;
+      topLevelMountName: string;
+      parentIndex: number;
+      visualKey: string;
+      inMemoryMaster: THREE.Object3D | undefined;
     }
 
-    for (const pm of rootVisual.pickMeshes) {
-      pm.userData.rigKey = '';
-    }
-    this.rootVisual = rootVisual;
-    this.assemblyGroup.add(rootVisual.group);
-    this.allPickMeshes.push(...rootVisual.pickMeshes);
-
-    rootVisual.group.updateMatrixWorld(true);
-    const rootBox = new THREE.Box3().setFromObject(rootVisual.group);
-    const rootSphere = new THREE.Sphere();
-    rootBox.getBoundingSphere(rootSphere);
-    this.rootCenter.copy(rootSphere.center);
-    this.rootAnchorLocal.copy(
-      rootBox.isEmpty() ? new THREE.Vector3() : rootBox.getCenter(new THREE.Vector3()),
-    );
-    this.rootRadius = Math.max(0.2, rootSphere.radius);
-    this.floorY = !rootBox.isEmpty() && Number.isFinite(rootBox.min.y) ? rootBox.min.y : 0;
-    this.floorGrid?.setElevationY(this.floorY);
-
-    this.frameTransforms = computeFrameTransformsThree(this.spec, rootVisual.linkTransforms);
-
-    const buildMountedSubRigsRecursive = async (
+    const desiredNodes: DesiredMountNode[] = [];
+    const collectDesiredMounts = (
       parentSpec: RigSpec,
       parentMountPath: string[],
-      parentSubRig: MountedSubRigVisual | null,
-    ): Promise<boolean> => {
+      parentIndex: number,
+    ): void => {
       for (const mount of parentSpec.mounts) {
         const mountPath = [...parentMountPath, mount.name];
         const mountPathStr = mountPath.join('/');
         const topLevelMountName = mountPath[0]!;
-        const subId = `mount:${mountPathStr}:${mount.rig.name}`;
-        const subVisual = await buildLineArtRigVisual(mount.rig, subId, true, palette, {
-          glbCache: this.glbCache,
-          uniformColor: true,
-          renderStyle: this.renderStyle,
-          baseUrl: effectiveBaseUrl,
-          fetchImpl: this.fetchImpl,
-        });
-        if (this.destroyed || gen !== this.loadGeneration) {
-          subVisual.dispose();
-          return false;
-        }
-
-        for (const pm of subVisual.pickMeshes) {
-          pm.userData.mountName = topLevelMountName;
-          pm.userData.mountPath = mountPathStr;
-          pm.userData.rigKey = mountPathStr;
-        }
-
-        subVisual.group.updateMatrixWorld(true);
-        const subLocalBox = new THREE.Box3().setFromObject(subVisual.group);
-        const subAnchorLocal = subLocalBox.isEmpty()
-          ? new THREE.Vector3()
-          : subLocalBox.getCenter(new THREE.Vector3());
-
-        const wrapper = new THREE.Group();
-        wrapper.name = `mount:${mountPathStr}`;
-        wrapper.add(subVisual.group);
-        this.assemblyGroup.add(wrapper);
-        this.allPickMeshes.push(...subVisual.pickMeshes);
-
-        const guideGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(),
-          new THREE.Vector3(),
-        ]);
-        const guideMat = new THREE.LineDashedMaterial({
-          color: palette.guideHex,
-          dashSize: 0.018,
-          gapSize: 0.014,
-          transparent: true,
-          opacity: 0.85,
-        });
-        const guideLine = new THREE.Line(guideGeo, guideMat);
-        guideLine.visible = false;
-        this.guidesGroup.add(guideLine);
-
-        const entry: MountedSubRigVisual = {
-          mountName: mount.name,
+        const identity = resolveRigVisualIdentity(mount.rig, effectiveBaseUrl);
+        const nodeIndex = desiredNodes.length;
+        desiredNodes.push({
+          mount,
           mountPath,
+          mountPathStr,
           topLevelMountName,
-          parentFrame: mount.parent,
-          parentSubRig,
-          spec: mount.rig,
-          wrapper,
-          visual: subVisual,
-          anchorLocal: subAnchorLocal,
-          baseWorldPosition: new THREE.Vector3(),
-          worldMatrix: new THREE.Matrix4().identity(),
-          guideLine,
-          guideGeo,
-          guideMat,
-        };
-        this.subRigs.push(entry);
+          parentIndex,
+          visualKey: identity.visualKey,
+          inMemoryMaster: identity.inMemoryMaster,
+        });
+        collectDesiredMounts(mount.rig, mountPath, nodeIndex);
+      }
+    };
+    collectDesiredMounts(nextSpec, [], -1);
 
-        const ok = await buildMountedSubRigsRecursive(mount.rig, mountPath, entry);
-        if (!ok) {
-          return false;
+    // Match existing mounted sub-rig visuals in two passes:
+    // 1. Exact mount path + identical visual identity (keeps unchanged mounts & duplicate sensors bound 1:1)
+    // 2. Remaining unused visuals with identical visual identity (reuses renamed / reparented mounts)
+    const existingPool = [...this.subRigs];
+    const usedExisting = new Set<MountedSubRigVisual>();
+    const matchedExisting: Array<MountedSubRigVisual | null> = new Array(desiredNodes.length).fill(
+      null,
+    );
+
+    const existingByPath = new Map<string, MountedSubRigVisual>();
+    for (const sub of existingPool) {
+      existingByPath.set(rigPathKey(sub.mountPath), sub);
+    }
+
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const node = desiredNodes[i]!;
+      const candidate = existingByPath.get(node.mountPathStr);
+      if (
+        candidate &&
+        !usedExisting.has(candidate) &&
+        candidate.visualKey === node.visualKey &&
+        candidate.inMemoryMaster === node.inMemoryMaster
+      ) {
+        matchedExisting[i] = candidate;
+        usedExisting.add(candidate);
+      }
+    }
+
+    for (let i = 0; i < desiredNodes.length; i++) {
+      if (matchedExisting[i]) continue;
+      const node = desiredNodes[i]!;
+      let bestCandidate: MountedSubRigVisual | null = null;
+      let bestScore = -1;
+      for (const candidate of existingPool) {
+        if (usedExisting.has(candidate)) continue;
+        if (
+          candidate.visualKey !== node.visualKey ||
+          candidate.inMemoryMaster !== node.inMemoryMaster
+        ) {
+          continue;
+        }
+        const score =
+          candidate.mountName === node.mount.name
+            ? 2
+            : candidate.spec.name === node.mount.rig.name
+              ? 1
+              : 0;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCandidate = candidate;
+          if (score === 2) break;
         }
       }
-      return true;
+      if (bestCandidate) {
+        matchedExisting[i] = bestCandidate;
+        usedExisting.add(bestCandidate);
+      }
+    }
+
+    // Build ONLY visuals that cannot be reused (zero async work on delete/rename/reparent)
+    let newlyBuiltRoot: LineArtRigVisual | null = null;
+    const newlyBuiltSubs = new Map<number, MountedSubRigVisual>();
+
+    const disposePendingBuilds = (): void => {
+      newlyBuiltRoot?.dispose();
+      newlyBuiltRoot = null;
+      for (const entry of newlyBuiltSubs.values()) {
+        entry.visual.dispose();
+        entry.guideGeo.dispose();
+        entry.guideMat.dispose();
+      }
+      newlyBuiltSubs.clear();
     };
 
-    const builtAllMounts = await buildMountedSubRigsRecursive(this.spec, [], null);
-    if (!builtAllMounts) {
+    if (!canReuseRoot) {
+      const builtRoot = await buildLineArtRigVisual(nextSpec, rootId, false, palette, {
+        glbCache: this.glbCache,
+        uniformColor: true,
+        renderStyle: this.renderStyle,
+        baseUrl: effectiveBaseUrl,
+        fetchImpl: this.fetchImpl,
+      });
+      if (this.destroyed || gen !== this.loadGeneration) {
+        builtRoot.dispose();
+        return;
+      }
+      newlyBuiltRoot = builtRoot;
+    }
+
+    for (let i = 0; i < desiredNodes.length; i++) {
+      if (matchedExisting[i]) continue;
+      const node = desiredNodes[i]!;
+      const subId = `mount:${node.mountPathStr}:${node.mount.rig.name}`;
+      const subVisual = await buildLineArtRigVisual(node.mount.rig, subId, true, palette, {
+        glbCache: this.glbCache,
+        uniformColor: true,
+        renderStyle: this.renderStyle,
+        baseUrl: effectiveBaseUrl,
+        fetchImpl: this.fetchImpl,
+      });
+      if (this.destroyed || gen !== this.loadGeneration) {
+        subVisual.dispose();
+        disposePendingBuilds();
+        return;
+      }
+
+      subVisual.group.updateMatrixWorld(true);
+      const subLocalBox = new THREE.Box3().setFromObject(subVisual.group);
+      const subAnchorLocal = subLocalBox.isEmpty()
+        ? new THREE.Vector3()
+        : subLocalBox.getCenter(new THREE.Vector3());
+
+      const wrapper = new THREE.Group();
+      wrapper.name = `mount:${node.mountPathStr}`;
+      wrapper.add(subVisual.group);
+
+      const guideGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3(),
+      ]);
+      const guideMat = new THREE.LineDashedMaterial({
+        color: palette.guideHex,
+        dashSize: 0.018,
+        gapSize: 0.014,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const guideLine = new THREE.Line(guideGeo, guideMat);
+      guideLine.visible = false;
+
+      newlyBuiltSubs.set(i, {
+        mountName: node.mount.name,
+        mountPath: node.mountPath,
+        topLevelMountName: node.topLevelMountName,
+        parentFrame: node.mount.parent,
+        parentSubRig: null,
+        spec: node.mount.rig,
+        visualKey: node.visualKey,
+        inMemoryMaster: node.inMemoryMaster,
+        wrapper,
+        visual: subVisual,
+        anchorLocal: subAnchorLocal,
+        baseWorldPosition: new THREE.Vector3(),
+        worldMatrix: new THREE.Matrix4().identity(),
+        guideLine,
+        guideGeo,
+        guideMat,
+      });
+    }
+
+    if (this.destroyed || gen !== this.loadGeneration) {
+      disposePendingBuilds();
       return;
+    }
+
+    // ==================== ATOMIC SYNCHRONOUS SCENE RECONCILIATION ====================
+    this.gizmoRawWorldMat = null;
+    this.clearActiveSnapFeedback();
+    this.clearTetherVisuals();
+    this.disposeCatalogDragPreviewMesh();
+    this.pillEditingName = false;
+    this.pillRenderedKey = null;
+
+    if (newlyBuiltRoot) {
+      if (this.rootVisual) {
+        this.assemblyGroup.remove(this.rootVisual.group);
+        this.rootVisual.dispose();
+      }
+      for (const pm of newlyBuiltRoot.pickMeshes) {
+        pm.userData.rigKey = '';
+      }
+      this.rootVisual = newlyBuiltRoot;
+      this.rootVisualKey = nextRootIdentity.visualKey;
+      this.rootVisualInMemoryMaster = nextRootIdentity.inMemoryMaster;
+      this.assemblyGroup.add(newlyBuiltRoot.group);
+
+      newlyBuiltRoot.group.updateMatrixWorld(true);
+      const rootBox = new THREE.Box3().setFromObject(newlyBuiltRoot.group);
+      const rootSphere = new THREE.Sphere();
+      rootBox.getBoundingSphere(rootSphere);
+      this.rootCenter.copy(rootSphere.center);
+      this.rootAnchorLocal.copy(
+        rootBox.isEmpty() ? new THREE.Vector3() : rootBox.getCenter(new THREE.Vector3()),
+      );
+      this.rootRadius = Math.max(0.2, rootSphere.radius);
+      this.floorY = !rootBox.isEmpty() && Number.isFinite(rootBox.min.y) ? rootBox.min.y : 0;
+      this.floorGrid?.setElevationY(this.floorY);
+    } else if (this.rootVisual) {
+      this.rootVisual.group.name = `rig:${nextSpec.name}`;
+      this.rootVisual.setRigId(rootId);
+    }
+
+    // Detach and dispose ONLY deleted/replaced mounted sub-rigs
+    for (const oldSub of existingPool) {
+      if (usedExisting.has(oldSub)) continue;
+      this.assemblyGroup.remove(oldSub.wrapper);
+      oldSub.visual.dispose();
+      this.guidesGroup.remove(oldSub.guideLine);
+      oldSub.guideGeo.dispose();
+      oldSub.guideMat.dispose();
+    }
+
+    const nextSubRigs: MountedSubRigVisual[] = [];
+    const activeRigKeys = new Set<string>(['']);
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const node = desiredNodes[i]!;
+      const parentSubRig = node.parentIndex >= 0 ? nextSubRigs[node.parentIndex]! : null;
+      const subId = `mount:${node.mountPathStr}:${node.mount.rig.name}`;
+      const reused = matchedExisting[i];
+      let entry: MountedSubRigVisual;
+      if (reused) {
+        entry = reused;
+        entry.mountName = node.mount.name;
+        entry.mountPath = node.mountPath;
+        entry.topLevelMountName = node.topLevelMountName;
+        entry.parentFrame = node.mount.parent;
+        entry.parentSubRig = parentSubRig;
+        entry.spec = node.mount.rig;
+        entry.visualKey = node.visualKey;
+        entry.inMemoryMaster = node.inMemoryMaster;
+        entry.wrapper.name = `mount:${node.mountPathStr}`;
+        entry.visual.group.name = `rig:${node.mount.rig.name}`;
+        entry.visual.setRigId(subId);
+        entry.guideMat.color.setHex(palette.guideHex);
+      } else {
+        entry = newlyBuiltSubs.get(i)!;
+        entry.parentSubRig = parentSubRig;
+        this.assemblyGroup.add(entry.wrapper);
+        this.guidesGroup.add(entry.guideLine);
+      }
+
+      for (const pm of entry.visual.pickMeshes) {
+        pm.userData.mountName = node.topLevelMountName;
+        pm.userData.mountPath = node.mountPathStr;
+        pm.userData.rigKey = node.mountPathStr;
+      }
+
+      activeRigKeys.add(node.mountPathStr);
+      nextSubRigs.push(entry);
+    }
+
+    this.subRigs = nextSubRigs;
+    this.allPickMeshes = [
+      ...(this.rootVisual?.pickMeshes ?? []),
+      ...nextSubRigs.flatMap((s) => s.visual.pickMeshes),
+    ];
+
+    // Clear stale hover state if the hovered mount was removed or renamed away
+    if (
+      this.hoveredRigKey !== null &&
+      !isFloorRigKey(this.hoveredRigKey) &&
+      !activeRigKeys.has(this.hoveredRigKey)
+    ) {
+      this.hoveredRigKey = null;
+      this.hoveredFrameId = null;
+      this.hoveredMountEdgeKey = null;
     }
 
     this.refreshTransformsOnly({ syncGizmo: true });

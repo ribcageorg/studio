@@ -11,7 +11,7 @@ import {
   rosTransformToThreeMatrix,
 } from '../spec/coords';
 import {
-  cloneInMemoryRigModel,
+  getInMemoryRigModel,
   isEphemeralInMemoryGlbUri,
 } from '../spec/inMemoryRigRegistry';
 import {
@@ -20,6 +20,7 @@ import {
   specNeedsRemoteUrdfHydration,
 } from '../spec/remoteUrdfHydration';
 import type {
+  AssetCoordinateSystem,
   JointSpec,
   PrimitiveBodySpec,
   PrimitiveShapeSpec,
@@ -229,6 +230,7 @@ export interface LineArtRigVisual {
   setRenderStyle: (renderStyle: RigRenderStyle) => void;
   getRenderStyle: () => RigRenderStyle;
   setOutlineWorldWidth: (worldWidth: number) => void;
+  setRigId: (rigId: string) => void;
   dispose: () => void;
 }
 
@@ -651,13 +653,18 @@ function addRigMeshParts(
     fallbackRgba?: Rgba | null;
     linkName?: string;
     creaseAngleDeg?: number;
+    precomputedEdgesGeo?: THREE.BufferGeometry | null;
+    sharedGeometry?: boolean;
   },
 ): void {
-  if (!geometry.getAttribute('normal')) {
-    geometry.computeVertexNormals();
+  const isShared = Boolean(options.sharedGeometry || geometry.userData?.sharedGeometry);
+  if (!isShared) {
+    if (!geometry.getAttribute('normal')) {
+      geometry.computeVertexNormals();
+    }
+    computeContourNormals(geometry);
+    disposables.push(geometry);
   }
-  computeContourNormals(geometry);
-  disposables.push(geometry);
 
   const { pbrMaterial, pbrRecords } = buildOwnedPbrBinding(
     options.srcMaterial,
@@ -692,18 +699,32 @@ function addRigMeshParts(
   collections.wireMeshes.push(wireMesh);
 
   // Clean CAD / Muted / Wireframe feature creases (~33 deg)
-  const creaseAngle = options.creaseAngleDeg ?? 33;
-  const edgesGeo = new THREE.EdgesGeometry(geometry, creaseAngle);
-  if (edgesGeo.attributes.position && edgesGeo.attributes.position.count > 0) {
-    disposables.push(edgesGeo);
+  let edgesGeo: THREE.BufferGeometry | null;
+  let edgesShared = false;
+  if (options.precomputedEdgesGeo !== undefined) {
+    edgesGeo = options.precomputedEdgesGeo;
+    edgesShared = Boolean(edgesGeo?.userData?.sharedGeometry || isShared);
+  } else {
+    const creaseAngle = options.creaseAngleDeg ?? 33;
+    const computed = new THREE.EdgesGeometry(geometry, creaseAngle);
+    if (computed.attributes.position && computed.attributes.position.count > 0) {
+      edgesGeo = computed;
+    } else {
+      computed.dispose();
+      edgesGeo = null;
+    }
+  }
+
+  if (edgesGeo && edgesGeo.attributes.position && edgesGeo.attributes.position.count > 0) {
+    if (!edgesShared) {
+      disposables.push(edgesGeo);
+    }
     const edgeLines = new THREE.LineSegments(edgesGeo, sharedMats.edgeMat);
     edgeLines.userData.partRole = 'edges_soft';
     edgeLines.renderOrder = 2;
     edgeLines.visible = false;
     parent.add(edgeLines);
     collections.edgeLines.push(edgeLines);
-  } else {
-    edgesGeo.dispose();
   }
 }
 
@@ -752,22 +773,160 @@ export interface BuildLineArtOptions {
   rehydrateRemoteUrdf?: boolean;
 }
 
-function loadGlbGeometries(
+const DEFAULT_CREASE_ANGLE_DEG = 33;
+const MAX_PREPARED_GLB_CACHE_ENTRIES = 64;
+
+interface PreparedGlbMeshPart {
+  bakedGeometry: THREE.BufferGeometry;
+  edgesGeometry: THREE.BufferGeometry | null;
+  srcMaterial: THREE.Material | THREE.Material[] | undefined;
+  linkName?: string;
+}
+
+interface PreparedGlbTemplate {
+  sourceScene: THREE.Object3D;
+  parts: PreparedGlbMeshPart[];
+  linkTransforms: Map<string, THREE.Matrix4>;
+  linkParents: Map<string, string>;
+  refCount: number;
+  evicted: boolean;
+}
+
+const preparedGlbCache = new Map<string, PreparedGlbTemplate>();
+
+function disposePreparedGlbTemplateGeometries(template: PreparedGlbTemplate): void {
+  for (const part of template.parts) {
+    part.bakedGeometry.dispose();
+    part.edgesGeometry?.dispose();
+  }
+}
+
+function evictPreparedGlbTemplate(template: PreparedGlbTemplate): void {
+  template.evicted = true;
+  if (template.refCount <= 0) {
+    disposePreparedGlbTemplateGeometries(template);
+  }
+}
+
+function retainPreparedGlbTemplate(template: PreparedGlbTemplate): () => void {
+  template.refCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    template.refCount = Math.max(0, template.refCount - 1);
+    if (template.evicted && template.refCount <= 0) {
+      disposePreparedGlbTemplateGeometries(template);
+    }
+  };
+}
+
+function touchPreparedGlbCache(key: string, template: PreparedGlbTemplate): void {
+  const existing = preparedGlbCache.get(key);
+  if (existing && existing !== template) {
+    evictPreparedGlbTemplate(existing);
+  }
+  preparedGlbCache.delete(key);
+  preparedGlbCache.set(key, template);
+  while (preparedGlbCache.size > MAX_PREPARED_GLB_CACHE_ENTRIES) {
+    const oldestKey = preparedGlbCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = preparedGlbCache.get(oldestKey);
+    preparedGlbCache.delete(oldestKey);
+    if (oldest) {
+      evictPreparedGlbTemplate(oldest);
+    }
+  }
+}
+
+export function clearLineArtGeometryCache(): void {
+  for (const template of preparedGlbCache.values()) {
+    evictPreparedGlbTemplate(template);
+  }
+  preparedGlbCache.clear();
+}
+
+export function getLineArtGeometryCacheSize(): number {
+  return preparedGlbCache.size;
+}
+
+function makePreparedGlbCacheKey(
+  glbUrl: string,
+  coordinateSystem: string | undefined,
+  creaseAngleDeg: number,
+  knownLinks?: ReadonlySet<string>,
+): string {
+  const linksKey =
+    knownLinks && knownLinks.size > 0 ? Array.from(knownLinks).sort().join(',') : '';
+  return `${glbUrl}\0${coordinateSystem ?? 'gltf_y_up'}\0${creaseAngleDeg}\0${linksKey}`;
+}
+
+function buildPreparedGlbTemplate(
+  sourceScene: THREE.Object3D,
+  coordinateSystem: AssetCoordinateSystem | undefined,
+  creaseAngleDeg: number,
+  knownLinks?: ReadonlySet<string>,
+): PreparedGlbTemplate {
+  const isRosZUp = coordinateSystem === 'ros_z_up';
+  sourceScene.updateMatrixWorld(true);
+  const linkTransforms = extractGlbLinkTransforms(sourceScene, coordinateSystem);
+  const linkParents = extractGlbLinkParents(sourceScene, knownLinks);
+  const parts: PreparedGlbMeshPart[] = [];
+
+  sourceScene.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const srcMesh = child as THREE.Mesh;
+      if (!srcMesh.geometry) return;
+      const bakedGeometry = srcMesh.geometry.clone();
+      bakedGeometry.applyMatrix4(srcMesh.matrixWorld);
+      if (isRosZUp) {
+        bakedGeometry.applyMatrix4(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
+      }
+      if (!bakedGeometry.getAttribute('normal')) {
+        bakedGeometry.computeVertexNormals();
+      }
+      computeContourNormals(bakedGeometry);
+      bakedGeometry.computeBoundingBox();
+      bakedGeometry.computeBoundingSphere();
+      bakedGeometry.userData = { ...bakedGeometry.userData, sharedGeometry: true };
+
+      const rawEdges = new THREE.EdgesGeometry(bakedGeometry, creaseAngleDeg);
+      let edgesGeometry: THREE.BufferGeometry | null = null;
+      if (rawEdges.attributes.position && rawEdges.attributes.position.count > 0) {
+        rawEdges.userData = { ...rawEdges.userData, sharedGeometry: true };
+        edgesGeometry = rawEdges;
+      } else {
+        rawEdges.dispose();
+      }
+
+      const linkName = resolveGlbLinkName(srcMesh, sourceScene, knownLinks);
+      parts.push({
+        bakedGeometry,
+        edgesGeometry,
+        srcMaterial: srcMesh.material,
+        linkName,
+      });
+    }
+  });
+
+  return {
+    sourceScene,
+    parts,
+    linkTransforms,
+    linkParents,
+    refCount: 0,
+    evicted: false,
+  };
+}
+
+function loadGlbMasterScene(
   url: string,
   glbCache?: Map<string, Promise<THREE.Object3D>>,
 ): Promise<THREE.Object3D> {
-  if (isEphemeralInMemoryGlbUri(url)) {
-    const registeredUri = resolveRegisteredInMemoryGlbUri(url);
-    const cloned = registeredUri ? cloneInMemoryRigModel(registeredUri) : undefined;
-    if (!cloned) {
-      return Promise.reject(new Error(`In-memory URDF rig model not registered for "${url}"`));
-    }
-    return Promise.resolve(cloned);
-  }
   if (glbCache) {
     const cached = glbCache.get(url);
     if (cached) {
-      return cached.then((scene) => scene.clone(true));
+      return cached;
     }
   }
   const promise = new Promise<THREE.Object3D>((resolve, reject) => {
@@ -784,9 +943,82 @@ function loadGlbGeometries(
     promise.catch(() => {
       glbCache.delete(url);
     });
-    return promise.then((scene) => scene.clone(true));
   }
   return promise;
+}
+
+async function resolvePreparedGlbTemplate(
+  glbUrl: string,
+  coordinateSystem: AssetCoordinateSystem | undefined,
+  creaseAngleDeg: number,
+  knownLinks: ReadonlySet<string> | undefined,
+  glbCache?: Map<string, Promise<THREE.Object3D>>,
+): Promise<PreparedGlbTemplate> {
+  if (isEphemeralInMemoryGlbUri(glbUrl)) {
+    const registeredUri = resolveRegisteredInMemoryGlbUri(glbUrl);
+    const master = registeredUri ? getInMemoryRigModel(registeredUri) : undefined;
+    if (!master || !registeredUri) {
+      throw new Error(`In-memory URDF rig model not registered for "${glbUrl}"`);
+    }
+    const cacheKey = makePreparedGlbCacheKey(
+      registeredUri,
+      coordinateSystem,
+      creaseAngleDeg,
+      knownLinks,
+    );
+    const cached = preparedGlbCache.get(cacheKey);
+    if (cached && cached.sourceScene === master) {
+      touchPreparedGlbCache(cacheKey, cached);
+      return cached;
+    }
+    const built = buildPreparedGlbTemplate(master, coordinateSystem, creaseAngleDeg, knownLinks);
+    if (built.parts.length > 0) {
+      touchPreparedGlbCache(cacheKey, built);
+    }
+    return built;
+  }
+
+  const cacheKey = makePreparedGlbCacheKey(glbUrl, coordinateSystem, creaseAngleDeg, knownLinks);
+
+  if (glbCache?.has(glbUrl)) {
+    const masterScene = await glbCache.get(glbUrl)!;
+    const cached = preparedGlbCache.get(cacheKey);
+    if (cached && cached.sourceScene === masterScene) {
+      touchPreparedGlbCache(cacheKey, cached);
+      return cached;
+    }
+    const built = buildPreparedGlbTemplate(
+      masterScene,
+      coordinateSystem,
+      creaseAngleDeg,
+      knownLinks,
+    );
+    if (built.parts.length > 0) {
+      touchPreparedGlbCache(cacheKey, built);
+    }
+    return built;
+  }
+
+  const cached = preparedGlbCache.get(cacheKey);
+  if (cached) {
+    touchPreparedGlbCache(cacheKey, cached);
+    if (glbCache && !glbCache.has(glbUrl)) {
+      glbCache.set(glbUrl, Promise.resolve(cached.sourceScene));
+    }
+    return cached;
+  }
+
+  const masterScene = await loadGlbMasterScene(glbUrl, glbCache);
+  const rechecked = preparedGlbCache.get(cacheKey);
+  if (rechecked && rechecked.sourceScene === masterScene) {
+    touchPreparedGlbCache(cacheKey, rechecked);
+    return rechecked;
+  }
+  const built = buildPreparedGlbTemplate(masterScene, coordinateSystem, creaseAngleDeg, knownLinks);
+  if (built.parts.length > 0) {
+    touchPreparedGlbCache(cacheKey, built);
+  }
+  return built;
 }
 
 export function prewarmGlbAsset(
@@ -803,7 +1035,7 @@ export function prewarmGlbAsset(
       () => undefined,
     );
   }
-  return loadGlbGeometries(url, glbCache).then(
+  return loadGlbMasterScene(url, glbCache).then(
     () => undefined,
     () => undefined,
   );
@@ -838,8 +1070,12 @@ export async function buildLineArtRigVisual(
     edgeLines: [],
   };
 
+  const mountPrefixes = spec.mounts.map((m) => `${spec.name}.${m.name}.`);
+  const ownSpecLinks = (spec.links ?? []).filter(
+    (lnk) => !mountPrefixes.some((prefix) => lnk.startsWith(prefix)),
+  );
   const knownLinkList = [
-    ...(spec.links ?? []),
+    ...ownSpecLinks,
     ...(spec.assets?.link_nodes ?? []),
   ];
   let glbUrl = spec.assets?.glb;
@@ -870,45 +1106,41 @@ export async function buildLineArtRigVisual(
     }
   }
 
+  let releaseTemplate: (() => void) | null = null;
   if (glbUrl) {
     try {
-      const glbRoot = await loadGlbGeometries(glbUrl, options?.glbCache);
-      const isRosZUp = coordinateSystem === 'ros_z_up';
-      glbRoot.updateMatrixWorld(true);
-      const glbLinkTransforms = extractGlbLinkTransforms(glbRoot, coordinateSystem);
-      const glbLinkParents = extractGlbLinkParents(glbRoot, knownLinks);
-      glbRoot.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const srcMesh = child as THREE.Mesh;
-          if (!srcMesh.geometry) return;
-          const bakedGeo = srcMesh.geometry.clone();
-          bakedGeo.applyMatrix4(srcMesh.matrixWorld);
-          if (isRosZUp) {
-            bakedGeo.applyMatrix4(ROS_Z_UP_TO_GLTF_Y_UP_MATRIX);
-          }
-          const linkName = resolveGlbLinkName(srcMesh, glbRoot, knownLinks);
+      const template = await resolvePreparedGlbTemplate(
+        glbUrl,
+        coordinateSystem,
+        DEFAULT_CREASE_ANGLE_DEG,
+        knownLinks,
+        options?.glbCache,
+      );
+      if (template.parts.length > 0) {
+        releaseTemplate = retainPreparedGlbTemplate(template);
+        for (const part of template.parts) {
           addRigMeshParts(
             group,
-            bakedGeo,
+            part.bakedGeometry,
             sharedMats,
             collections,
             rigId,
             pickMeshes,
             disposables,
             {
-              srcMaterial: srcMesh.material,
-              linkName,
-              creaseAngleDeg: 33,
+              srcMaterial: part.srcMaterial,
+              linkName: part.linkName,
+              creaseAngleDeg: DEFAULT_CREASE_ANGLE_DEG,
+              precomputedEdgesGeo: part.edgesGeometry,
+              sharedGeometry: true,
             },
           );
-          builtFromGlb = true;
         }
-      });
-      if (builtFromGlb) {
-        for (const [linkName, mat] of glbLinkTransforms) {
-          linkTransforms.set(linkName, mat);
+        builtFromGlb = true;
+        for (const [linkName, mat] of template.linkTransforms) {
+          linkTransforms.set(linkName, mat.clone());
         }
-        for (const [childName, parentName] of glbLinkParents) {
+        for (const [childName, parentName] of template.linkParents) {
           linkParents.set(childName, parentName);
         }
       }
@@ -1293,10 +1525,32 @@ export async function buildLineArtRigVisual(
   // Retained as a safe no-op for caller compatibility (legacy BackSide outline hull removed)
   const setOutlineWorldWidth = (_worldWidth: number) => {};
 
+  let currentRigId = rigId;
+  const setRigId = (nextRigId: string) => {
+    if (nextRigId === currentRigId) return;
+    currentRigId = nextRigId;
+    for (const binding of collections.fillBindings) {
+      binding.mesh.userData.rigId = nextRigId;
+      assignRigContourMetadata(
+        binding.mesh,
+        nextRigId,
+        typeof binding.mesh.userData.linkName === 'string'
+          ? binding.mesh.userData.linkName
+          : undefined,
+      );
+      setRigContourState(binding.mesh, currentState);
+    }
+  };
+
+  let disposed = false;
   const dispose = () => {
+    if (disposed) return;
+    disposed = true;
     for (const item of disposables) {
       item.dispose();
     }
+    releaseTemplate?.();
+    releaseTemplate = null;
   };
 
   // Initialize materials and mesh visibilities cleanly for the initial render style
@@ -1311,6 +1565,7 @@ export async function buildLineArtRigVisual(
     setRenderStyle,
     getRenderStyle,
     setOutlineWorldWidth,
+    setRigId,
     dispose,
   };
 }
