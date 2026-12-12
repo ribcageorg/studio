@@ -1094,7 +1094,7 @@ describe('Real synced public/catalog/ Joined URDF & ZIP E2E (#378, #382)', () =>
     ]);
 
     const bundledEntries = catalog.entries.filter((e) => !e.lazy);
-    expect(bundledEntries.length).toBe(21);
+    expect(bundledEntries.length).toBe(22);
 
     for (const entry of bundledEntries) {
       const spec = await loadCatalogEntrySpec(catalog, entry, { fetchImpl });

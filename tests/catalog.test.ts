@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RigSpec } from '../src/spec/types';
 import { resolveAssetUrl } from '../src/spec/loader';
 import {
+  BUILT_IN_FIDUCIAL_ENTRIES,
   CatalogSpecLoader,
   computeCatalogCategoryPills,
   fetchStudioCatalog,
@@ -616,7 +617,9 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     clearBtn.click();
     expect(searchInput.value).toBe('');
     expect(document.activeElement).toBe(searchInput);
-    expect(root.querySelectorAll('.studio-catalog-card').length).toBe(4);
+    expect(root.querySelectorAll('.studio-catalog-card').length).toBe(
+      4 + BUILT_IN_FIDUCIAL_ENTRIES.length,
+    );
 
     // Click Hand category pill -> filters to Robotiq 2F-85
     const handPill = root.querySelector<HTMLButtonElement>('[data-catalog-category="hand"]')!;
@@ -636,7 +639,9 @@ describe('RibcageStudioApp searchable/filterable Catalog sidebar & lazy fetch UX
     )!;
     resetBtn.click();
     expect(searchInput.value).toBe('');
-    expect(root.querySelectorAll('.studio-catalog-card').length).toBe(4);
+    expect(root.querySelectorAll('.studio-catalog-card').length).toBe(
+      4 + BUILT_IN_FIDUCIAL_ENTRIES.length,
+    );
 
     // Loading a failing lazy robot (HTTP 502) surfaces server error in toast & leaves Spot intact!
     const brokenCard = root.querySelector('[data-catalog-id="broken_bot"]')!;

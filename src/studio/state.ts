@@ -1,5 +1,6 @@
 import { collectRigLinks } from '../spec/loader';
-import type { MountHintSpec, RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
+import type { FiducialSpec, MountHintSpec, RigFrame, RigMount, RigSpec, Vec3 } from '../spec/types';
+import { normalizeFiducialSpec } from './fiducials';
 
 export interface FloorItem {
   id: string;
@@ -929,6 +930,37 @@ export function updateMountAtPath(
     spec: replaceRigSpecAtPath(root, ownerRigPath, res.spec),
     mount: res.mount,
     mountPath: [...ownerRigPath, res.mount.name],
+  };
+}
+
+export function updateMountFiducialAtPath(
+  root: RigSpec,
+  mountPath: readonly string[],
+  patch: Partial<FiducialSpec>,
+): { spec: RigSpec; mount: RigMount; mountPath: string[] } {
+  if (mountPath.length === 0) {
+    throw new Error('Cannot update fiducial on empty mount path');
+  }
+  const next = cloneRigSpec(root);
+  const targetMount = getMountAtPath(next, mountPath);
+  if (!targetMount) {
+    throw new Error(`Mount "${mountPath.join('/')}" not found`);
+  }
+  const existing = targetMount.rig.fiducial;
+  if (!existing) {
+    throw new Error(`Mount "${mountPath.join('/')}" is not a fiducial mount`);
+  }
+  const merged = normalizeFiducialSpec({
+    family: patch.family ?? existing.family,
+    tag_id: patch.tag_id ?? existing.tag_id,
+    size_m: patch.size_m ?? existing.size_m,
+  });
+  targetMount.rig.fiducial = merged;
+  next.links = collectRigLinks(next);
+  return {
+    spec: next,
+    mount: targetMount,
+    mountPath: [...mountPath],
   };
 }
 

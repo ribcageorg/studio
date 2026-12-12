@@ -21,7 +21,11 @@ import {
   shortDriverName,
 } from '../src/spec/loader';
 import type { RigSpec, Vec3 } from '../src/spec/types';
-import { BUILT_IN_COMPOSED_PRESETS, fetchStudioCatalog } from '../src/studio/catalog';
+import {
+  BUILT_IN_COMPOSED_PRESETS,
+  BUILT_IN_FIDUCIAL_ENTRIES,
+  fetchStudioCatalog,
+} from '../src/studio/catalog';
 import { aggregateComposedContract } from '../src/studio/contract';
 import { StudioHistory } from '../src/studio/history';
 import {
@@ -988,7 +992,11 @@ describe('Studio catalog loader (/api/catalog -> ./catalog/catalog.json fallback
 
     const fromApi = await fetchStudioCatalog({ fetchImpl: apiFetch as unknown as typeof fetch });
     expect(fromApi.source).toBe('api');
-    expect(fromApi.entries.length).toBe(sampleDoc.entries.length + BUILT_IN_COMPOSED_PRESETS.length);
+    expect(fromApi.entries.length).toBe(
+      sampleDoc.entries.length +
+        BUILT_IN_COMPOSED_PRESETS.length +
+        BUILT_IN_FIDUCIAL_ENTRIES.length,
+    );
     expect(fromApi.entries.length).toBeGreaterThanOrEqual(110);
 
     const staticFallbackFetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -2317,7 +2325,7 @@ describe('StudioHistory & StudioApp Delete/Backspace, Empty Canvas, and Undo/Red
 
     // 1. Every catalog card has draggable === false (no native browser card box ghost)
     const cards = Array.from(rootEl.querySelectorAll<HTMLElement>('.studio-catalog-card'));
-    expect(cards.length).toBe(3);
+    expect(cards.length).toBe(3 + BUILT_IN_FIDUCIAL_ENTRIES.length);
     for (const card of cards) {
       expect(card.draggable).toBe(false);
     }

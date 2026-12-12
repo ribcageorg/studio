@@ -29,6 +29,7 @@ import type {
   Vec3,
 } from '../spec/types';
 import type { ThemePalette } from '../shared/theme';
+import { buildFiducialPlaqueParts } from '../studio/fiducials/plaqueVisual';
 import {
   assignRigContourMetadata,
   computeContourNormals,
@@ -1082,8 +1083,49 @@ export async function buildLineArtRigVisual(
   let coordinateSystem = spec.assets?.coordinate_system;
   let knownLinks = knownLinkList.length > 0 ? new Set(knownLinkList) : undefined;
   let builtFromGlb = false;
+  let builtFromFiducial = false;
+  let fiducialFaceMesh: THREE.Mesh | null = null;
+  let fiducialFaceMat: THREE.MeshBasicMaterial | null = null;
+  let fiducialPerimeterMat: THREE.LineBasicMaterial | null = null;
+  let fiducialPerimeterLines: THREE.LineSegments | null = null;
 
-  if (options?.rehydrateRemoteUrdf !== false && specNeedsRemoteUrdfHydration(spec)) {
+  if (spec.fiducial) {
+    const plaque = buildFiducialPlaqueParts(spec.fiducial);
+    linkTransforms.set(spec.root_link, new THREE.Matrix4().identity());
+    addRigMeshParts(
+      group,
+      plaque.backingGeometry,
+      sharedMats,
+      collections,
+      rigId,
+      pickMeshes,
+      disposables,
+      {
+        fallbackRgba: [0.12, 0.13, 0.16, 1],
+        linkName: spec.root_link,
+        creaseAngleDeg: 33,
+      },
+    );
+    plaque.faceMesh.userData.rigId = rigId;
+    plaque.faceMesh.userData.linkName = spec.root_link;
+    pickMeshes.push(plaque.faceMesh);
+    group.add(plaque.faceMesh);
+    group.add(plaque.perimeterLines);
+    disposables.push(
+      plaque.texture,
+      plaque.faceGeometry,
+      plaque.faceMaterial,
+      plaque.perimeterGeometry,
+      plaque.perimeterMaterial,
+    );
+    fiducialFaceMesh = plaque.faceMesh;
+    fiducialFaceMat = plaque.faceMaterial;
+    fiducialPerimeterMat = plaque.perimeterMaterial;
+    fiducialPerimeterLines = plaque.perimeterLines;
+    builtFromFiducial = true;
+  }
+
+  if (!builtFromFiducial && options?.rehydrateRemoteUrdf !== false && specNeedsRemoteUrdfHydration(spec)) {
     try {
       const hydrated = await loadRemoteUrdfForSpec(spec, {
         baseUrl: options?.baseUrl,
@@ -1107,7 +1149,7 @@ export async function buildLineArtRigVisual(
   }
 
   let releaseTemplate: (() => void) | null = null;
-  if (glbUrl) {
+  if (!builtFromFiducial && glbUrl) {
     try {
       const template = await resolvePreparedGlbTemplate(
         glbUrl,
@@ -1149,7 +1191,7 @@ export async function buildLineArtRigVisual(
     }
   }
 
-  if (!builtFromGlb && spec.base.kind === 'primitives') {
+  if (!builtFromFiducial && !builtFromGlb && spec.base.kind === 'primitives') {
     const primitiveLinkTransforms = computePrimitiveLinkTransforms(spec);
     for (const [linkName, mat] of primitiveLinkTransforms) {
       linkTransforms.set(linkName, mat);
@@ -1228,7 +1270,7 @@ export async function buildLineArtRigVisual(
         { creaseAngleDeg: 33 },
       );
     }
-  } else if (!builtFromGlb) {
+  } else if (!builtFromFiducial && !builtFromGlb) {
     // Fallback CAD bounding block when neither GLB nor primitives are supplied
     const fallbackGeo = new THREE.BoxGeometry(0.32, 0.16, 0.22);
     addRigMeshParts(
@@ -1513,6 +1555,37 @@ export async function buildLineArtRigVisual(
       setGroupVisibility(collections.edgeLines, true);
       setGroupVisibility(collections.wireMeshes, true);
     }
+
+    // Keep fiducial front texture crisp & high-contrast across all render styles & themes
+    if (fiducialFaceMat) {
+      if (isDimmed) {
+        fiducialFaceMat.color.setRGB(0.86, 0.86, 0.86);
+      } else {
+        fiducialFaceMat.color.setRGB(1, 1, 1);
+      }
+      const nextTransparent = isGhosted || isDimmed;
+      if (fiducialFaceMat.transparent !== nextTransparent) {
+        fiducialFaceMat.transparent = nextTransparent;
+        fiducialFaceMat.needsUpdate = true;
+      }
+      fiducialFaceMat.opacity = isGhosted ? 0.16 : isDimmed ? 0.82 : 1.0;
+      fiducialFaceMat.depthWrite = !isGhosted;
+    }
+    if (fiducialPerimeterMat && fiducialPerimeterLines) {
+      if (isHighlighted) {
+        fiducialPerimeterMat.color.setHex(nextPalette.primaryHex);
+        fiducialPerimeterMat.opacity = 0.95;
+        fiducialPerimeterLines.visible = true;
+      } else if (style === 'wireframe') {
+        fiducialPerimeterMat.color.setHex(nextPalette.text1Hex);
+        fiducialPerimeterMat.opacity = isGhosted ? 0.16 : isDimmed ? 0.3 : 0.72;
+        fiducialPerimeterLines.visible = true;
+      } else {
+        fiducialPerimeterMat.color.setHex(nextPalette.border2Hex);
+        fiducialPerimeterMat.opacity = isGhosted ? 0.1 : isLight ? 0.55 : 0.25;
+        fiducialPerimeterLines.visible = !isGhosted;
+      }
+    }
   };
 
   const setRenderStyle = (nextStyle: RigRenderStyle) => {
@@ -1539,6 +1612,9 @@ export async function buildLineArtRigVisual(
           : undefined,
       );
       setRigContourState(binding.mesh, currentState);
+    }
+    if (fiducialFaceMesh) {
+      fiducialFaceMesh.userData.rigId = nextRigId;
     }
   };
 

@@ -6,6 +6,7 @@ import type {
   CatalogUrdfSource,
   ContractPort,
   DriverSpec,
+  FiducialSpec,
   JointSpec,
   JointType,
   MountHintSpec,
@@ -696,6 +697,24 @@ function parseMountHints(raw: unknown, path: string): MountHintSpec[] | undefine
   });
 }
 
+function parseFiducialSpec(raw: unknown, path: string): FiducialSpec | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) {
+    throw new RigSpecError(`${path} must be an object or null`);
+  }
+  const family = parseNonEmptyString(raw.family, `${path}.family`);
+  const tagId = parseFiniteNumber(raw.tag_id, `${path}.tag_id`);
+  if (!Number.isInteger(tagId) || tagId < 0) {
+    throw new RigSpecError(`${path}.tag_id must be a non-negative integer`);
+  }
+  const sizeM = parsePositiveNumber(raw.size_m, `${path}.size_m`);
+  return {
+    family,
+    tag_id: tagId,
+    size_m: sizeM,
+  };
+}
+
 export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): RigSpec {
   if (!isRecord(raw)) {
     throw new RigSpecError(`${path} must be a JSON object`);
@@ -749,6 +768,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
 
   const bounds = parseRigBounds(raw.bounds, `${path}.bounds`);
   const assets = parseAssets(raw.assets, `${path}.assets`, baseUrl);
+  const fiducial = parseFiducialSpec(raw.fiducial, `${path}.fiducial`);
   const python_attr =
     raw.python_attr !== undefined && raw.python_attr !== null
       ? parseNonEmptyString(raw.python_attr, `${path}.python_attr`)
@@ -794,6 +814,7 @@ export function validateRigSpec(raw: unknown, path = 'rig', baseUrl?: string): R
     ...(pose ? { pose } : {}),
     ...(bounds ? { bounds } : {}),
     ...(assets ? { assets } : {}),
+    ...(fiducial ? { fiducial } : {}),
     ...(python_attr ? { python_attr } : {}),
     ...(urdf_source ? { urdf_source } : {}),
     ...(category ? { category } : {}),
@@ -1092,6 +1113,13 @@ export function prepareRigSpecForExport(spec: RigSpec): RigSpec {
         exported.assets = nextAssets;
       }
     }
+  }
+  if (spec.fiducial) {
+    exported.fiducial = {
+      family: spec.fiducial.family,
+      tag_id: Math.trunc(spec.fiducial.tag_id),
+      size_m: cleanExportNum(spec.fiducial.size_m),
+    };
   }
   if (spec.python_attr) {
     exported.python_attr = spec.python_attr;

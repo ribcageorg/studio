@@ -1826,6 +1826,71 @@ body.is-catalog-dragging *,
   margin-top: 8px;
 }
 
+.studio-fiducial-section {
+  margin-top: 10px;
+  padding: 9px;
+  border: 1px solid var(--rc-border1);
+  background: var(--rc-bg0);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-fiducial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.studio-fiducial-badge {
+  font-family: var(--rc-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--rc-primary);
+  background: var(--rc-primary-tint);
+  border: 1px solid var(--rc-primary);
+  padding: 1px 6px;
+}
+
+.studio-fiducial-param-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.studio-fiducial-param-grid .studio-field-row,
+.studio-fiducial-section .studio-field-row {
+  margin-bottom: 0;
+}
+
+.studio-fiducial-meta {
+  font-family: var(--rc-font-mono);
+  font-size: 9.5px;
+  color: var(--rc-text3);
+}
+
+.studio-fiducial-face-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.studio-fiducial-face-btn {
+  justify-content: center;
+  text-align: center;
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  padding: 4px 6px;
+}
+
+.studio-fiducial-face-btn.is-active {
+  border-color: var(--rc-primary);
+  background: var(--rc-primary-tint);
+  color: var(--rc-primary);
+  font-weight: 600;
+}
+
 .studio-error-note {
   font-family: var(--rc-font-mono);
   font-size: 10px;

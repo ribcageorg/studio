@@ -8,11 +8,17 @@ import {
 import type {
   BuiltinMountSpec,
   CatalogUrdfSource,
+  FiducialSpec,
   MountHintSpec,
   RigSpec,
   Vec3,
 } from '../spec/types';
 import { cloneUrdfSource, resolveUrdfUrl } from '../spec/urdfUrlUtils';
+import {
+  createFiducialRigSpec,
+  DEFAULT_FIDUCIAL_SIZE_M,
+  TAG36H11_FAMILY,
+} from './fiducials';
 import { attachSubRig } from './state';
 
 export type { CatalogUrdfSource };
@@ -69,6 +75,7 @@ export interface CatalogEntry {
   python_preset?: string | null;
   python_import?: string | null;
   composition?: ComposedPresetSpec;
+  fiducial?: FiducialSpec;
 }
 
 export interface CatalogDocument {
@@ -115,10 +122,12 @@ const CORE_CATEGORY_PILLS: ReadonlyArray<{ key: CoreCatalogCategory; label: stri
 
 const EXTRA_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   composed: 'Composed',
+  fiducial: 'Fiducials',
 };
 
 const ATTACHABLE_CATEGORIES = new Set([
   'sensor',
+  'fiducial',
   'payload',
   'lidar',
   'camera',
@@ -135,6 +144,9 @@ const ATTACHABLE_TAGS = new Set([
   'arm',
   'dual_arm',
   'sensor',
+  'fiducial',
+  'apriltag',
+  'aruco',
   'compute',
   'accessory',
   'bracket',
@@ -234,6 +246,84 @@ function countCompositionMounts(mounts: readonly ComposedPresetMountSpec[]): num
     }
   }
   return total;
+}
+
+export interface BuiltInFiducialCatalogDefinition {
+  id: string;
+  title: string;
+  description: string;
+  maker?: string | null;
+  tags: string[];
+  default_mount_name: string;
+  fiducial: FiducialSpec;
+}
+
+export const BUILT_IN_FIDUCIAL_ENTRIES: readonly BuiltInFiducialCatalogDefinition[] = [
+  {
+    id: 'apriltag_tag36h11',
+    title: 'AprilTag (tag36h11)',
+    description:
+      'Bit-accurate AprilRobotics tag36h11 fiducial plaque (IDs 0–586) with 1-cell white quiet zone and live TF Edit configuration.',
+    maker: 'AprilRobotics',
+    tags: ['fiducial', 'apriltag', 'tag36h11', 'marker', 'calibration', 'vision'],
+    default_mount_name: 'apriltag_0',
+    fiducial: {
+      family: TAG36H11_FAMILY,
+      tag_id: 0,
+      size_m: DEFAULT_FIDUCIAL_SIZE_M,
+    },
+  },
+];
+
+export function isFiducialCatalogEntry(
+  entry: Pick<CatalogEntry, 'fiducial'>,
+): entry is CatalogEntry & { fiducial: FiducialSpec } {
+  return Boolean(
+    entry.fiducial &&
+      typeof entry.fiducial.family === 'string' &&
+      entry.fiducial.family.trim().length > 0 &&
+      typeof entry.fiducial.tag_id === 'number' &&
+      typeof entry.fiducial.size_m === 'number',
+  );
+}
+
+/**
+ * Augments a loaded catalog entry list with built-in declarative fiducial markers
+ * whenever not already defined in the catalog. Procedural plaques require zero GLB files.
+ */
+export function augmentCatalogWithFiducials(
+  entries: readonly CatalogEntry[],
+): CatalogEntry[] {
+  const byId = new Set(entries.map((e) => e.id));
+  const synthesized: CatalogEntry[] = [];
+
+  for (const def of BUILT_IN_FIDUCIAL_ENTRIES) {
+    if (byId.has(def.id)) continue;
+    synthesized.push({
+      id: def.id,
+      title: def.title,
+      category: 'fiducial',
+      description: def.description,
+      spec: '',
+      glb: '',
+      glb_bytes: 0,
+      source_hash: `procedural:${def.id}`,
+      link_count: 1,
+      mount_count: 0,
+      maker: def.maker ?? null,
+      dof: null,
+      tags: [...def.tags],
+      attachable: true,
+      default_mount_name: def.default_mount_name,
+      fiducial: { ...def.fiducial },
+    });
+    byId.add(def.id);
+  }
+
+  if (synthesized.length === 0) {
+    return [...entries];
+  }
+  return [...entries, ...synthesized];
 }
 
 export function isComposedCatalogEntry(
@@ -345,7 +435,8 @@ function isValidCatalogDoc(raw: unknown): raw is CatalogDocument {
         typeof e.id === 'string' &&
         (typeof e.spec === 'string' ||
           (typeof e.urdf_source === 'object' && e.urdf_source !== null) ||
-          (typeof e.composition === 'object' && e.composition !== null)),
+          (typeof e.composition === 'object' && e.composition !== null) ||
+          (typeof e.fiducial === 'object' && e.fiducial !== null)),
     )
   );
 }
@@ -507,8 +598,10 @@ export async function fetchStudioCatalog(options?: {
     return {
       source: 'remote',
       baseUrl,
-      entries: augmentCatalogWithComposedPresets(
-        remoteData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, baseUrl)),
+      entries: augmentCatalogWithFiducials(
+        augmentCatalogWithComposedPresets(
+          remoteData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, baseUrl)),
+        ),
       ),
     };
   }
@@ -529,8 +622,10 @@ export async function fetchStudioCatalog(options?: {
         return {
           source: 'api',
           baseUrl: normalizedBase,
-          entries: augmentCatalogWithComposedPresets(
-            data.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, normalizedBase)),
+          entries: augmentCatalogWithFiducials(
+            augmentCatalogWithComposedPresets(
+              data.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, normalizedBase)),
+            ),
           ),
           ...(target_rig ? { target_rig } : {}),
         };
@@ -556,8 +651,10 @@ export async function fetchStudioCatalog(options?: {
   return {
     source: 'static',
     baseUrl: staticBase,
-    entries: augmentCatalogWithComposedPresets(
-      staticData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, staticBase)),
+    entries: augmentCatalogWithFiducials(
+      augmentCatalogWithComposedPresets(
+        staticData.entries.map((entry) => resolveCatalogEntryUrdfAssets(entry, staticBase)),
+      ),
     ),
   };
 }
@@ -601,11 +698,12 @@ function synthesizeUrdfSourceFromUrl(urdfUrl: string): CatalogUrdfSource {
  * rather than an on-demand library robot. Remains stable after an on-demand robot is cached.
  */
 export function isBundledCatalogEntry(
-  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'composition'>,
+  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'composition' | 'fiducial'>,
 ): boolean {
   if (entry.lazy) return false;
   if (entry.glb_bytes > 0) return true;
   if (isComposedCatalogEntry(entry)) return true;
+  if (isFiducialCatalogEntry(entry)) return true;
   const specPath = resolveCatalogEntrySpecPath(entry);
   return (
     specPath.length > 0 &&
@@ -621,9 +719,10 @@ export function isBundledCatalogEntry(
  */
 export function isRemoteUrdfCatalogEntry(
   catalog: Pick<LoadedCatalog, 'source'>,
-  entry: Pick<CatalogEntry, 'spec' | 'lazy' | 'urdf_source' | 'urdf' | 'composition'>,
+  entry: Pick<CatalogEntry, 'spec' | 'lazy' | 'urdf_source' | 'urdf' | 'composition' | 'fiducial'>,
 ): boolean {
   if (isComposedCatalogEntry(entry)) return false;
+  if (isFiducialCatalogEntry(entry)) return false;
   const hasRemoteSource = Boolean(entry.urdf_source || entry.urdf?.trim());
   if (!hasRemoteSource) return false;
   const specPath = resolveCatalogEntrySpecPath(entry);
@@ -753,6 +852,14 @@ export async function loadCatalogEntrySpec(
     visitedIds?: ReadonlySet<string>;
   },
 ): Promise<RigSpec> {
+  if (isFiducialCatalogEntry(entry)) {
+    return createFiducialRigSpec({
+      family: entry.fiducial.family,
+      tag_id: entry.fiducial.tag_id,
+      size_m: entry.fiducial.size_m,
+    });
+  }
+
   if (isComposedCatalogEntry(entry)) {
     const visited = options?.visitedIds ?? new Set<string>();
     const loadPart =
@@ -1027,6 +1134,7 @@ export function normalizeCatalogCategory(category: string): string {
   const c = category.trim().toLowerCase();
   if (!c) return 'other';
   if (c === 'lidar' || c === 'camera' || c === 'payload') return 'sensor';
+  if (c === 'fiducials' || c === 'apriltag' || c === 'aruco' || c === 'marker') return 'fiducial';
   if (c === 'gripper' || c === 'end_effector') return 'hand';
   if (c === 'wheeled' || c === 'rover' || c === 'mobile_manipulator') return 'mobile';
   if (c === 'quadrotor' || c === 'uav') return 'drone';
@@ -1200,7 +1308,7 @@ export function formatCatalogMakerDof(entry: Pick<CatalogEntry, 'maker' | 'dof'>
  * - `CACHED` once an on-demand library robot has been fetched and cached in-session
  */
 export function formatCatalogEntryTierBadge(
-  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'cached'>,
+  entry: Pick<CatalogEntry, 'spec' | 'glb' | 'glb_bytes' | 'lazy' | 'cached' | 'composition' | 'fiducial'>,
 ): CatalogEntryTierBadge {
   if (isBundledCatalogEntry(entry)) {
     return { label: 'BUNDLED', kind: 'bundled' };

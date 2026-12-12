@@ -198,6 +198,16 @@ export interface MountHintSpec {
   root_only?: boolean;
 }
 
+/**
+ * Declarative fiducial marker descriptor stored on a fiducial sub-rig so Studio
+ * and Python (`ribcage`) each generate the exact bit-accurate marker from the same spec.
+ */
+export interface FiducialSpec {
+  family: string;
+  tag_id: number;
+  size_m: number;
+}
+
 export interface RigSpec {
   schema_version: 'rig.spec.v1';
   name: string;
@@ -211,6 +221,7 @@ export interface RigSpec {
   pose?: Record<string, number>;
   bounds?: RigBoundsSpec | null;
   assets?: RigAssets | null;
+  fiducial?: FiducialSpec | null;
   python_attr?: string | null;
   urdf_source?: CatalogUrdfSource | null;
   category?: string | null;

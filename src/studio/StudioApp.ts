@@ -6,7 +6,7 @@ import {
   serializeRigSpecJson,
   validateRigSpec,
 } from '../spec/loader';
-import type { RigFrame, RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
+import type { RigFrame, RigMount, RigSpec, ThemeMode, Vec3, WorldKey } from '../spec/types';
 import {
   applyMeshExportFormat,
   composeJoinedUrdfForSpec,
@@ -54,6 +54,18 @@ import {
   type LoadedCatalog,
 } from './catalog';
 import { aggregateComposedContract } from './contract';
+import {
+  allocateNextFiducialTagId,
+  clampFiducialSizeM,
+  computeFiducialPlaqueDimensions,
+  FIDUCIAL_FACE_PRESETS,
+  getFiducialFamily,
+  listFiducialFamilies,
+  matchFiducialFacePreset,
+  MAX_FIDUCIAL_SIZE_M,
+  MIN_FIDUCIAL_SIZE_M,
+  type FiducialFacePresetId,
+} from './fiducials';
 import { GraphWorkspace, type GraphSourceState } from './GraphWorkspace';
 import {
   cloneHistorySnapshot,
@@ -90,6 +102,7 @@ import {
   updateCustomFrameAtPath,
   updateFloorItem,
   updateMountAtPath,
+  updateMountFiducialAtPath,
   type FloorItem,
   type StudioSelection,
 } from './state';
@@ -446,6 +459,7 @@ export class RibcageStudioApp {
     pitch?: HTMLInputElement;
     yaw?: HTMLInputElement;
   } = {};
+  private fiducialFaceButtons = new Map<FiducialFacePresetId, HTMLButtonElement>();
 
   private viewport!: StudioViewport;
 
@@ -1704,6 +1718,23 @@ export class RibcageStudioApp {
         return;
       }
 
+      let fiducialDefaultMountName: string | undefined;
+      let fiducialDefaultXyz: Vec3 | undefined;
+      let fiducialDefaultRpy: Vec3 | undefined;
+      if (childSpec.fiducial) {
+        const nextTagId = allocateNextFiducialTagId(this.spec, childSpec.fiducial.family);
+        const familyDef = getFiducialFamily(childSpec.fiducial.family);
+        const prefix = familyDef?.defaultMountPrefix ?? 'fiducial';
+        fiducialDefaultMountName = `${prefix}_${nextTagId}`;
+        childSpec.fiducial = { ...childSpec.fiducial, tag_id: nextTagId };
+        childSpec.name = fiducialDefaultMountName;
+        childSpec.default_mount_name = fiducialDefaultMountName;
+        if (dropOptions?.xyz === undefined && dropOptions?.rpy_deg === undefined) {
+          fiducialDefaultXyz = [0, 0, 0.14];
+          fiducialDefaultRpy = [0, 0, -90];
+        }
+      }
+
       const hasExplicitDropTarget =
         Boolean(parentFrame) || dropOptions?.targetRigPath !== undefined;
       const sel = this.selection;
@@ -1726,9 +1757,9 @@ export class RibcageStudioApp {
             ? sel.name
             : undefined,
         catalogMountHints: entry.mount_hints,
-        catalogDefaultMountName: entry.default_mount_name,
-        xyzOverride: dropOptions?.xyz,
-        rpyOverride: dropOptions?.rpy_deg,
+        catalogDefaultMountName: fiducialDefaultMountName ?? entry.default_mount_name,
+        xyzOverride: dropOptions?.xyz ?? fiducialDefaultXyz,
+        rpyOverride: dropOptions?.rpy_deg ?? fiducialDefaultRpy,
       });
 
       const { spec: nextSpec, mount, mountPath } = attachSubRigAtPath(
@@ -2360,6 +2391,7 @@ export class RibcageStudioApp {
     if (this.numericInputs.roll) this.numericInputs.roll.value = formatCoord(rpyDeg[0], 2);
     if (this.numericInputs.pitch) this.numericInputs.pitch.value = formatCoord(rpyDeg[1], 2);
     if (this.numericInputs.yaw) this.numericInputs.yaw.value = formatCoord(rpyDeg[2], 2);
+    this.syncFiducialFacePresetButtons(rpyDeg);
     if (this.spec && sel.kind !== 'floor') {
       this.buildPersistence.scheduleSave(this.spec);
       this.updateRigBadge();
@@ -4437,6 +4469,7 @@ export class RibcageStudioApp {
   private renderRightPane(): void {
     this.rightBodyEl.innerHTML = '';
     this.numericInputs = {};
+    this.fiducialFaceButtons.clear();
 
     if (this.rightTab === 'tf_tree') {
       this.renderTfTreeTab(this.rightBodyEl);
@@ -5038,6 +5071,7 @@ export class RibcageStudioApp {
         this.renderLeftPane();
       }
       this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+      this.syncFiducialFacePresetButtons(rpy_deg);
       this.syncToolbarButtons();
     };
 
@@ -5068,6 +5102,10 @@ export class RibcageStudioApp {
         applyNumericPatch,
       ),
     );
+
+    if (!isFrame && (item as RigMount).rig.fiducial) {
+      card.appendChild(this.buildFiducialInspectorSection(item as RigMount, mountPath));
+    }
 
     // Actions row
     const actions = createEl('div', 'studio-inline-actions');
@@ -5193,6 +5231,215 @@ export class RibcageStudioApp {
     }
 
     return attachable[0] ?? null;
+  }
+
+  private syncFiducialFacePresetButtons(rpyDeg: Readonly<Vec3>): void {
+    if (this.fiducialFaceButtons.size === 0) return;
+    const matched = matchFiducialFacePreset(rpyDeg);
+    for (const [id, btn] of this.fiducialFaceButtons) {
+      const active = id === matched;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  private buildFiducialInspectorSection(mount: RigMount, mountPath: string[]): HTMLElement {
+    const fiducial = mount.rig.fiducial!;
+    const families = listFiducialFamilies();
+    const currentFamilyDef = getFiducialFamily(fiducial.family) ?? families[0]!;
+    const dims = computeFiducialPlaqueDimensions(fiducial);
+
+    const section = createEl('div', 'studio-fiducial-section');
+    section.setAttribute('data-fiducial-controls', 'true');
+
+    const head = createEl('div', 'studio-fiducial-head');
+    head.appendChild(createEl('span', 'studio-field-label', 'Fiducial Marker'));
+    const badgeEl = createEl(
+      'span',
+      'studio-fiducial-badge',
+      `${fiducial.family} · ID ${fiducial.tag_id}`,
+    );
+    badgeEl.setAttribute('data-fiducial-summary', 'true');
+    head.appendChild(badgeEl);
+    section.appendChild(head);
+
+    // Family selector (extensible registry)
+    const familyRow = createEl('div', 'studio-field-row');
+    familyRow.appendChild(createEl('label', 'studio-field-label', 'Family'));
+    const familySelect = createEl('select', 'studio-select');
+    familySelect.setAttribute('data-fiducial-family', 'true');
+    for (const fam of families) {
+      const opt = createEl('option', undefined, fam.label);
+      opt.value = fam.id;
+      if (fam.id === fiducial.family) opt.selected = true;
+      familySelect.appendChild(opt);
+    }
+    familySelect.addEventListener('change', () => {
+      if (!this.spec) return;
+      this.commitPendingNumericEdit();
+      const nextFamily = familySelect.value;
+      const res = updateMountFiducialAtPath(this.spec, mountPath, { family: nextFamily });
+      this.recordHistoryCheckpoint();
+      this.spec = res.spec;
+      this.buildPersistence.saveNow(this.spec);
+      this.updateRigBadge();
+      void this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: false,
+      });
+      this.renderRightPane();
+      this.syncToolbarButtons();
+    });
+    familyRow.appendChild(familySelect);
+    section.appendChild(familyRow);
+
+    // Tag ID + Border Size (m) two-column grid
+    const paramGrid = createEl('div', 'studio-fiducial-param-grid');
+
+    const idField = createEl('div', 'studio-field-row');
+    idField.appendChild(
+      createEl(
+        'label',
+        'studio-field-label',
+        `Tag ID (${currentFamilyDef.minId}–${currentFamilyDef.maxId})`,
+      ),
+    );
+    const idInput = createEl('input', 'studio-input');
+    idInput.type = 'number';
+    idInput.min = String(currentFamilyDef.minId);
+    idInput.max = String(currentFamilyDef.maxId);
+    idInput.step = '1';
+    idInput.value = String(fiducial.tag_id);
+    idInput.setAttribute('data-fiducial-tag-id', 'true');
+    idField.appendChild(idInput);
+
+    const sizeField = createEl('div', 'studio-field-row');
+    sizeField.appendChild(createEl('label', 'studio-field-label', 'Size (m · 8×8 border)'));
+    const sizeInput = createEl('input', 'studio-input');
+    sizeInput.type = 'number';
+    sizeInput.min = String(MIN_FIDUCIAL_SIZE_M);
+    sizeInput.max = String(MAX_FIDUCIAL_SIZE_M);
+    sizeInput.step = '0.01';
+    sizeInput.value = formatCoord(fiducial.size_m, 3);
+    sizeInput.setAttribute('data-fiducial-size-m', 'true');
+    sizeField.appendChild(sizeInput);
+
+    paramGrid.append(idField, sizeField);
+    section.appendChild(paramGrid);
+
+    const metaEl = createEl(
+      'div',
+      'studio-fiducial-meta',
+      `Plaque w/ quiet zone: ${dims.totalSizeM.toFixed(3)} m (${currentFamilyDef.totalCells}×${currentFamilyDef.totalCells} cells)`,
+    );
+    metaEl.setAttribute('data-fiducial-total-size', 'true');
+    section.appendChild(metaEl);
+
+    const applyFiducialNumericEdit = (
+      patch: { tag_id?: number; size_m?: number },
+      commit: boolean,
+    ) => {
+      if (!this.spec) return;
+      if (!this.numericPreEditSnapshot) {
+        this.numericPreEditSnapshot = this.currentSnapshot();
+      }
+      const res = updateMountFiducialAtPath(this.spec, mountPath, patch);
+      const updatedFiducial = res.mount.rig.fiducial!;
+      const updatedFam = getFiducialFamily(updatedFiducial.family) ?? currentFamilyDef;
+      const updatedDims = computeFiducialPlaqueDimensions(updatedFiducial);
+
+      this.spec = res.spec;
+      badgeEl.textContent = `${updatedFiducial.family} · ID ${updatedFiducial.tag_id}`;
+      metaEl.textContent = `Plaque w/ quiet zone: ${updatedDims.totalSizeM.toFixed(3)} m (${updatedFam.totalCells}×${updatedFam.totalCells} cells)`;
+
+      if (commit) {
+        idInput.value = String(updatedFiducial.tag_id);
+        sizeInput.value = formatCoord(updatedFiducial.size_m, 3);
+        this.commitPendingNumericEdit();
+        this.buildPersistence.saveNow(this.spec);
+      } else {
+        this.buildPersistence.scheduleSave(this.spec);
+      }
+      this.updateRigBadge();
+      this.syncToolbarButtons();
+      void this.viewport.setSpec(this.spec, {
+        selection: this.selection,
+        resetCamera: false,
+      });
+    };
+
+    idInput.addEventListener('input', () => {
+      const parsed = Number.parseInt(idInput.value, 10);
+      if (!Number.isFinite(parsed)) return;
+      const clamped = currentFamilyDef.clampTagId(parsed);
+      applyFiducialNumericEdit({ tag_id: clamped }, false);
+    });
+    idInput.addEventListener('change', () => {
+      const parsed = Number.parseInt(idInput.value, 10);
+      const clamped = Number.isFinite(parsed)
+        ? currentFamilyDef.clampTagId(parsed)
+        : (getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.tag_id ?? 0);
+      applyFiducialNumericEdit({ tag_id: clamped }, true);
+    });
+    idInput.addEventListener('blur', () => {
+      const cur = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.tag_id ?? fiducial.tag_id;
+      idInput.value = String(cur);
+      this.commitPendingNumericEdit();
+    });
+
+    sizeInput.addEventListener('input', () => {
+      const parsed = Number.parseFloat(sizeInput.value);
+      if (!Number.isFinite(parsed) || parsed <= 0) return;
+      const clamped = clampFiducialSizeM(parsed);
+      applyFiducialNumericEdit({ size_m: clamped }, false);
+    });
+    sizeInput.addEventListener('change', () => {
+      const parsed = Number.parseFloat(sizeInput.value);
+      const fallback = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.size_m ?? fiducial.size_m;
+      const clamped = Number.isFinite(parsed) && parsed > 0 ? clampFiducialSizeM(parsed) : fallback;
+      applyFiducialNumericEdit({ size_m: clamped }, true);
+    });
+    sizeInput.addEventListener('blur', () => {
+      const cur = getMountAtPath(this.spec!, mountPath)?.rig.fiducial?.size_m ?? fiducial.size_m;
+      sizeInput.value = formatCoord(cur, 3);
+      this.commitPendingNumericEdit();
+    });
+
+    // Quick face-orientation presets (Left / Right / Front / Rear / Top / Bottom)
+    const faceRow = createEl('div', 'studio-field-row');
+    faceRow.appendChild(createEl('span', 'studio-field-label', 'Face Orientation (Parent ROS)'));
+    const faceGrid = createEl('div', 'studio-fiducial-face-grid');
+    const activeFace = matchFiducialFacePreset(mount.rpy_deg);
+
+    for (const preset of FIDUCIAL_FACE_PRESETS) {
+      const isActive = activeFace === preset.id;
+      const btn = createEl(
+        'button',
+        `st-btn is-sm studio-fiducial-face-btn${isActive ? ' is-active' : ''}`,
+        preset.label,
+      );
+      btn.type = 'button';
+      btn.setAttribute('data-fiducial-face', preset.id);
+      btn.setAttribute('aria-pressed', String(isActive));
+      btn.title = `Face ${preset.label} (+Z outward [${preset.normalRos.join(', ')}], RPY [${preset.rpy_deg.join('°, ')}°])`;
+      btn.addEventListener('click', () => {
+        if (!this.spec) return;
+        this.commitPendingNumericEdit();
+        this.recordHistoryCheckpoint();
+        const nextRpy: Vec3 = [preset.rpy_deg[0], preset.rpy_deg[1], preset.rpy_deg[2]];
+        this.spec = updateMountAtPath(this.spec, mountPath, { rpy_deg: nextRpy }).spec;
+        this.buildPersistence.saveNow(this.spec);
+        this.viewport.updateTransformsFromSpec(this.spec, this.selection);
+        this.renderRightPane();
+        this.syncToolbarButtons();
+      });
+      this.fiducialFaceButtons.set(preset.id, btn);
+      faceGrid.appendChild(btn);
+    }
+    faceRow.appendChild(faceGrid);
+    section.appendChild(faceRow);
+
+    return section;
   }
 
   private buildReadOnlyVec3Row(label: string, values: Vec3, decimals: number): HTMLElement {
