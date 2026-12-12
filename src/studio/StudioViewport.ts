@@ -64,16 +64,27 @@ import {
   type StudioFloorGrid,
 } from './floorGrid';
 import {
+  buildCollapsedAndExplodedProfiles,
+  buildProjectedViewProfile,
+  collectVisibleRigMeshSources,
   computeCameraBasis,
   computeProjectedBoxFraming,
+  computeProjectedPointsFraming,
+  computeProjectedProfileFraming,
+  computeVisibleMeshesBounds,
   HOME_MAX_PERSP_CORNER_NDC,
   HOME_TARGET_FILL_RATIO,
   measureProjectedBoxCoverage,
+  measureProjectedMeshesCoverage,
   MIN_FRAMING_HALF_EXTENT,
   type CameraBasis,
+  type FramingMeshSource,
   type ProjectedBoxFramingInput,
   type ProjectedBoxFramingResult,
+  type ProjectedPointsFramingInput,
+  type ProjectedProfileFramingInput,
   type ProjectedScreenCoverage,
+  type ProjectedViewProfile,
 } from './cameraFraming';
 import {
   buildTfTreeGraph,
@@ -317,16 +328,27 @@ export interface ViewportRenderFrameInfo {
 }
 
 export {
+  buildCollapsedAndExplodedProfiles,
+  buildProjectedViewProfile,
+  collectVisibleRigMeshSources,
   computeCameraBasis,
   computeProjectedBoxFraming,
+  computeProjectedPointsFraming,
+  computeProjectedProfileFraming,
+  computeVisibleMeshesBounds,
   HOME_MAX_PERSP_CORNER_NDC,
   HOME_TARGET_FILL_RATIO,
   measureProjectedBoxCoverage,
+  measureProjectedMeshesCoverage,
   MIN_FRAMING_HALF_EXTENT,
   type CameraBasis,
+  type FramingMeshSource,
   type ProjectedBoxFramingInput,
   type ProjectedBoxFramingResult,
+  type ProjectedPointsFramingInput,
+  type ProjectedProfileFramingInput,
   type ProjectedScreenCoverage,
+  type ProjectedViewProfile,
 };
 
 export interface StudioViewportOptions {
@@ -856,11 +878,14 @@ export class StudioViewport {
   private framingBox: THREE.Box3 | null = null;
   private collapsedFramingBox: THREE.Box3 | null = null;
   private explodedFramingBox: THREE.Box3 | null = null;
+  private collapsedFramingProfile: ProjectedViewProfile | null = null;
+  private explodedFramingProfile: ProjectedViewProfile | null = null;
   private collapsedFraming: ProjectedBoxFramingResult | null = null;
   private explodedFraming: ProjectedBoxFramingResult | null = null;
   private inHomeMode = true;
   private inAutoFramingPose = true;
   private framingBoundsRadius = 0.45;
+  private framingProjHalfD = 0.45;
   private baseOrthoHalfH = 0.64;
   private activeOrthoHalfH = 0.64;
   private basePerspDistance = 0.64 / PERSP_HALF_FOV_TAN;
@@ -4063,6 +4088,8 @@ export class StudioViewport {
     this.framingBox = null;
     this.collapsedFramingBox = null;
     this.explodedFramingBox = null;
+    this.collapsedFramingProfile = null;
+    this.explodedFramingProfile = null;
     this.collapsedFraming = null;
     this.explodedFraming = null;
     this.hoveredRigKey = null;
@@ -5930,14 +5957,25 @@ export class StudioViewport {
   public computeCurrentAssemblyBounds(): THREE.Box3 {
     this.assemblyGroup.updateMatrixWorld(true);
     this.floorGroup.updateMatrixWorld(true);
-    const box = new THREE.Box3();
+    const roots: THREE.Object3D[] = [];
     if (this.assemblyGroup.children.length > 0) {
-      box.expandByObject(this.assemblyGroup);
+      roots.push(this.assemblyGroup);
     }
     if (this.floorGroup.children.length > 0) {
-      box.expandByObject(this.floorGroup);
+      roots.push(this.floorGroup);
     }
-    return box;
+    if (roots.length === 0) {
+      return new THREE.Box3();
+    }
+    const meshBox = computeVisibleMeshesBounds(roots);
+    if (!meshBox.isEmpty()) {
+      return meshBox;
+    }
+    const fallbackBox = new THREE.Box3();
+    for (const root of roots) {
+      fallbackBox.expandByObject(root);
+    }
+    return fallbackBox;
   }
 
   private getFramingAspect(
@@ -5989,6 +6027,53 @@ export class StudioViewport {
     return { collapsedBox, explodedBox };
   }
 
+  private computeHomeFramingProfiles(): {
+    collapsedProfile: ProjectedViewProfile;
+    explodedProfile: ProjectedViewProfile;
+  } {
+    this.assemblyGroup.updateMatrixWorld(true);
+    this.floorGroup.updateMatrixWorld(true);
+
+    const staticRoots: THREE.Object3D[] = [];
+    if (this.rootVisual) {
+      staticRoots.push(this.rootVisual.group);
+    }
+    if (this.floorGroup.children.length > 0) {
+      staticRoots.push(this.floorGroup);
+    }
+    const staticSources = collectVisibleRigMeshSources(staticRoots);
+
+    const collapsedSubSources: FramingMeshSource[] = [];
+    const explodedSubSources: FramingMeshSource[] = [];
+
+    if (this.subRigs.length > 0) {
+      const currentOffsets = this.computeCumulativeExplodeOffsets(this.explodeFactor);
+      const fullOffsets = this.computeCumulativeExplodeOffsets(1.0);
+      for (const sub of this.subRigs) {
+        const curr = currentOffsets.get(sub)!.totalOffset;
+        const full = fullOffsets.get(sub)!.totalOffset;
+
+        const collapsedDelta = curr.clone().negate();
+        const explodedDelta = full.clone().sub(curr);
+
+        collapsedSubSources.push(
+          ...collectVisibleRigMeshSources([sub.wrapper], collapsedDelta),
+        );
+        explodedSubSources.push(
+          ...collectVisibleRigMeshSources([sub.wrapper], explodedDelta),
+        );
+      }
+    }
+
+    return buildCollapsedAndExplodedProfiles(
+      staticSources,
+      collapsedSubSources,
+      explodedSubSources,
+      this.framedAzimuth,
+      this.framedElevation,
+    );
+  }
+
   private syncInterpolatedHomeBaseFraming(): void {
     if (
       !this.collapsedFraming ||
@@ -5999,11 +6084,15 @@ export class StudioViewport {
       return;
     }
     const t = THREE.MathUtils.clamp(this.explodeFactor, 0, 1);
-    this.baseOrbitTarget.lerpVectors(
-      this.collapsedFraming.center,
-      this.explodedFraming.center,
-      t,
-    );
+    const collapsedTarget =
+      this.cameraProjection === 'persp'
+        ? this.collapsedFraming.perspCenter
+        : this.collapsedFraming.center;
+    const explodedTarget =
+      this.cameraProjection === 'persp'
+        ? this.explodedFraming.perspCenter
+        : this.explodedFraming.center;
+    this.baseOrbitTarget.lerpVectors(collapsedTarget, explodedTarget, t);
     this.baseOrthoHalfH = THREE.MathUtils.lerp(
       this.collapsedFraming.orthoHalfH,
       this.explodedFraming.orthoHalfH,
@@ -6024,6 +6113,11 @@ export class StudioViewport {
       this.explodedFraming.boundingSphereRadius,
       t,
     );
+    this.framingProjHalfD = THREE.MathUtils.lerp(
+      this.collapsedFraming.projHalfD,
+      this.explodedFraming.projHalfD,
+      t,
+    );
     this.fitRadius = Math.max(0.05, this.collapsedFraming.boundingSphereRadius);
     this.framingBox = new THREE.Box3(
       new THREE.Vector3().lerpVectors(
@@ -6040,6 +6134,33 @@ export class StudioViewport {
   }
 
   private recomputeHomeFramings(width: number, height: number, aspect: number): boolean {
+    const collapsedInset = this.framingInsetOnExplodeOnly ? 0 : this.framingHorizontalInsetPx;
+    const explodedInset = this.framingHorizontalInsetPx;
+    const collapsedAspect = this.getFramingAspect(width, height, aspect, collapsedInset);
+    const explodedAspect = this.getFramingAspect(width, height, aspect, explodedInset);
+
+    if (
+      this.collapsedFramingProfile &&
+      this.collapsedFramingProfile.vertexCount > 0 &&
+      this.explodedFramingProfile &&
+      this.explodedFramingProfile.vertexCount > 0
+    ) {
+      this.collapsedFraming = computeProjectedProfileFraming({
+        profile: this.collapsedFramingProfile,
+        aspect: collapsedAspect,
+        fovDeg: PERSP_FOV_DEG,
+        targetFill: HOME_TARGET_FILL_RATIO,
+      });
+      this.explodedFraming = computeProjectedProfileFraming({
+        profile: this.explodedFramingProfile,
+        aspect: explodedAspect,
+        fovDeg: PERSP_FOV_DEG,
+        targetFill: HOME_TARGET_FILL_RATIO,
+      });
+      this.syncInterpolatedHomeBaseFraming();
+      return true;
+    }
+
     if (
       !this.collapsedFramingBox ||
       this.collapsedFramingBox.isEmpty() ||
@@ -6048,10 +6169,6 @@ export class StudioViewport {
     ) {
       return false;
     }
-    const collapsedInset = this.framingInsetOnExplodeOnly ? 0 : this.framingHorizontalInsetPx;
-    const explodedInset = this.framingHorizontalInsetPx;
-    const collapsedAspect = this.getFramingAspect(width, height, aspect, collapsedInset);
-    const explodedAspect = this.getFramingAspect(width, height, aspect, explodedInset);
 
     this.collapsedFraming = computeProjectedBoxFraming({
       box: this.collapsedFramingBox,
@@ -6099,12 +6216,23 @@ export class StudioViewport {
   }
 
   private computeSceneFraming(): void {
-    const { collapsedBox, explodedBox } = this.computeHomeFramingBoxes();
-    if (collapsedBox.isEmpty()) {
-      return;
+    const { collapsedProfile, explodedProfile } = this.computeHomeFramingProfiles();
+    if (collapsedProfile.vertexCount > 0 && !collapsedProfile.worldBox.isEmpty()) {
+      this.collapsedFramingProfile = collapsedProfile;
+      this.explodedFramingProfile =
+        explodedProfile.vertexCount > 0 ? explodedProfile : collapsedProfile;
+      this.collapsedFramingBox = collapsedProfile.worldBox.clone();
+      this.explodedFramingBox = this.explodedFramingProfile.worldBox.clone();
+    } else {
+      this.collapsedFramingProfile = null;
+      this.explodedFramingProfile = null;
+      const { collapsedBox, explodedBox } = this.computeHomeFramingBoxes();
+      if (collapsedBox.isEmpty()) {
+        return;
+      }
+      this.collapsedFramingBox = collapsedBox;
+      this.explodedFramingBox = explodedBox;
     }
-    this.collapsedFramingBox = collapsedBox;
-    this.explodedFramingBox = explodedBox;
     const { width, height, aspect } = this.getViewportSize();
     this.recomputeHomeFramings(width, height, aspect);
   }
@@ -6542,11 +6670,22 @@ export class StudioViewport {
   }
 
   public getProjectedAssemblyCoverage(): ProjectedScreenCoverage | null {
-    const bounds = this.computeCurrentAssemblyBounds();
-    if (bounds.isEmpty()) return null;
+    const roots: THREE.Object3D[] = [];
+    if (this.assemblyGroup.children.length > 0) {
+      roots.push(this.assemblyGroup);
+    }
+    if (this.floorGroup.children.length > 0) {
+      roots.push(this.floorGroup);
+    }
+    if (roots.length === 0) return null;
     this.applyCameraZoomAndProjection();
     this.updateCameraTransform();
-    return measureProjectedBoxCoverage(bounds, this.camera);
+    const fallbackBox = this.computeCurrentAssemblyBounds();
+    return measureProjectedMeshesCoverage(
+      roots,
+      this.camera,
+      fallbackBox.isEmpty() ? undefined : fallbackBox,
+    );
   }
 
   public getSpec(): RigSpec | null {
@@ -6878,9 +7017,13 @@ export class StudioViewport {
     this.orthoCamera.updateProjectionMatrix();
 
     const perspDist = this.getEffectiveCameraDistance();
+    const minDepthClearance = Math.max(1e-4, perspDist - this.framingProjHalfD);
     this.perspCamera.fov = PERSP_FOV_DEG;
     this.perspCamera.aspect = aspect;
-    this.perspCamera.near = Math.max(1e-3, Math.min(0.1, perspDist * 0.01));
+    this.perspCamera.near = Math.max(
+      1e-4,
+      Math.min(0.1, perspDist * 0.01, minDepthClearance * 0.25),
+    );
     this.perspCamera.far = Math.max(60, perspDist * 14 + this.framingBoundsRadius * 6);
     this.perspCamera.zoom = 1.0;
     this.perspCamera.updateProjectionMatrix();

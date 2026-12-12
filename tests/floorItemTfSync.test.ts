@@ -260,6 +260,7 @@ describe('Floor item TF tree & overlay sync (#491)', () => {
     await viewport.setFloorItems([floorItem], {
       selection: { kind: 'floor', id: floorItem.id, name: floorItem.name },
     });
+    viewport.resetView();
     viewport.setTfMode('all');
 
     // Drain initial render so idle rAF count is 0

@@ -203,7 +203,7 @@ describe('Issue #429: view-projected Home framing math', () => {
 
   for (const testCase of cases) {
     for (const vp of testCase.viewports) {
-      it(`frames ${testCase.label} tightly (~86% Ortho, safe Persp) centered in ${vp.label}`, () => {
+      it(`frames ${testCase.label} tightly (~95% Ortho, safe Persp) centered in ${vp.label}`, () => {
         const aspect = vp.width / vp.height;
         const framing = computeProjectedBoxFraming({
           box: testCase.box,
@@ -241,8 +241,8 @@ describe('Issue #429: view-projected Home framing math', () => {
         expect(Math.abs(orthoCov.projectedCenterNdc.x)).toBeLessThan(1e-5);
         expect(Math.abs(orthoCov.projectedCenterNdc.y)).toBeLessThan(1e-5);
         expect(orthoCov.limitingFill).toBeCloseTo(HOME_TARGET_FILL_RATIO, 4);
-        expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-        expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.88);
+        expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+        expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.97);
 
         // Perspective camera check
         const persp = new THREE.PerspectiveCamera(
@@ -268,7 +268,7 @@ describe('Issue #429: view-projected Home framing math', () => {
         );
         expect(maxPerspCornerNdc).toBeLessThanOrEqual(HOME_MAX_PERSP_CORNER_NDC + 1e-4);
         expect(perspCov.limitingFill).toBeGreaterThanOrEqual(0.80);
-        expect(perspCov.limitingFill).toBeLessThanOrEqual(0.88);
+        expect(perspCov.limitingFill).toBeLessThanOrEqual(0.97);
       });
     }
   }
@@ -293,10 +293,10 @@ describe('Issue #429: StudioViewport Home framing integration', () => {
     const wideOrtho = viewport.getProjectedAssemblyCoverage()!;
     expect(wideOrtho).not.toBeNull();
     expect(wideOrtho.allCornersInView).toBe(true);
-    expect(Math.abs(wideOrtho.boxCenterNdc.x)).toBeLessThan(1e-4);
-    expect(Math.abs(wideOrtho.boxCenterNdc.y)).toBeLessThan(1e-4);
-    expect(wideOrtho.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(wideOrtho.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(wideOrtho.projectedCenterNdc.x)).toBeLessThan(1e-4);
+    expect(Math.abs(wideOrtho.projectedCenterNdc.y)).toBeLessThan(1e-4);
+    expect(wideOrtho.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(wideOrtho.limitingFill).toBeLessThanOrEqual(0.97);
     // Must NOT be shrunk by the legacy 0.32m half-height clamp
     expect(viewport.getFramingState().orthoHalfH).toBeLessThan(0.15);
 
@@ -304,29 +304,31 @@ describe('Issue #429: StudioViewport Home framing integration', () => {
     viewport.setCameraProjection('persp');
     const widePersp = viewport.getProjectedAssemblyCoverage()!;
     expect(widePersp.allCornersInView).toBe(true);
-    expect(Math.abs(widePersp.boxCenterNdc.x)).toBeLessThan(1e-4);
-    expect(Math.abs(widePersp.boxCenterNdc.y)).toBeLessThan(1e-4);
-    expect(widePersp.limitingFill).toBeGreaterThanOrEqual(0.80);
-    expect(widePersp.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(widePersp.projectedCenterNdc.x)).toBeLessThan(1e-4);
+    expect(Math.abs(widePersp.projectedCenterNdc.y)).toBeLessThan(1e-4);
+    expect(widePersp.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(widePersp.limitingFill).toBeLessThanOrEqual(0.97);
 
     // Square 480x480 Persp & Ortho via snapToHome
     mockElementRect(host, 480, 480);
     viewport.snapToHome({ immediate: true });
     const sqPersp = viewport.getProjectedAssemblyCoverage()!;
     expect(sqPersp.allCornersInView).toBe(true);
-    expect(sqPersp.limitingFill).toBeGreaterThanOrEqual(0.80);
-    expect(sqPersp.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(sqPersp.projectedCenterNdc.x)).toBeLessThan(1e-4);
+    expect(Math.abs(sqPersp.projectedCenterNdc.y)).toBeLessThan(1e-4);
+    expect(sqPersp.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(sqPersp.limitingFill).toBeLessThanOrEqual(0.97);
 
     viewport.setCameraProjection('ortho');
     const sqOrtho = viewport.getProjectedAssemblyCoverage()!;
     expect(sqOrtho.allCornersInView).toBe(true);
-    expect(sqOrtho.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(sqOrtho.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(sqOrtho.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(sqOrtho.limitingFill).toBeLessThanOrEqual(0.97);
 
     viewport.dispose();
   });
 
-  it('frames mounted Go2+Mid360 by actual unexploded bounds when unexploded, and exploded bounds only when exploded', async () => {
+  it('frames mounted Go2+Mid360 by actual unexploded projected silhouette when unexploded, and exploded silhouette only when exploded', async () => {
     const spec = makeMountedGo2Mid360Spec();
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -339,38 +341,34 @@ describe('Issue #429: StudioViewport Home framing integration', () => {
     });
     await viewport.setSpec(spec, { resetCamera: true });
 
-    const unexplodedBounds = viewport.computeCurrentAssemblyBounds();
-    const unexplodedCenter = unexplodedBounds.getCenter(new THREE.Vector3());
     const unexplodedState = viewport.getFramingState();
     const unexplodedCov = viewport.getProjectedAssemblyCoverage()!;
 
-    // Target equals actual unexploded AABB center (not pulled up by hypothetical exploded offsets)
-    expect(unexplodedState.target.distanceTo(unexplodedCenter)).toBeLessThan(1e-5);
+    // Optically centered on the actual unexploded projected silhouette (not pulled up by hypothetical exploded offsets)
     expect(unexplodedCov.allCornersInView).toBe(true);
-    expect(Math.abs(unexplodedCov.boxCenterNdc.x)).toBeLessThan(1e-4);
-    expect(Math.abs(unexplodedCov.boxCenterNdc.y)).toBeLessThan(1e-4);
-    expect(unexplodedCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(unexplodedCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(unexplodedCov.projectedCenterNdc.x)).toBeLessThan(1e-4);
+    expect(Math.abs(unexplodedCov.projectedCenterNdc.y)).toBeLessThan(1e-4);
+    expect(unexplodedCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(unexplodedCov.limitingFill).toBeLessThanOrEqual(0.97);
 
-    // Explode immediately -> Home-mode dynamic framing automatically recomputes to exploded bounds
+    // Explode immediately -> Home-mode dynamic framing automatically recomputes to exploded silhouette
     viewport.setExploded(true, { immediate: true });
 
-    const explodedBounds = viewport.computeCurrentAssemblyBounds();
-    const explodedCenter = explodedBounds.getCenter(new THREE.Vector3());
     const explodedState = viewport.getFramingState();
     const explodedCov = viewport.getProjectedAssemblyCoverage()!;
 
-    expect(explodedCenter.y).toBeGreaterThan(unexplodedCenter.y + 0.05);
-    expect(explodedState.target.distanceTo(explodedCenter)).toBeLessThan(1e-5);
+    expect(explodedState.target.y).toBeGreaterThan(unexplodedState.target.y + 0.05);
     expect(explodedState.orthoHalfH).toBeGreaterThan(unexplodedState.orthoHalfH);
     expect(explodedCov.allCornersInView).toBe(true);
-    expect(explodedCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(explodedCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(explodedCov.projectedCenterNdc.x)).toBeLessThan(1e-4);
+    expect(Math.abs(explodedCov.projectedCenterNdc.y)).toBeLessThan(1e-4);
+    expect(explodedCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(explodedCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     // Unexplode -> Home-mode dynamic framing automatically restores exact tight unexploded framing
     viewport.setExploded(false, { immediate: true });
     const restoredState = viewport.getFramingState();
-    expect(restoredState.target.distanceTo(unexplodedCenter)).toBeLessThan(1e-5);
+    expect(restoredState.target.distanceTo(unexplodedState.target)).toBeLessThan(1e-5);
     expect(restoredState.orthoHalfH).toBeCloseTo(unexplodedState.orthoHalfH, 5);
 
     viewport.dispose();
@@ -391,18 +389,18 @@ describe('Issue #429: StudioViewport Home framing integration', () => {
 
       const orthoCov = viewport.getProjectedAssemblyCoverage()!;
       expect(orthoCov.allCornersInView).toBe(true);
-      expect(Math.abs(orthoCov.boxCenterNdc.x)).toBeLessThan(1e-4);
-      expect(Math.abs(orthoCov.boxCenterNdc.y)).toBeLessThan(1e-4);
-      expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-      expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.88);
+      expect(Math.abs(orthoCov.projectedCenterNdc.x)).toBeLessThan(1e-4);
+      expect(Math.abs(orthoCov.projectedCenterNdc.y)).toBeLessThan(1e-4);
+      expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+      expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.97);
 
       viewport.setCameraProjection('persp');
       const perspCov = viewport.getProjectedAssemblyCoverage()!;
       expect(perspCov.allCornersInView).toBe(true);
-      expect(Math.abs(perspCov.boxCenterNdc.x)).toBeLessThan(1e-4);
-      expect(Math.abs(perspCov.boxCenterNdc.y)).toBeLessThan(1e-4);
-      expect(perspCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-      expect(perspCov.limitingFill).toBeLessThanOrEqual(0.88);
+      expect(Math.abs(perspCov.projectedCenterNdc.x)).toBeLessThan(1e-4);
+      expect(Math.abs(perspCov.projectedCenterNdc.y)).toBeLessThan(1e-4);
+      expect(perspCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+      expect(perspCov.limitingFill).toBeLessThanOrEqual(0.97);
 
       viewport.dispose();
     }
@@ -648,7 +646,7 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     vi.unstubAllGlobals();
   });
 
-  it('uses tighter ~86% Home fill without pre-shrinking collapsed views when includeExplodedFraming is passed', async () => {
+  it('uses tight ~95% Home fill without pre-shrinking collapsed views when includeExplodedFraming is passed', async () => {
     const spec = makeMountedGo2Mid360Spec();
     const hostA = document.createElement('div');
     const hostB = document.createElement('div');
@@ -665,9 +663,9 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     await vpDefault.setSpec(spec, { resetCamera: true });
     await vpLegacyOpt.setSpec(spec, { resetCamera: true });
 
-    expect(HOME_TARGET_FILL_RATIO).toBeGreaterThanOrEqual(0.84);
-    expect(HOME_TARGET_FILL_RATIO).toBeLessThanOrEqual(0.88);
-    expect(HOME_MAX_PERSP_CORNER_NDC).toBeLessThanOrEqual(0.94);
+    expect(HOME_TARGET_FILL_RATIO).toBeGreaterThanOrEqual(0.94);
+    expect(HOME_TARGET_FILL_RATIO).toBeLessThanOrEqual(0.96);
+    expect(HOME_MAX_PERSP_CORNER_NDC).toBeLessThanOrEqual(0.98);
 
     // Neither viewport pre-shrinks the collapsed state
     const stateA = vpDefault.getFramingState();
@@ -679,8 +677,8 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     // Ortho & Persp collapsed coverage: tight fill and zero clipping
     const orthoCov = vpDefault.getProjectedAssemblyCoverage()!;
     expect(orthoCov.allCornersInView).toBe(true);
-    expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(orthoCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(orthoCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     vpDefault.setCameraProjection('persp');
     const perspCov = vpDefault.getProjectedAssemblyCoverage()!;
@@ -692,8 +690,8 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
       Math.abs(perspCov.maxNdcY),
     );
     expect(maxCorner).toBeLessThanOrEqual(HOME_MAX_PERSP_CORNER_NDC + 1e-4);
-    expect(perspCov.limitingFill).toBeGreaterThanOrEqual(0.80);
-    expect(perspCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(perspCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(perspCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     vpDefault.dispose();
     vpLegacyOpt.dispose();
@@ -773,8 +771,8 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     viewport.setCameraProjection('persp');
     const explodedPerspCov = viewport.getProjectedAssemblyCoverage()!;
     expect(explodedPerspCov.allCornersInView).toBe(true);
-    expect(explodedPerspCov.limitingFill).toBeGreaterThanOrEqual(0.80);
-    expect(explodedPerspCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(explodedPerspCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(explodedPerspCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     // Viewport resize while exploded in Home mode keeps exploded assembly tightly framed
     mockElementRect(host, 480, 480);
@@ -979,12 +977,12 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     expect(vp.isInHomeMode()).toBe(true);
     expect(viewer.getExplodeFactor()).toBe(0);
 
-    // Idle collapsed view is tightly framed (~86%), NOT pre-shrunk for exploded bounds
+    // Idle collapsed view is tightly framed (~95%), NOT pre-shrunk for exploded bounds
     const idleFraming = vp.getFramingState();
     const idleCov = vp.getProjectedAssemblyCoverage()!;
     expect(idleCov.allCornersInView).toBe(true);
-    expect(idleCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(idleCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(idleCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(idleCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     // Hovering viewport smoothly explodes AND zooms Home camera out
     el.dispatchEvent(new MouseEvent('pointerenter'));
@@ -1001,8 +999,8 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     const explodedCov = vp.getProjectedAssemblyCoverage()!;
     expect(explodedFraming.orthoHalfH).toBeGreaterThan(idleFraming.orthoHalfH * 1.15);
     expect(explodedCov.allCornersInView).toBe(true);
-    expect(explodedCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(explodedCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(explodedCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(explodedCov.limitingFill).toBeLessThanOrEqual(0.97);
     expect(rafQueue).toHaveLength(0);
 
     // Leaving viewport smoothly collapses AND zooms Home camera back to tight idle framing
@@ -1036,8 +1034,8 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     const idleCov = vp.getProjectedAssemblyCoverage()!;
     const idleFraming = vp.getFramingState();
     expect(idleCov.allCornersInView).toBe(true);
-    expect(idleCov.limitingFill).toBeGreaterThanOrEqual(0.84);
-    expect(idleCov.limitingFill).toBeLessThanOrEqual(0.88);
+    expect(idleCov.limitingFill).toBeGreaterThanOrEqual(0.93);
+    expect(idleCov.limitingFill).toBeLessThanOrEqual(0.97);
 
     // Exploded state applies callout horizontal inset (252px on each side of 1100px -> clearWidth 596px)
     vp.setExploded(true, { immediate: true });
@@ -1048,7 +1046,7 @@ describe('Issue #458: tighter Home zoom, dynamic Home-mode explode framing, and 
     // Horizontal span fits well inside the central clear corridor between the 252px side callout columns
     const clearNdcHalf = (1100 - 2 * 252) / 1100;
     expect(Math.max(Math.abs(explodedCov.minNdcX), Math.abs(explodedCov.maxNdcX))).toBeLessThanOrEqual(
-      clearNdcHalf * 0.9 + 1e-3,
+      clearNdcHalf * HOME_TARGET_FILL_RATIO + 1e-3,
     );
 
     viewer.destroy();
