@@ -411,6 +411,7 @@ export class RibcageStudioApp {
   private exportPythonBtnEl!: HTMLButtonElement;
   private exportUrdfBtnEl!: HTMLButtonElement;
   private exportJsonBtnEl!: HTMLButtonElement;
+  private exportPngBtnEl!: HTMLButtonElement;
   private exportWidgetBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
   private rigWorkspaceEl!: HTMLElement;
@@ -665,7 +666,8 @@ export class RibcageStudioApp {
     this.exportMenuBtnEl.setAttribute('data-action', 'export-menu');
     this.exportMenuBtnEl.setAttribute('aria-haspopup', 'menu');
     this.exportMenuBtnEl.setAttribute('aria-expanded', 'false');
-    this.exportMenuBtnEl.title = 'Export rig as Python, URDF, JSON, or embeddable HTML widget';
+    this.exportMenuBtnEl.title =
+      'Export rig as Python, URDF, JSON, PNG image, or embeddable HTML widget';
     this.exportMenuBtnEl.addEventListener('click', () => this.toggleExportMenu());
 
     const makeMenuItem = (
@@ -720,6 +722,15 @@ export class RibcageStudioApp {
     );
     const menuSep = createEl('div', 'studio-dropdown-sep');
     menuSep.setAttribute('role', 'separator');
+    this.exportPngBtnEl = makeMenuItem(
+      'export-png',
+      'Export Image (PNG)',
+      'PNG',
+      'Download a clean high-resolution PNG of the current 3D view',
+      () => {
+        this.exportImagePng();
+      },
+    );
     this.exportWidgetBtnEl = makeMenuItem(
       'export-widget',
       'Embed Widget…',
@@ -733,6 +744,7 @@ export class RibcageStudioApp {
       this.exportUrdfBtnEl,
       this.exportJsonBtnEl,
       menuSep,
+      this.exportPngBtnEl,
       this.exportWidgetBtnEl,
     );
 
@@ -3008,6 +3020,7 @@ export class RibcageStudioApp {
     this.exportPythonBtnEl.disabled = !hasSpec;
     this.exportUrdfBtnEl.disabled = !hasSpec;
     this.exportJsonBtnEl.disabled = !hasSpec;
+    this.exportPngBtnEl.disabled = !hasSpec;
     this.exportWidgetBtnEl.disabled = !hasSpec;
     if (!hasSpec && this.exportMenuOpen) {
       this.closeExportMenu();
@@ -5945,6 +5958,46 @@ export class RibcageStudioApp {
     }, durationMs);
   }
 
+  public exportImagePng(): boolean {
+    if (!this.spec) return false;
+    const filename = sanitizeExportPngFilename(this.spec.name);
+    let dataUrl: string | null = null;
+    try {
+      dataUrl = this.viewport.capturePngDataUrl();
+    } catch {
+      dataUrl = null;
+    }
+    if (!dataUrl || !dataUrl.startsWith('data:image/png')) {
+      this.showToast('Unable to export PNG image from 3D viewport', { variant: 'error' });
+      return false;
+    }
+
+    let objectUrl: string | null = null;
+    try {
+      let href = dataUrl;
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const blob = dataUrlToBlob(dataUrl);
+        objectUrl = URL.createObjectURL(blob);
+        href = objectUrl;
+      }
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      this.showToast(`Downloaded ${filename}`);
+      return true;
+    } catch {
+      this.showToast('Unable to export PNG image from 3D viewport', { variant: 'error' });
+      return false;
+    } finally {
+      if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  }
+
   public getSpec(): RigSpec | null {
     return this.spec;
   }
@@ -5982,6 +6035,32 @@ export class RibcageStudioApp {
     this.viewport.destroy();
     this.root.innerHTML = '';
   }
+}
+
+export function sanitizeExportPngFilename(rigName: string | null | undefined): string {
+  const trimmed = (rigName ?? '').trim().replace(/\.png$/i, '');
+  const stem = trimmed
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '');
+  return `${stem || 'rig'}.png`;
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) {
+    throw new Error('Invalid data URL');
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const body = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /^data:([^;,]+)/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1]! : 'application/octet-stream';
+  const isBase64 = /;base64$/i.test(header);
+  const raw = isBase64 ? atob(body) : decodeURIComponent(body);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    bytes[i] = raw.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
 }
 
 function computeSpecTopologyKey(spec: RigSpec): string {

@@ -392,6 +392,11 @@ export interface StudioViewportOptions {
   callbacks?: StudioViewportCallbacks;
 }
 
+export interface StudioViewportCaptureOptions {
+  /** Minimum pixel ratio for crisp exports (defaults to 2, capped for safe GPU buffer dimensions). */
+  pixelRatio?: number;
+}
+
 export interface TetherPreviewOptions {
   hostFrameId?: TfFrameId;
   hostFrameName?: string;
@@ -7205,6 +7210,167 @@ export class StudioViewport {
     scheduleNext();
   }
 
+  private renderWebglFrame(width: number, height: number, dpr: number): void {
+    if (!this.renderer) return;
+    if (this.contourPass) {
+      this.contourPass.renderFrame({
+        renderer: this.renderer,
+        scene: this.scene,
+        camera: this.camera,
+        renderStyle: this.renderStyle,
+        palette: getThemePalette(this.theme),
+        width,
+        height,
+        dpr,
+      });
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  /**
+   * Captures the current 3D view as a clean high-resolution PNG data URL.
+   *
+   * Preserves exact camera pose, projection (Ortho/Persp), zoom, pan, render style,
+   * exploded state, floor grid, TF visibility (when enabled), and dark/light theme
+   * background while hiding interactive WebGL chrome (transform gizmo, selection/hover
+   * axes & highlight tints, drag/mount ghosts, snap guides, and floor drop reticle).
+   * DOM chrome (ViewCube, HUD bars, pills, hints) is never drawn onto the WebGL canvas.
+   */
+  public capturePngDataUrl(options?: StudioViewportCaptureOptions): string | null {
+    if (this.destroyed || !this.renderer || !this.canvasEl) return null;
+    const { width, height } = this.getViewportSize();
+    if (width <= 0 || height <= 0) return null;
+
+    const palette = getThemePalette(this.theme);
+    const prevPixelRatio =
+      typeof this.renderer.getPixelRatio === 'function'
+        ? this.renderer.getPixelRatio()
+        : Math.min(window.devicePixelRatio || 1, 2);
+    const prevSize = new THREE.Vector2(width, height);
+    if (typeof this.renderer.getSize === 'function') {
+      this.renderer.getSize(prevSize);
+      if (prevSize.x <= 0 || prevSize.y <= 0) {
+        prevSize.set(width, height);
+      }
+    }
+
+    const maxCaptureDimPx = 4096;
+    const requestedPixelRatio =
+      typeof options?.pixelRatio === 'number' &&
+      Number.isFinite(options.pixelRatio) &&
+      options.pixelRatio > 0
+        ? options.pixelRatio
+        : 2;
+    const maxSafePixelRatio = Math.max(
+      1,
+      Math.min(3, maxCaptureDimPx / Math.max(1, width, height)),
+    );
+    const capturePixelRatio = Math.min(
+      Math.max(prevPixelRatio, requestedPixelRatio),
+      maxSafePixelRatio,
+    );
+    const needsResize =
+      Math.abs(capturePixelRatio - prevPixelRatio) > 1e-3 ||
+      Math.abs(prevSize.x - width) > 0.5 ||
+      Math.abs(prevSize.y - height) > 0.5;
+
+    const prevBackground = this.scene.background;
+    const prevClearColor = new THREE.Color();
+    const hasClearColorApi =
+      typeof this.renderer.getClearColor === 'function' &&
+      typeof this.renderer.getClearAlpha === 'function' &&
+      typeof this.renderer.setClearColor === 'function';
+    const prevClearAlpha = hasClearColorApi ? this.renderer.getClearAlpha() : 1;
+    if (hasClearColorApi) {
+      this.renderer.getClearColor(prevClearColor);
+    }
+
+    const transformHelper = this.transformControls?.getHelper() ?? null;
+    const prevTransformHelperVisible = transformHelper ? transformHelper.visible : false;
+    const prevRosAxesVisible = this.rosAxesGroup.visible;
+    const prevHoverRosAxesVisible = this.hoverRosAxesGroup.visible;
+    const prevTetherVisible = this.tetherGroup.visible;
+    const prevCatalogPreviewVisible = this.catalogDragPreviewGroup.visible;
+    const prevSnapGuidesVisible = this.snapGuidesGroup.visible;
+    const prevFloorReticleVisible = this.floorDropReticle ? this.floorDropReticle.visible : false;
+    const hideTfTreeForCapture = this.tfMode !== 'all';
+    const prevTfTreeVisible = this.tfTreeGroup.visible;
+
+    try {
+      if (transformHelper) transformHelper.visible = false;
+      this.rosAxesGroup.visible = false;
+      this.hoverRosAxesGroup.visible = false;
+      this.tetherGroup.visible = false;
+      this.catalogDragPreviewGroup.visible = false;
+      this.snapGuidesGroup.visible = false;
+      if (this.floorDropReticle) this.floorDropReticle.visible = false;
+      if (hideTfTreeForCapture) this.tfTreeGroup.visible = false;
+
+      // Clear temporary selection/hover highlight tints so captured rigs render cleanly
+      this.rootVisual?.applyStyle(palette, 'normal', this.renderStyle);
+      for (const sub of this.subRigs) {
+        sub.visual.applyStyle(palette, 'normal', this.renderStyle);
+      }
+      for (const fv of this.floorItemVisuals) {
+        for (const v of fv.visuals) {
+          v.applyStyle(palette, 'normal', this.renderStyle);
+        }
+      }
+
+      // Guarantee clean opaque theme canvas background (bg0) in the captured PNG
+      this.scene.background = new THREE.Color(palette.bg0Hex);
+      if (hasClearColorApi) {
+        this.renderer.setClearColor(palette.bg0Hex, 1);
+      }
+
+      if (needsResize) {
+        if (typeof this.renderer.setPixelRatio === 'function') {
+          this.renderer.setPixelRatio(capturePixelRatio);
+        }
+        if (typeof this.renderer.setSize === 'function') {
+          this.renderer.setSize(width, height, false);
+        }
+      }
+
+      // Synchronous fresh render immediately prior to reading the drawing buffer
+      this.renderWebglFrame(width, height, capturePixelRatio);
+
+      const dataUrl = this.canvasEl.toDataURL('image/png');
+      return dataUrl && dataUrl.startsWith('data:image/png') ? dataUrl : null;
+    } finally {
+      this.scene.background = prevBackground;
+      if (hasClearColorApi) {
+        this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+      }
+
+      this.syncSelectionVisuals(false);
+      if (transformHelper) transformHelper.visible = prevTransformHelperVisible;
+      this.rosAxesGroup.visible = prevRosAxesVisible;
+      this.hoverRosAxesGroup.visible = prevHoverRosAxesVisible;
+      this.tetherGroup.visible = prevTetherVisible;
+      this.catalogDragPreviewGroup.visible = prevCatalogPreviewVisible;
+      this.snapGuidesGroup.visible = prevSnapGuidesVisible;
+      if (this.floorDropReticle) this.floorDropReticle.visible = prevFloorReticleVisible;
+      if (hideTfTreeForCapture) this.tfTreeGroup.visible = prevTfTreeVisible;
+
+      if (needsResize) {
+        if (typeof this.renderer.setPixelRatio === 'function') {
+          this.renderer.setPixelRatio(prevPixelRatio);
+        }
+        if (typeof this.renderer.setSize === 'function') {
+          this.renderer.setSize(prevSize.x, prevSize.y, false);
+        }
+      }
+
+      try {
+        this.renderWebglFrame(prevSize.x, prevSize.y, prevPixelRatio);
+      } catch {
+        // Preserve any original capture error while still restoring interactive state
+      }
+    }
+  }
+
   public renderOnce(): void {
     if (this.destroyed) return;
     this.needsRender = false;
@@ -7212,25 +7378,12 @@ export class StudioViewport {
       this.cancelScheduledFrame();
     }
     if (this.renderer) {
-      if (this.contourPass) {
-        const { width, height } = this.getViewportSize();
-        const dpr =
-          typeof this.renderer.getPixelRatio === 'function'
-            ? this.renderer.getPixelRatio()
-            : Math.min(window.devicePixelRatio || 1, 2);
-        this.contourPass.renderFrame({
-          renderer: this.renderer,
-          scene: this.scene,
-          camera: this.camera,
-          renderStyle: this.renderStyle,
-          palette: getThemePalette(this.theme),
-          width,
-          height,
-          dpr,
-        });
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
+      const { width, height } = this.getViewportSize();
+      const dpr =
+        typeof this.renderer.getPixelRatio === 'function'
+          ? this.renderer.getPixelRatio()
+          : Math.min(window.devicePixelRatio || 1, 2);
+      this.renderWebglFrame(width, height, dpr);
     }
     if (this.callbacks.onRenderFrame) {
       this.callbacks.onRenderFrame({
